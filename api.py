@@ -95,12 +95,12 @@ def _save_exchange_ui_state(state):
 
 
 @app.get("/api/exchanges")
-async def api_exchanges():
+async def api_exchanges(refresh: bool = False):
     state = _get_exchange_ui_state()
     items = {}
     state_changed = False
     for exchange_id, meta in exchange_manager.public_exchange_config().items():
-        status = exchange_manager.check_connection(exchange_id, state["mode"])
+        status = exchange_manager.check_connection(exchange_id, state["mode"], force=refresh)
         is_enabled = bool(state["enabled"].get(exchange_id, False))
         if is_enabled and status.get("status") != "CONNECTED":
             state["enabled"][exchange_id] = False
@@ -2459,7 +2459,7 @@ function exchangeStatusClass(s){return s==='CONNECTED'?'ok':(['INVALID_API','CON
 async function loadExchanges(force=false){
   const grid=document.getElementById('exchangeGrid');if(!grid)return;
   try{
-    const r=await fetch('/api/exchanges',{cache:'no-store'}),d=await r.json();
+    const r=await fetch('/api/exchanges'+(force?'?refresh=1':''),{cache:'no-store'}),d=await r.json();
     if(!r.ok||!d.ok)throw new Error(d.error||'Could not load exchange status');
     const mode=document.getElementById('exchangeMode');if(mode)mode.value=d.mode||'demo';
     const warning=document.getElementById('exchangeModeWarning');
@@ -2467,7 +2467,7 @@ async function loadExchanges(force=false){
     grid.innerHTML=Object.entries(d.exchanges||{}).map(([id,x])=>{
       const bal=x.balance?'<div class="exchange-balance"><div><em>Total USDT</em><b>'+fmt(x.balance.total)+'</b></div><div><em>Available</em><b>'+fmt(x.balance.free)+'</b></div><div><em>Used</em><b>'+fmt(x.balance.used)+'</b></div></div>':'';
       const active=x.enabled?'<span style="color:#4ade80;font-weight:800">ON</span>':'<span style="color:var(--muted)">OFF</span>';
-      return '<div class="exchange-card"><div class="exchange-card-head"><h3>'+exchangeEscape(x.label||id)+'</h3><span class="exchange-status '+exchangeStatusClass(x.status)+'">'+exchangeStatusLabel(x.status)+'</span></div><div class="exchange-message">'+exchangeEscape(x.message||'')+'</div>'+bal+'<div class="exchange-toggle"><span>Trading connection</span>'+active+'</div><div class="exchange-actions"><button class="btn dim" onclick="testExchange(\''+id+'\')">Test API</button><button class="btn '+(x.enabled?'bad':'good')+'" onclick="toggleExchange(\''+id+'\','+(!x.enabled)+')">'+(x.enabled?'Turn OFF':'Turn ON')+'</button></div><div class="hint" style="margin-top:8px">Products: '+exchangeEscape((x.products||[]).join(' · '))+'</div></div>';
+      return '<div class="exchange-card"><div class="exchange-card-head"><h3>'+exchangeEscape(x.label||id)+'</h3><span class="exchange-status '+exchangeStatusClass(x.status)+'">'+exchangeStatusLabel(x.status)+'</span></div><div class="exchange-message">'+exchangeEscape(x.message||'')+'</div>'+bal+'<div class="exchange-toggle"><span>API connection</span>'+active+'</div><div class="exchange-actions"><button class="btn dim" onclick="testExchange(\''+id+'\')">Test API</button><button class="btn '+(x.enabled?'bad':'good')+'" onclick="toggleExchange(\''+id+'\','+(!x.enabled)+')">'+(x.enabled?'Turn OFF':'Turn ON')+'</button></div><div class="hint" style="margin-top:8px">Products: '+exchangeEscape((x.products||[]).join(' · '))+'</div></div>';
     }).join('')||'<div class="empty">No exchanges available</div>';
     const stamp=document.getElementById('exchangeUpdated');if(stamp)stamp.textContent='Updated '+new Date().toLocaleTimeString();
   }catch(e){grid.innerHTML='<div class="empty">Exchange status error: '+exchangeEscape(e.message)+'</div>';}
