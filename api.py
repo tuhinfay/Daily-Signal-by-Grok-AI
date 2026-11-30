@@ -96,7 +96,7 @@ def _save_exchange_ui_state(state):
 
 
 @app.get("/api/exchanges")
-async def api_exchanges(refresh: bool = False):
+def api_exchanges(refresh: bool = False):
     state = _get_exchange_ui_state()
     items = {}
     state_changed = False
@@ -119,7 +119,7 @@ async def api_exchanges(refresh: bool = False):
 
 
 @app.post("/api/exchanges/settings")
-async def update_exchange_settings(body: Dict[str, Any]):
+def update_exchange_settings(body: Dict[str, Any]):
     state = _get_exchange_ui_state()
     requested_mode = str(body.get("mode") or state["mode"]).lower()
     if requested_mode not in ("demo", "live"):
@@ -149,7 +149,7 @@ async def update_exchange_settings(body: Dict[str, Any]):
 
 
 @app.post("/api/exchanges/{exchange_id}/test")
-async def test_exchange_connection(exchange_id: str):
+def test_exchange_connection(exchange_id: str):
     if exchange_id not in exchange_manager.EXCHANGES:
         return JSONResponse({"ok": False, "error": "Unsupported exchange"}, status_code=404)
     state = _get_exchange_ui_state()
