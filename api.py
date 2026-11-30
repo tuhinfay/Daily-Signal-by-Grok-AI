@@ -19,6 +19,7 @@ from scanner.forward_validation import evaluate_forward_trades
 from scanner.indicators import add_indicators, get_latest
 from scanner import db
 from scanner import exchange_manager
+exchange_manager.load_local_env()  # Load local credentials before APP_USERNAME / APP_PASSWORD are read.
 import config
 
 app = FastAPI(title="Daily Signal by Tuhinfay", version="4.0.0")
