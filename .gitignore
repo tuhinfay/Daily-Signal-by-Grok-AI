@@ -19,7 +19,8 @@ ENV/
 signals.json
 *.log
 .env
-.env.local
+.env.*
+!.env.example
 
 # OS
 .DS_Store
