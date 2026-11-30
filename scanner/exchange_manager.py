@@ -165,6 +165,13 @@ def create_exchange(exchange_id: str, mode: str):
             if not callable(sandbox):
                 raise RuntimeError("CCXT_SANDBOX_NOT_SUPPORTED")
             sandbox(True)
+            # Bitget Demo Trading requires PAPTRADING=1 on private REST requests.
+            # Set it explicitly as well, so older CCXT builds that do not reliably
+            # attach the demo header still identify the request as demo trading.
+            if exchange_id == "bitget":
+                headers = dict(getattr(client, "headers", None) or {})
+                headers["paptrading"] = "1"
+                client.headers = headers
     return client
 
 
