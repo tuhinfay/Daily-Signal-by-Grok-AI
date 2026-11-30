@@ -142,6 +142,21 @@ def create_exchange(exchange_id: str, mode: str):
     if exchange_class is None:
         raise RuntimeError("INSTALLED_CCXT_MISSING_EXCHANGE_ADAPTER")
 
+    # Bitget Demo Trading must use the normal production API endpoints with
+    # PAPTRADING=1 injected into each request. CCXT sandbox mode can switch
+    # Bitget into an incompatible demo-symbol/testnet configuration and cause
+    # error 40099 even when the Demo API credentials are valid.
+    if exchange_id == "bitget" and mode == "demo":
+        class BitgetDemo(exchange_class):
+            def sign(self, path, api="public", method="GET", params=None, headers=None, body=None):
+                request = super().sign(path, api, method, params or {}, headers, body)
+                request_headers = dict(request.get("headers") or {})
+                request_headers["PAPTRADING"] = "1"
+                request["headers"] = request_headers
+                return request
+
+        exchange_class = BitgetDemo
+
     config = {
         **credentials,
         "enableRateLimit": True,
@@ -155,7 +170,10 @@ def create_exchange(exchange_id: str, mode: str):
 
     # Demo is deliberately explicit: never silently fall back to live or testnet.
     if mode == "demo":
-        if exchange_id == "bybit":
+        if exchange_id == "bitget":
+            # BitgetDemo.sign() injects PAPTRADING=1 without changing API URLs.
+            pass
+        elif exchange_id == "bybit":
             enable_demo = getattr(client, "enable_demo_trading", None)
             if not callable(enable_demo):
                 raise RuntimeError("CCXT_UPDATE_REQUIRED_FOR_BYBIT_DEMO")
@@ -165,13 +183,6 @@ def create_exchange(exchange_id: str, mode: str):
             if not callable(sandbox):
                 raise RuntimeError("CCXT_SANDBOX_NOT_SUPPORTED")
             sandbox(True)
-            # Bitget Demo Trading requires PAPTRADING=1 on private REST requests.
-            # Set it explicitly as well, so older CCXT builds that do not reliably
-            # attach the demo header still identify the request as demo trading.
-            if exchange_id == "bitget":
-                headers = dict(getattr(client, "headers", None) or {})
-                headers["paptrading"] = "1"
-                client.headers = headers
     return client
 
 
