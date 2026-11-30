@@ -981,6 +981,7 @@ This branch adds an **Exchange Connections** dashboard for Bitget, Bybit and Bin
 
 - Read-only private API authentication check for each configured exchange.
 - USDT total, available and used balance display when the exchange returns those fields.
+- Open Futures positions, open orders and recent closed-order history where the exchange and API permissions support them; unsupported/private-permission errors are shown separately.
 - Explicit status messages for missing credentials, invalid credentials, missing permissions, IP restrictions, rate limits and connection failures.
 - Separate credentials for Demo and Live modes.
 - API secrets remain on the backend and are never sent to dashboard JavaScript.
@@ -992,7 +993,7 @@ This branch adds an **Exchange Connections** dashboard for Bitget, Bybit and Bin
 
 1. Copy `.env.example` to `.env` in the project root.
 2. Fill only the credentials for the exchange and mode you intend to test.
-3. Restart the application after changing `.env`.
+3. Restart the application after changing `.env`. If an existing virtual environment still has an older CCXT version, update it once while online with `.venv\\Scripts\\python.exe -m pip install -U ccxt` (Windows) or `python -m pip install -U ccxt` (Linux/macOS). Startup does not download code automatically.
 4. Open the **Exchanges** tab, select Demo or Live, press **Test API**, and enable only a venue showing **CONNECTED**.
 
 Example variable names (leave values empty in the repository template):
