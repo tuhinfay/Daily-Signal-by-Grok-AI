@@ -67,6 +67,11 @@ def _load_local_env() -> None:
         _ENV_LOADED = True
 
 
+def load_local_env() -> None:
+    """Public bootstrap hook so app-level settings also read the local .env."""
+    _load_local_env()
+
+
 def _credentials(exchange_id: str, mode: str) -> Dict[str, str]:
     _load_local_env()
     prefix = exchange_id.upper()
