@@ -1003,7 +1003,7 @@ Example variable names (leave values empty in the repository template):
 | Bybit | `BYBIT_API_KEY`, `BYBIT_SECRET_KEY` | `BYBIT_DEMO_API_KEY`, `BYBIT_DEMO_SECRET_KEY` |
 | Binance USD-M Futures | `BINANCE_API_KEY`, `BINANCE_SECRET_KEY` | `BINANCE_DEMO_API_KEY`, `BINANCE_DEMO_SECRET_KEY` |
 
-Use a separate Demo/Testnet API key pair for each Demo environment. Bybit Demo Trading is not the same as Bybit Testnet. Bitget Demo uses a dedicated Demo API key. Binance Demo credentials in this template refer to the USD-M Futures Testnet. Confirm the selected exchange's current API documentation before creating keys.
+Use a separate Demo/Testnet API key pair for each Demo environment. Bybit Demo Trading is not the same as Bybit Testnet. Bitget Demo uses a dedicated Demo API key. Binance Demo credentials in this template refer to the USD-M Futures Testnet. Confirm the selected exchange's current API documentation before creating keys. For Bitget balance/account visibility, the API key may also need **Unified Trading Account → Management → Read Only**; do not enable Management Read & Write, Wallet transfer, or Withdrawal for this purpose. Keep **Unified Trading Account → Trade → Read & Write** only if you intend to authorize order trading in a later execution release.
 
 ### Credential security
 
