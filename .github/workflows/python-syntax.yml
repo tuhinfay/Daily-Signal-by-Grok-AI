@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/trades-live-stability-auth-dca
+      - feature/multi-exchange-demo-live
   pull_request:
     branches:
       - v5-enhancement
