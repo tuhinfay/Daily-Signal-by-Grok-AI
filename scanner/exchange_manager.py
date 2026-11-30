@@ -220,29 +220,30 @@ def _order_summary(orders: Any) -> list[Dict[str, Any]]:
     return rows[:10]
 
 
-def _optional_account_data(client) -> Dict[str, Any]:
+def _optional_account_data(client, exchange_id: str, mode: str) -> Dict[str, Any]:
     data = {"positions": [], "open_orders": [], "recent_orders": [],
-            "positions_available": False, "orders_available": False}
+            "positions_available": False, "orders_available": False,
+            "positions_error": None, "orders_error": None, "recent_orders_error": None}
     fetch_positions = getattr(client, "fetch_positions", None)
     if callable(fetch_positions):
         try:
             data["positions"] = _position_summary(fetch_positions())
             data["positions_available"] = True
-        except Exception:
-            pass
+        except Exception as exc:
+            data["positions_error"] = _safe_error_message(exchange_id, mode, str(exc))
     fetch_open_orders = getattr(client, "fetch_open_orders", None)
     if callable(fetch_open_orders):
         try:
             data["open_orders"] = _order_summary(fetch_open_orders())
             data["orders_available"] = True
-        except Exception:
-            pass
+        except Exception as exc:
+            data["orders_error"] = _safe_error_message(exchange_id, mode, str(exc))
     fetch_closed_orders = getattr(client, "fetch_closed_orders", None)
     if callable(fetch_closed_orders):
         try:
             data["recent_orders"] = _order_summary(fetch_closed_orders(None, None, 10))
-        except Exception:
-            pass
+        except Exception as exc:
+            data["recent_orders_error"] = _safe_error_message(exchange_id, mode, str(exc))
     return data
 
 
@@ -270,7 +271,7 @@ def check_connection(exchange_id: str, mode: str, force: bool = False) -> Dict[s
             "status": "CONNECTED",
             "message": "API authentication successful",
             "balance": _balance_summary(balance),
-            **_optional_account_data(client),
+            **_optional_account_data(client, exchange_id, mode),
         })
     except Exception as exc:
         message = str(exc)
