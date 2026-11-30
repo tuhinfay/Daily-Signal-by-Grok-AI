@@ -987,7 +987,7 @@ This branch adds an **Exchange Connections** dashboard for Bitget, Bybit and Bin
 - API secrets remain on the backend and are never sent to dashboard JavaScript.
 - The dashboard ON/OFF control only selects whether a successfully authenticated venue is enabled in the connection manager.
 
-**Important:** this stage is for connection verification and account-balance visibility only. It does **not** place, modify or close exchange orders. Existing My Trades and Auto Trade remain simulated paper trading. Do not treat the Exchange Connections ON switch as permission to place live orders.
+**Important:** this stage is for connection verification and read-only account visibility (balance, open positions and order lists) only. It does **not** place, modify or close exchange orders. Existing My Trades and Auto Trade remain simulated paper trading. Do not treat the Exchange Connections ON switch as permission to place live orders.
 
 ### Configure credentials locally
 
