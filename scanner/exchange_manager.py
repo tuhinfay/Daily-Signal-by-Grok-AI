@@ -5,7 +5,6 @@ No secret values are returned by any public helper.
 """
 from __future__ import annotations
 
-import importlib
 import os
 import threading
 import time
@@ -84,6 +83,9 @@ def _credentials(exchange_id: str, mode: str) -> Dict[str, str]:
 
 
 def _classify_error(exc: Exception) -> str:
+    message = str(exc).lower()
+    if any(x in message for x in ("ip whitelist", "ip address", "ip restriction", "ip not in")):
+        return "IP_RESTRICTION"
     try:
         import ccxt
         if isinstance(exc, ccxt.AuthenticationError):
@@ -96,16 +98,22 @@ def _classify_error(exc: Exception) -> str:
             return "NETWORK_ERROR"
     except Exception:
         pass
-    message = str(exc).lower()
     if any(x in message for x in ("invalid api", "invalid sign", "signature", "api-key", "api key", "passphrase", "authentication")):
         return "INVALID_API"
     if any(x in message for x in ("permission", "not authorized", "unauthorized", "forbidden")):
         return "PERMISSION_ERROR"
-    if any(x in message for x in ("ip whitelist", "ip address", "ip restriction")):
-        return "IP_RESTRICTION"
     if "rate limit" in message or "too many requests" in message:
         return "RATE_LIMITED"
     return "CONNECTION_FAILED"
+
+
+def _safe_error_message(exchange_id: str, mode: str, message: str) -> str:
+    credentials = _credentials(exchange_id, mode)
+    safe = str(message)
+    for secret in credentials.values():
+        if secret:
+            safe = safe.replace(secret, "[REDACTED]")
+    return safe[:240]
 
 
 def create_exchange(exchange_id: str, mode: str):
@@ -204,7 +212,7 @@ def check_connection(exchange_id: str, mode: str, force: bool = False) -> Dict[s
         elif message == "INSTALLED_CCXT_MISSING_EXCHANGE_ADAPTER":
             result.update(status="UNSUPPORTED", message="Installed ccxt does not include this exchange adapter")
         else:
-            result.update(status=_classify_error(exc), message=message[:240])
+            result.update(status=_classify_error(exc), message=_safe_error_message(exchange_id, mode, message))
     result["_checked_at"] = now
     with _STATUS_LOCK:
         _STATUS_CACHE[cache_key] = result
