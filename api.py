@@ -98,13 +98,21 @@ def _save_exchange_ui_state(state):
 async def api_exchanges():
     state = _get_exchange_ui_state()
     items = {}
+    state_changed = False
     for exchange_id, meta in exchange_manager.public_exchange_config().items():
         status = exchange_manager.check_connection(exchange_id, state["mode"])
+        is_enabled = bool(state["enabled"].get(exchange_id, False))
+        if is_enabled and status.get("status") != "CONNECTED":
+            state["enabled"][exchange_id] = False
+            is_enabled = False
+            state_changed = True
         items[exchange_id] = {
             **meta,
             **status,
-            "enabled": bool(state["enabled"].get(exchange_id, False)) and status.get("status") == "CONNECTED",
+            "enabled": is_enabled,
         }
+    if state_changed:
+        _save_exchange_ui_state(state)
     return {"ok": True, "mode": state["mode"], "exchanges": items,
             "note": "Connection status checks private account access only; exchange order execution is not enabled yet."}
 
