@@ -5,7 +5,7 @@
 > **Important:** This project analyses public market data and simulates trades inside its own database. It does **not** place real Binance orders, manage a real exchange account, or guarantee profitable signals. Futures trading is high risk.
 
 - Repository: https://github.com/tuhinfay/Daily-Signal-by-Grok-AI
-- Working branch for these instructions: **v5-enhancement**
+- Working branch for this feature: **feature/multi-exchange-demo-live**
 - Default dashboard port: **8083**
 - Default database: **SQLite** (file: daily_signal.db)
 - Python: **3.10+ recommended; Python 3.12 is used in CI**
