@@ -969,3 +969,51 @@ The dashboard is protected by a backend login page (not a browser-native authent
 The password is checked by the Python backend; it is not embedded in the dashboard HTML or JavaScript. For any internet-facing deployment, set a unique `APP_PASSWORD` environment variable (and optionally `APP_USERNAME`) in the hosting provider and serve the app over HTTPS. Do not rely on the default password for a public production deployment.
 
 The Account tab includes **Clear All Trade & Account Data**. It asks for the password again, then permanently deletes open, pending and closed paper trades and resets the simulated account to the configured demo starting balance. This action cannot be undone.
+
+
+---
+
+## 17. Multi-exchange API connections (new branch)
+
+This branch adds an **Exchange Connections** dashboard for Bitget, Bybit and Binance. Each venue has an independent connection status and ON/OFF selection, with a global Demo/Live account-mode selector. Switching Demo/Live automatically turns all venue selections OFF so that a mode change cannot silently leave an exchange enabled.
+
+### What is included in this stage
+
+- Read-only private API authentication check for each configured exchange.
+- USDT total, available and used balance display when the exchange returns those fields.
+- Explicit status messages for missing credentials, invalid credentials, missing permissions, IP restrictions, rate limits and connection failures.
+- Separate credentials for Demo and Live modes.
+- API secrets remain on the backend and are never sent to dashboard JavaScript.
+- The dashboard ON/OFF control only selects whether a successfully authenticated venue is enabled in the connection manager.
+
+**Important:** this stage is for connection verification and account-balance visibility only. It does **not** place, modify or close exchange orders. Existing My Trades and Auto Trade remain simulated paper trading. Do not treat the Exchange Connections ON switch as permission to place live orders.
+
+### Configure credentials locally
+
+1. Copy `.env.example` to `.env` in the project root.
+2. Fill only the credentials for the exchange and mode you intend to test.
+3. Restart the application after changing `.env`.
+4. Open the **Exchanges** tab, select Demo or Live, press **Test API**, and enable only a venue showing **CONNECTED**.
+
+Example variable names (leave values empty in the repository template):
+
+| Exchange | Live variables | Demo variables |
+|---|---|---|
+| Bitget | `BITGET_API_KEY`, `BITGET_SECRET_KEY`, `BITGET_PASSPHRASE` | `BITGET_DEMO_API_KEY`, `BITGET_DEMO_SECRET_KEY`, `BITGET_DEMO_PASSPHRASE` |
+| Bybit | `BYBIT_API_KEY`, `BYBIT_SECRET_KEY` | `BYBIT_DEMO_API_KEY`, `BYBIT_DEMO_SECRET_KEY` |
+| Binance USD-M Futures | `BINANCE_API_KEY`, `BINANCE_SECRET_KEY` | `BINANCE_DEMO_API_KEY`, `BINANCE_DEMO_SECRET_KEY` |
+
+Use a separate Demo/Testnet API key pair for each Demo environment. Bybit Demo Trading is not the same as Bybit Testnet. Bitget Demo uses a dedicated Demo API key. Binance Demo credentials in this template refer to the USD-M Futures Testnet. Confirm the selected exchange's current API documentation before creating keys.
+
+### Credential security
+
+- The existing `.gitignore` excludes `.env` and `.env.local`.
+- Commit `.env.example` only; never commit `.env`, real API keys, Secret Keys or Passphrases.
+- Use API keys with read and trade permissions only when required. Keep withdrawal and transfer permissions disabled.
+- Bind the API key to the server's fixed public IP where possible.
+- If a key was exposed, revoke it at the exchange immediately and create a replacement.
+
+Official references:
+- Bitget Demo API: https://www.bitget.com/docs/uta/demo-trading/rest-api
+- Bybit Demo API: https://bybit-exchange.github.io/docs/v5/demo
+- Binance API documentation: https://developers.binance.com/docs/derivatives/usds-margined-futures/general-info
