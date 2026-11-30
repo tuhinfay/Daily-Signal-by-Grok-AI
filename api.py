@@ -101,7 +101,7 @@ async def api_exchanges(refresh: bool = False):
     items = {}
     state_changed = False
     for exchange_id, meta in exchange_manager.public_exchange_config().items():
-        status = exchange_manager.check_connection(exchange_id, state["mode"], force=refresh)
+        status = exchange_manager.check_connection(exchange_id, state["mode"], force=refresh, include_account_data=bool(state["enabled"].get(exchange_id, False)))
         is_enabled = bool(state["enabled"].get(exchange_id, False))
         if is_enabled and status.get("status") != "CONNECTED":
             state["enabled"][exchange_id] = False
@@ -133,7 +133,7 @@ async def update_exchange_settings(body: Dict[str, Any]):
         if exchange_id not in exchange_manager.EXCHANGES:
             continue
         if bool(enabled):
-            check = exchange_manager.check_connection(exchange_id, state["mode"], force=True)
+            check = exchange_manager.check_connection(exchange_id, state["mode"], force=True, include_account_data=True)
             if check.get("status") != "CONNECTED":
                 state["enabled"][exchange_id] = False
                 failures[exchange_id] = {"status": check.get("status"), "message": check.get("message")}
