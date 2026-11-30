@@ -252,13 +252,13 @@ def _optional_account_data(client, exchange_id: str, mode: str) -> Dict[str, Any
     return data
 
 
-def check_connection(exchange_id: str, mode: str, force: bool = False) -> Dict[str, Any]:
+def check_connection(exchange_id: str, mode: str, force: bool = False, include_account_data: bool = False) -> Dict[str, Any]:
     """Validate credentials by reading the private account balance."""
     cache_key = f"{exchange_id}:{mode}"
     now = time.time()
     with _STATUS_LOCK:
         cached = _STATUS_CACHE.get(cache_key)
-        if cached and not force and now - cached.get("_checked_at", 0) < _CACHE_TTL:
+        if cached and not force and now - cached.get("_checked_at", 0) < _CACHE_TTL and (not include_account_data or "positions" in cached):
             return {k: v for k, v in cached.items() if not k.startswith("_")}
 
     result: Dict[str, Any] = {
@@ -276,8 +276,9 @@ def check_connection(exchange_id: str, mode: str, force: bool = False) -> Dict[s
             "status": "CONNECTED",
             "message": "API authentication successful",
             "balance": _balance_summary(balance),
-            **_optional_account_data(client, exchange_id, mode),
         })
+        if include_account_data:
+            result.update(_optional_account_data(client, exchange_id, mode))
     except Exception as exc:
         message = str(exc)
         if message == "API_NOT_CONFIGURED":
