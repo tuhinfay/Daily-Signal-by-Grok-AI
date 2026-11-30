@@ -1,0 +1,231 @@
+"""Credential-safe multi-exchange account connectivity.
+
+Credentials are read only from the local process environment / .env file.
+No secret values are returned by any public helper.
+"""
+from __future__ import annotations
+
+import importlib
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict
+
+_ROOT = Path(__file__).resolve().parent.parent
+_ENV_LOADED = False
+_ENV_LOCK = threading.Lock()
+_STATUS_CACHE: Dict[str, Dict[str, Any]] = {}
+_STATUS_LOCK = threading.RLock()
+_CACHE_TTL = 20.0
+
+EXCHANGES = {
+    "bitget": {
+        "label": "Bitget",
+        "ccxt_id": "bitget",
+        "passphrase": True,
+        "demo_method": "sandbox",
+        "products": ["Spot", "USDT Futures"],
+    },
+    "bybit": {
+        "label": "Bybit",
+        "ccxt_id": "bybit",
+        "passphrase": False,
+        "demo_method": "demo",
+        "products": ["Spot", "USDT Perpetual"],
+    },
+    "binance": {
+        "label": "Binance",
+        "ccxt_id": "binanceusdm",
+        "passphrase": False,
+        "demo_method": "sandbox",
+        "products": ["USDT-M Futures"],
+    },
+}
+
+
+def _load_local_env() -> None:
+    """Load simple KEY=VALUE entries without overriding real process env vars."""
+    global _ENV_LOADED
+    if _ENV_LOADED:
+        return
+    with _ENV_LOCK:
+        if _ENV_LOADED:
+            return
+        path = _ROOT / ".env"
+        try:
+            for raw in path.read_text(encoding="utf-8").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                if key and key not in os.environ:
+                    os.environ[key] = value
+        except FileNotFoundError:
+            pass
+        _ENV_LOADED = True
+
+
+def _credentials(exchange_id: str, mode: str) -> Dict[str, str]:
+    _load_local_env()
+    prefix = exchange_id.upper()
+    mode_prefix = f"{prefix}_{mode.upper()}_"
+    # Legacy unqualified variables are treated as LIVE only.
+    key = os.getenv(mode_prefix + "API_KEY", "")
+    secret = os.getenv(mode_prefix + "SECRET_KEY", "")
+    password = os.getenv(mode_prefix + "PASSPHRASE", "")
+    if mode == "live":
+        key = key or os.getenv(prefix + "_API_KEY", "")
+        secret = secret or os.getenv(prefix + "_SECRET_KEY", "")
+        password = password or os.getenv(prefix + "_PASSPHRASE", "")
+    return {"apiKey": key.strip(), "secret": secret.strip(), "password": password.strip()}
+
+
+def _classify_error(exc: Exception) -> str:
+    try:
+        import ccxt
+        if isinstance(exc, ccxt.AuthenticationError):
+            return "INVALID_API"
+        if isinstance(exc, ccxt.PermissionDenied):
+            return "PERMISSION_ERROR"
+        if isinstance(exc, ccxt.RateLimitExceeded):
+            return "RATE_LIMITED"
+        if isinstance(exc, ccxt.NetworkError):
+            return "NETWORK_ERROR"
+    except Exception:
+        pass
+    message = str(exc).lower()
+    if any(x in message for x in ("invalid api", "invalid sign", "signature", "api-key", "api key", "passphrase", "authentication")):
+        return "INVALID_API"
+    if any(x in message for x in ("permission", "not authorized", "unauthorized", "forbidden")):
+        return "PERMISSION_ERROR"
+    if any(x in message for x in ("ip whitelist", "ip address", "ip restriction")):
+        return "IP_RESTRICTION"
+    if "rate limit" in message or "too many requests" in message:
+        return "RATE_LIMITED"
+    return "CONNECTION_FAILED"
+
+
+def create_exchange(exchange_id: str, mode: str):
+    """Create a CCXT client in exactly the requested environment."""
+    exchange_id = str(exchange_id or "").lower()
+    mode = str(mode or "").lower()
+    if exchange_id not in EXCHANGES:
+        raise ValueError("Unsupported exchange")
+    if mode not in ("demo", "live"):
+        raise ValueError("Mode must be demo or live")
+
+    credentials = _credentials(exchange_id, mode)
+    if not credentials["apiKey"] or not credentials["secret"]:
+        raise RuntimeError("API_NOT_CONFIGURED")
+    if EXCHANGES[exchange_id]["passphrase"] and not credentials["password"]:
+        raise RuntimeError("PASSPHRASE_NOT_CONFIGURED")
+
+    import ccxt
+    class_name = EXCHANGES[exchange_id]["ccxt_id"]
+    exchange_class = getattr(ccxt, class_name, None)
+    if exchange_class is None:
+        raise RuntimeError("INSTALLED_CCXT_MISSING_EXCHANGE_ADAPTER")
+
+    config = {
+        **credentials,
+        "enableRateLimit": True,
+        "timeout": 10000,
+        "options": {
+            "defaultType": "future" if exchange_id == "binance" else "swap",
+            "adjustForTimeDifference": True,
+        },
+    }
+    client = exchange_class(config)
+
+    # Demo is deliberately explicit: never silently fall back to live or testnet.
+    if mode == "demo":
+        if exchange_id == "bybit":
+            enable_demo = getattr(client, "enable_demo_trading", None)
+            if not callable(enable_demo):
+                raise RuntimeError("CCXT_UPDATE_REQUIRED_FOR_BYBIT_DEMO")
+            enable_demo(True)
+        else:
+            sandbox = getattr(client, "set_sandbox_mode", None)
+            if not callable(sandbox):
+                raise RuntimeError("CCXT_SANDBOX_NOT_SUPPORTED")
+            sandbox(True)
+    return client
+
+
+def _balance_summary(balance: Dict[str, Any]) -> Dict[str, Any]:
+    total = balance.get("total") or {}
+    free = balance.get("free") or {}
+    used = balance.get("used") or {}
+    currency = "USDT"
+    return {
+        "currency": currency,
+        "total": round(float(total.get(currency) or 0), 8),
+        "free": round(float(free.get(currency) or 0), 8),
+        "used": round(float(used.get(currency) or 0), 8),
+    }
+
+
+def check_connection(exchange_id: str, mode: str, force: bool = False) -> Dict[str, Any]:
+    """Validate credentials by reading the private account balance."""
+    cache_key = f"{exchange_id}:{mode}"
+    now = time.time()
+    with _STATUS_LOCK:
+        cached = _STATUS_CACHE.get(cache_key)
+        if cached and not force and now - cached.get("_checked_at", 0) < _CACHE_TTL:
+            return {k: v for k, v in cached.items() if not k.startswith("_")}
+
+    result: Dict[str, Any] = {
+        "exchange": exchange_id,
+        "mode": mode,
+        "status": "NOT_CONFIGURED",
+        "message": "API credentials have not been added",
+        "balance": None,
+        "checked_at": int(now),
+    }
+    try:
+        client = create_exchange(exchange_id, mode)
+        balance = client.fetch_balance()
+        result.update({
+            "status": "CONNECTED",
+            "message": "API authentication successful",
+            "balance": _balance_summary(balance),
+        })
+    except Exception as exc:
+        message = str(exc)
+        if message == "API_NOT_CONFIGURED":
+            result.update(status="NOT_CONFIGURED", message="API key and secret are missing")
+        elif message == "PASSPHRASE_NOT_CONFIGURED":
+            result.update(status="NOT_CONFIGURED", message="API passphrase is missing")
+        elif message == "CCXT_UPDATE_REQUIRED_FOR_BYBIT_DEMO":
+            result.update(status="UNSUPPORTED", message="Update ccxt to a version supporting Bybit Demo Trading")
+        elif message == "INSTALLED_CCXT_MISSING_EXCHANGE_ADAPTER":
+            result.update(status="UNSUPPORTED", message="Installed ccxt does not include this exchange adapter")
+        else:
+            result.update(status=_classify_error(exc), message=message[:240])
+    result["_checked_at"] = now
+    with _STATUS_LOCK:
+        _STATUS_CACHE[cache_key] = result
+    return {k: v for k, v in result.items() if not k.startswith("_")}
+
+
+def invalidate_status(exchange_id: str | None = None) -> None:
+    with _STATUS_LOCK:
+        if exchange_id:
+            for mode in ("demo", "live"):
+                _STATUS_CACHE.pop(f"{exchange_id}:{mode}", None)
+        else:
+            _STATUS_CACHE.clear()
+
+
+def public_exchange_config() -> Dict[str, Any]:
+    return {
+        key: {
+            "label": value["label"],
+            "products": list(value["products"]),
+            "passphrase_required": value["passphrase"],
+        }
+        for key, value in EXCHANGES.items()
+    }
