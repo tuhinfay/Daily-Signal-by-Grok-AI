@@ -176,6 +176,76 @@ def _balance_summary(balance: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _position_summary(positions: Any) -> list[Dict[str, Any]]:
+    rows = []
+    for item in positions or []:
+        if not isinstance(item, dict):
+            continue
+        contracts = item.get("contracts")
+        try:
+            contracts = float(contracts or 0)
+        except (TypeError, ValueError):
+            contracts = 0.0
+        if not contracts:
+            continue
+        rows.append({
+            "symbol": str(item.get("symbol") or ""),
+            "side": str(item.get("side") or "").upper(),
+            "contracts": round(contracts, 8),
+            "entry_price": item.get("entryPrice"),
+            "mark_price": item.get("markPrice"),
+            "unrealized_pnl": item.get("unrealizedPnl"),
+            "leverage": item.get("leverage"),
+            "liquidation_price": item.get("liquidationPrice"),
+        })
+    return rows[:20]
+
+
+def _order_summary(orders: Any) -> list[Dict[str, Any]]:
+    rows = []
+    for item in orders or []:
+        if not isinstance(item, dict):
+            continue
+        rows.append({
+            "id": str(item.get("id") or ""),
+            "symbol": str(item.get("symbol") or ""),
+            "side": str(item.get("side") or "").upper(),
+            "type": str(item.get("type") or "").upper(),
+            "price": item.get("price"),
+            "amount": item.get("amount"),
+            "filled": item.get("filled"),
+            "status": str(item.get("status") or "").upper(),
+            "timestamp": item.get("timestamp"),
+        })
+    return rows[:10]
+
+
+def _optional_account_data(client) -> Dict[str, Any]:
+    data = {"positions": [], "open_orders": [], "recent_orders": [],
+            "positions_available": False, "orders_available": False}
+    fetch_positions = getattr(client, "fetch_positions", None)
+    if callable(fetch_positions):
+        try:
+            data["positions"] = _position_summary(fetch_positions())
+            data["positions_available"] = True
+        except Exception:
+            pass
+    fetch_open_orders = getattr(client, "fetch_open_orders", None)
+    if callable(fetch_open_orders):
+        try:
+            data["open_orders"] = _order_summary(fetch_open_orders())
+            data["orders_available"] = True
+        except Exception:
+            pass
+    fetch_closed_orders = getattr(client, "fetch_closed_orders", None)
+    if callable(fetch_closed_orders):
+        try:
+            data["recent_orders"] = _order_summary(fetch_closed_orders(None, None, 10))
+        except Exception:
+            pass
+    return data
+
+
 def check_connection(exchange_id: str, mode: str, force: bool = False) -> Dict[str, Any]:
     """Validate credentials by reading the private account balance."""
     cache_key = f"{exchange_id}:{mode}"
@@ -200,6 +270,7 @@ def check_connection(exchange_id: str, mode: str, force: bool = False) -> Dict[s
             "status": "CONNECTED",
             "message": "API authentication successful",
             "balance": _balance_summary(balance),
+            **_optional_account_data(client),
         })
     except Exception as exc:
         message = str(exc)
