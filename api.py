@@ -18,6 +18,7 @@ from scanner.risk_sizing import calculate_position_size
 from scanner.forward_validation import evaluate_forward_trades
 from scanner.indicators import add_indicators, get_latest
 from scanner import db
+from scanner import exchange_manager
 import config
 
 app = FastAPI(title="Daily Signal by Tuhinfay", version="4.0.0")
@@ -75,6 +76,77 @@ async def dashboard_login(request: Request, body: Dict[str, Any]):
     response.set_cookie(_SESSION_COOKIE, _make_session_token(), max_age=_SESSION_TTL,
         httponly=True, secure=secure_cookie, samesite="lax", path="/")
     return response
+
+
+def _get_exchange_ui_state():
+    try:
+        state = json.loads(db.get_meta("exchange_ui_state", "{}") or "{}")
+    except Exception:
+        state = {}
+    mode = str(state.get("mode") or "demo").lower()
+    if mode not in ("demo", "live"):
+        mode = "demo"
+    enabled = state.get("enabled") if isinstance(state.get("enabled"), dict) else {}
+    return {"mode": mode, "enabled": {key: bool(enabled.get(key, False)) for key in exchange_manager.EXCHANGES}}
+
+
+def _save_exchange_ui_state(state):
+    db.set_meta("exchange_ui_state", json.dumps(state, separators=(",", ":")))
+
+
+@app.get("/api/exchanges")
+async def api_exchanges():
+    state = _get_exchange_ui_state()
+    items = {}
+    for exchange_id, meta in exchange_manager.public_exchange_config().items():
+        status = exchange_manager.check_connection(exchange_id, state["mode"])
+        items[exchange_id] = {
+            **meta,
+            **status,
+            "enabled": bool(state["enabled"].get(exchange_id, False)) and status.get("status") == "CONNECTED",
+        }
+    return {"ok": True, "mode": state["mode"], "exchanges": items,
+            "note": "Connection status checks private account access only; exchange order execution is not enabled yet."}
+
+
+@app.post("/api/exchanges/settings")
+async def update_exchange_settings(body: Dict[str, Any]):
+    state = _get_exchange_ui_state()
+    requested_mode = str(body.get("mode") or state["mode"]).lower()
+    if requested_mode not in ("demo", "live"):
+        return JSONResponse({"ok": False, "error": "Mode must be demo or live"}, status_code=400)
+    if requested_mode != state["mode"]:
+        state = {"mode": requested_mode, "enabled": {key: False for key in exchange_manager.EXCHANGES}}
+        exchange_manager.invalidate_status()
+    enabled_changes = body.get("enabled") if isinstance(body.get("enabled"), dict) else {}
+    failures = {}
+    for exchange_id, enabled in enabled_changes.items():
+        if exchange_id not in exchange_manager.EXCHANGES:
+            continue
+        if bool(enabled):
+            check = exchange_manager.check_connection(exchange_id, state["mode"], force=True)
+            if check.get("status") != "CONNECTED":
+                state["enabled"][exchange_id] = False
+                failures[exchange_id] = {"status": check.get("status"), "message": check.get("message")}
+            else:
+                state["enabled"][exchange_id] = True
+        else:
+            state["enabled"][exchange_id] = False
+    _save_exchange_ui_state(state)
+    if failures:
+        return JSONResponse({"ok": False, "mode": state["mode"], "enabled": state["enabled"],
+                             "failures": failures, "error": "One or more exchanges could not be enabled. Check API status."}, status_code=409)
+    return {"ok": True, "mode": state["mode"], "enabled": state["enabled"]}
+
+
+@app.post("/api/exchanges/{exchange_id}/test")
+async def test_exchange_connection(exchange_id: str):
+    if exchange_id not in exchange_manager.EXCHANGES:
+        return JSONResponse({"ok": False, "error": "Unsupported exchange"}, status_code=404)
+    state = _get_exchange_ui_state()
+    result = exchange_manager.check_connection(exchange_id, state["mode"], force=True)
+    return {"ok": result.get("status") == "CONNECTED", "mode": state["mode"], **result}
+
 
 
 @app.middleware("http")
@@ -2158,6 +2230,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 
 .bot-panel{margin:14px 0;border:1px solid #29364a;border-radius:18px;overflow:hidden;background:linear-gradient(145deg,rgba(24,37,57,.98),rgba(12,20,34,.98));box-shadow:0 12px 32px rgba(0,0,0,.18)}
 .bot-summary{list-style:none;display:flex;align-items:center;gap:12px;padding:16px;cursor:pointer}.bot-summary::-webkit-details-marker{display:none}.bot-mark{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(135deg,#173d4b,#1d2b52);color:#63d8cf;font-size:22px}.bot-summary-copy{display:grid;gap:3px;flex:1}.bot-summary-copy b{font-size:16px}.bot-summary-copy small,.bot-enable-row small,.bot-style small,.bot-help{display:block;color:var(--muted,#8995a8);font-size:11px;font-weight:400}.bot-status{font-size:11px;font-weight:800;letter-spacing:.08em;padding:6px 10px;border-radius:20px;background:#303b4d;color:#aab5c6}.bot-chevron{color:#98a7ba;font-size:20px}.bot-panel[open] .bot-chevron{transform:rotate(180deg)}.bot-content{padding:0 16px 16px;border-top:1px solid #29364a}.bot-enable-row{display:flex;justify-content:space-between;align-items:center;padding:14px 0;border-bottom:1px solid #29364a}.bot-enable-row small{margin-top:4px}.bot-section{padding:15px 0;border-bottom:1px solid #29364a}.bot-section-title{font-size:13px;font-weight:750;margin-bottom:12px}.bot-section-title span{color:#59cfc2;margin-right:8px;font-size:11px}.bot-style-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:14px}.bot-style{display:flex;align-items:flex-start;gap:6px;padding:10px 8px;border:1px solid #35445a;border-radius:12px;background:#111d2d;min-width:0}.bot-style:has(input:checked){border-color:#45bfb4;background:rgba(31,112,108,.2);box-shadow:inset 0 0 0 1px rgba(69,191,180,.2)}.bot-style input{margin:2px 0 0;accent-color:#4bd0c2}.bot-style b{font-size:11px;display:block}.bot-style small{font-size:9px;line-height:1.35;margin-top:4px}.bot-content .row2{gap:10px;margin:10px 0}.bot-content label{font-size:12px;color:#c2ccda}.bot-content input:not([type=checkbox]):not([type=radio]),.bot-content select{margin-top:6px;border:1px solid #34445a;border-radius:10px;background:#0d1828;color:#eef4ff;padding:11px 12px;min-height:42px;width:100%;box-sizing:border-box}.bot-content> .bot-section>label{display:block;margin-top:12px}.bot-help{display:inline;font-size:10px;margin-left:4px}.bot-safety{padding:14px 0}.bot-safety label{display:flex;gap:9px;align-items:center;font-size:12px}.bot-safety input{accent-color:#4bd0c2}.bot-safety small{display:block;color:#8995a8;font-size:10px;line-height:1.5;margin:8px 0 0 24px}.bot-footer{display:flex;align-items:center;justify-content:space-between;gap:10px}.bot-paper-note{font-size:9px;color:#55c8b4;letter-spacing:.07em;font-weight:800}.bot-footer .btn{border-radius:11px;padding:11px 16px}.bot-panel[open] .bot-status{background:rgba(32,180,132,.16);color:#53d5aa}
+.exchange-wrap{padding:16px 0 30px}.exchange-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:14px}.exchange-head h2{font-size:18px;margin:0 0 5px}.exchange-head p{font-size:12px;color:var(--muted);margin:0}.exchange-mode{display:grid;gap:5px;min-width:120px}.exchange-mode label{font-size:11px;color:var(--muted)}.exchange-mode select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:9px}.exchange-warning{font-size:11px;color:var(--muted);padding:11px 13px;border:1px solid var(--line);border-radius:10px;margin:10px 0 14px;line-height:1.5}.exchange-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}.exchange-card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:14px;min-width:0}.exchange-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px}.exchange-card h3{font-size:15px;margin:0}.exchange-status{font-size:10px;font-weight:800;border-radius:20px;padding:5px 8px;background:rgba(148,163,184,.12);color:var(--muted)}.exchange-status.ok{background:rgba(34,197,94,.12);color:#4ade80}.exchange-status.bad{background:rgba(239,68,68,.12);color:#fb7185}.exchange-status.warn{background:rgba(245,158,11,.12);color:#fbbf24}.exchange-message{font-size:11px;color:var(--muted);min-height:32px;margin:10px 0;overflow-wrap:anywhere}.exchange-balance{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}.exchange-balance div{background:rgba(148,163,184,.07);border-radius:8px;padding:8px}.exchange-balance em{display:block;font-style:normal;font-size:9px;color:var(--muted)}.exchange-balance b{font-size:12px}.exchange-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}.exchange-actions .btn{font-size:11px;padding:8px 10px}.exchange-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px}.exchange-toggle{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--muted)}.exchange-toggle input{accent-color:#22c55e}@media(max-width:560px){.exchange-head{align-items:stretch;flex-direction:column}.exchange-mode{max-width:180px}}
 </style>
 </head>
 <body>
@@ -2176,6 +2249,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
   <button data-t="trades" onclick="showTab('trades')">My Trades</button>
   <button data-t="movers" onclick="showTab('movers')">Movers</button>
   <button data-t="account" onclick="showTab('account')">Account</button>
+  <button data-t="exchanges" onclick="showTab('exchanges')">Exchanges</button>
 </nav>
 
 <section id="tab-signals">
@@ -2276,6 +2350,19 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
   </div>
 </section>
 
+<section id="tab-exchanges" style="display:none">
+  <div class="exchange-wrap">
+    <div class="exchange-head">
+      <div><h2>Exchange Connections</h2><p>Connect and inspect Demo or Live accounts. API secrets stay on the backend.</p></div>
+      <div class="exchange-mode"><label for="exchangeMode">Account mode</label><select id="exchangeMode" onchange="changeExchangeMode()"><option value="demo">Demo</option><option value="live">Live</option></select></div>
+    </div>
+    <div class="exchange-warning" id="exchangeModeWarning">Demo mode uses separate Demo/Testnet API credentials. Switching modes disables all exchange toggles.</div>
+    <div class="exchange-grid" id="exchangeGrid"><div class="empty">Loading exchange status…</div></div>
+    <div class="exchange-foot"><button class="btn dim" onclick="loadExchanges(true)">Refresh statuses</button><span id="exchangeUpdated" class="hint"></span></div>
+    <div class="exchange-warning">This first stage verifies API access and displays account balance. It does not send real exchange orders; My Trades and Auto Trade remain paper-only.</div>
+  </div>
+</section>
+
 <div id="toast"></div>
 <div class="share-bg" id="shareBg" onclick="if(event.target===this)closeShare()"><div class="share-modal"><h3>Share Trade</h3><div class="share-preview"><canvas id="shareCanvas" width="900" height="1080"></canvas></div><div class="actions"><button class="btn dim" onclick="closeShare()">Close</button><button class="btn good" onclick="saveShareCard()">Save Image</button></div><p class="hint">Save the trade card image to your device.</p></div></div>
 <div class="modal-bg" id="modalBg">
@@ -2356,8 +2443,38 @@ function beep(n=2){if(!soundOn)return;try{const c=new(window.AudioContext||windo
 function toast(m,ms=2800){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',ms);}
 function toggleSound(){soundOn=!soundOn;voiceOn=soundOn;soundBtn.textContent=soundOn?'Voice ON':'Voice OFF';if(soundOn)speak('Voice on');}
 async function toggleAuto(){autoScan=!autoScan;await fetch('/api/auto-scan?enabled='+(autoScan?'true':'false'),{method:'POST'});autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';toast(autoScan?'Auto-scan started':'Auto-scan stopped');if(autoScan)runScan();}
-function showTab(n){['signals','trades','movers','account'].forEach(x=>{const el=document.getElementById('tab-'+x);if(el)el.style.display=x===n?'block':'none';});document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===n));if(n==='trades')loadTrades();if(n==='movers')loadMovers();if(n==='account')loadAccount();}
+function showTab(n){['signals','trades','movers','account','exchanges'].forEach(x=>{const el=document.getElementById('tab-'+x);if(el)el.style.display=x===n?'block':'none';});document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===n));if(n==='trades')loadTrades();if(n==='movers')loadMovers();if(n==='account')loadAccount();if(n==='exchanges')loadExchanges();}
 function setStyle(s){style=s;pinManual=false;document.querySelectorAll('.filters button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));loadSignals();}
+function exchangeEscape(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function exchangeStatusLabel(s){return ({CONNECTED:'CONNECTED',NOT_CONFIGURED:'NOT CONFIGURED',INVALID_API:'INVALID API',PERMISSION_ERROR:'PERMISSION ERROR',IP_RESTRICTION:'IP RESTRICTION',NETWORK_ERROR:'NETWORK ERROR',RATE_LIMITED:'RATE LIMITED',CONNECTION_FAILED:'CONNECTION FAILED',UNSUPPORTED:'UNSUPPORTED'})[s]||s||'UNKNOWN';}
+function exchangeStatusClass(s){return s==='CONNECTED'?'ok':(['INVALID_API','CONNECTION_FAILED','NETWORK_ERROR','IP_RESTRICTION'].includes(s)?'bad':'warn');}
+async function loadExchanges(force=false){
+  const grid=document.getElementById('exchangeGrid');if(!grid)return;
+  try{
+    const r=await fetch('/api/exchanges',{cache:'no-store'}),d=await r.json();
+    if(!r.ok||!d.ok)throw new Error(d.error||'Could not load exchange status');
+    const mode=document.getElementById('exchangeMode');if(mode)mode.value=d.mode||'demo';
+    const warning=document.getElementById('exchangeModeWarning');
+    if(warning)warning.textContent=(d.mode==='live'?'LIVE MODE: real account data is shown. This screen does not place orders. Switching modes disables all exchange toggles.':'DEMO MODE: separate Demo/Testnet API credentials are required. Switching modes disables all exchange toggles.');
+    grid.innerHTML=Object.entries(d.exchanges||{}).map(([id,x])=>{
+      const bal=x.balance?'<div class="exchange-balance"><div><em>Total USDT</em><b>'+fmt(x.balance.total)+'</b></div><div><em>Available</em><b>'+fmt(x.balance.free)+'</b></div><div><em>Used</em><b>'+fmt(x.balance.used)+'</b></div></div>':'';
+      const active=x.enabled?'<span style="color:#4ade80;font-weight:800">ON</span>':'<span style="color:var(--muted)">OFF</span>';
+      return '<div class="exchange-card"><div class="exchange-card-head"><h3>'+exchangeEscape(x.label||id)+'</h3><span class="exchange-status '+exchangeStatusClass(x.status)+'">'+exchangeStatusLabel(x.status)+'</span></div><div class="exchange-message">'+exchangeEscape(x.message||'')+'</div>'+bal+'<div class="exchange-toggle"><span>Trading connection</span>'+active+'</div><div class="exchange-actions"><button class="btn dim" onclick="testExchange(\''+id+'\')">Test API</button><button class="btn '+(x.enabled?'bad':'good')+'" onclick="toggleExchange(\''+id+'\','+(!x.enabled)+')">'+(x.enabled?'Turn OFF':'Turn ON')+'</button></div><div class="hint" style="margin-top:8px">Products: '+exchangeEscape((x.products||[]).join(' · '))+'</div></div>';
+    }).join('')||'<div class="empty">No exchanges available</div>';
+    const stamp=document.getElementById('exchangeUpdated');if(stamp)stamp.textContent='Updated '+new Date().toLocaleTimeString();
+  }catch(e){grid.innerHTML='<div class="empty">Exchange status error: '+exchangeEscape(e.message)+'</div>';}
+}
+async function changeExchangeMode(){
+  const mode=document.getElementById('exchangeMode').value;
+  if(mode==='live'&&!confirm('Switch dashboard to LIVE account mode? All exchange toggles will be turned OFF. This does not place an order.')){document.getElementById('exchangeMode').value='demo';return;}
+  try{const r=await fetch('/api/exchanges/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode})}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Mode switch failed');toast('Switched to '+mode.toUpperCase()+' mode; all exchanges are OFF');loadExchanges(true);}catch(e){toast(e.message);loadExchanges();}
+}
+async function toggleExchange(id,enabled){
+  try{const r=await fetch('/api/exchanges/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:{[id]:enabled}})}),d=await r.json();if(!r.ok||!d.ok){const f=d.failures&&d.failures[id];throw new Error((f&&f.message)||d.error||'Could not change exchange state');}toast(id.toUpperCase()+(enabled?' enabled':' disabled'));loadExchanges(true);}catch(e){toast(id.toUpperCase()+': '+e.message);loadExchanges(true);}
+}
+async function testExchange(id){
+  try{const r=await fetch('/api/exchanges/'+id+'/test',{method:'POST'}),d=await r.json();toast(id.toUpperCase()+': '+(d.status||d.error||'Test complete')+(d.message?' — '+d.message:''));loadExchanges(true);}catch(e){toast('API test failed: '+e.message);}
+}
 function fmt(n){return Number(n).toLocaleString(undefined,{maximumFractionDigits:2});}
 function fmtPrice(n,precision){const v=Number(n);if(!Number.isFinite(v))return '—';const p=precision!=null&&Number.isInteger(Number(precision))?Math.max(0,Math.min(Number(precision),12)):8;return p===0?v.toFixed(0):v.toFixed(p).replace(/0+$/,'').replace(/\.$/,'');}
 function fmtSymbolPrice(symbol,n,precision){return fmtPrice(n,precision);}
