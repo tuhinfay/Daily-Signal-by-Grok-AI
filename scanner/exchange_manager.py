@@ -273,7 +273,10 @@ def check_connection(exchange_id: str, mode: str, force: bool = False, include_a
     }
     try:
         client = create_exchange(exchange_id, mode)
-        balance = client.fetch_balance()
+        # Bitget requires an explicit futures productType for its classic
+        # USDT-M account balance endpoint; relying on the adapter default can
+        # route some account versions to a non-existent endpoint (40404).
+        balance = client.fetch_balance({"productType": "USDT-FUTURES"}) if exchange_id == "bitget" else client.fetch_balance()
         result.update({
             "status": "CONNECTED",
             "message": "API authentication successful",
@@ -287,8 +290,8 @@ def check_connection(exchange_id: str, mode: str, force: bool = False, include_a
             result.update(status="NOT_CONFIGURED", message="API key and secret are missing")
         elif message == "PASSPHRASE_NOT_CONFIGURED":
             result.update(status="NOT_CONFIGURED", message="API passphrase is missing")
-        elif message == "CCXT_UPDATE_REQUIRED_FOR_BYBIT_DEMO":
-            result.update(status="UNSUPPORTED", message="Update ccxt to a version supporting Bybit Demo Trading")
+        elif message == "CCXT_UPDATE_REQUIRED_FOR_DEMO_TRADING":
+            result.update(status="UNSUPPORTED", message="Installed ccxt is too old for native Demo Trading; upgrade to the required version")
         elif message == "INSTALLED_CCXT_MISSING_EXCHANGE_ADAPTER":
             result.update(status="UNSUPPORTED", message="Installed ccxt does not include this exchange adapter")
         else:
