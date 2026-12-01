@@ -190,18 +190,29 @@ _market_structure_cache: Dict[str, Dict[str, Any]] = {}
 _market_structure_refresh_at: Dict[str, float] = {}
 _market_structure_rotation = 0
 _daily_market_context_cache: Dict[str, Dict[str, Any]] = {}
+_trade_indicator_refresh_at: Dict[str, float] = {}
 
 
 def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
-    """Freeze the latest available market snapshot at the moment a trade closes."""
+    """Freeze all currently cached market context and rolling 24h change at close."""
     symbol = _market_symbol_key(str(trade.get("symbol") or ""))
-    snapshot = dict(_market_structure_cache.get(symbol) or {})
+    snapshot = dict(_market_structure_cache.get(symbol) or trade.get("market_structure") or {})
     snapshot.update(_daily_market_context_cache.get(symbol) or {})
     if snapshot:
         trade["market_structure"] = snapshot
         for key in ("daily_open", "daily_high", "daily_low", "change_7d_pct", "change_30d_pct", "change_1y_pct"):
             if snapshot.get(key) is not None:
                 trade[key] = snapshot[key]
+    cached = _daily_open_cache.get(symbol) or {}
+    change = cached.get("change")
+    if change is None:
+        try:
+            change = BinanceClient(futures=True).get_24h_change_pct(symbol)
+        except Exception as exc:
+            print(f"[trade-close-snapshot] 24h ticker {symbol}: {exc}")
+    if change is not None:
+        trade["daily_change_pct"] = round(float(change), 2)
+    trade["closed_market_snapshot_at"] = datetime.now(timezone.utc).isoformat()
 
 
 def _nearest_support_resistance(df, price):
@@ -228,8 +239,8 @@ def _nearest_support_resistance(df, price):
 
 
 def _timeframe_trend_map(data: Dict[str, Any]) -> Dict[str, str]:
-    """EMA9/EMA21 trend labels for available signal timeframes."""
-    trends = {}
+    """EMA9/EMA21 trend labels; unavailable frames are explicit, never blank."""
+    trends = {tf: "N/A" for tf in ("15m", "1h", "4h", "1d")}
     for tf in ("15m", "1h", "4h", "1d"):
         try:
             frame = data.get(tf)
@@ -247,6 +258,58 @@ def _timeframe_trend_map(data: Dict[str, Any]) -> Dict[str, str]:
 def _market_symbol_key(symbol: Any) -> str:
     """Canonical key shared by scanner cache and trade API (e.g. BTC/USDT:USDT -> BTCUSDT)."""
     return str(symbol or "").upper().replace("/", "").split(":")[0]
+
+
+def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str, Any]]) -> None:
+    """Refresh technical context for open trades even when no new signal exists."""
+    key = _market_symbol_key(symbol)
+    now = time_mod.monotonic()
+    if now - _trade_indicator_refresh_at.get(key, 0.0) < 60:
+        return
+    _trade_indicator_refresh_at[key] = now
+    frames = {}
+    for tf in ("15m", "1h", "4h", "1d"):
+        if client.rate_limited:
+            break
+        try:
+            frame = client.fetch_ohlcv(symbol, timeframe=tf, limit=config.CANDLE_LIMIT.get(tf, 120))
+            if frame is not None and len(frame) >= 25:
+                frames[tf] = frame
+        except Exception as exc:
+            print(f"[trade-indicators] {key} {tf}: {exc}")
+    if not frames:
+        return
+    trends = _timeframe_trend_map(frames)
+    adx_value = rsi_value = None
+    try:
+        if frames.get("4h") is not None:
+            value = float(get_latest(add_indicators(frames["4h"])).get("adx"))
+            if value == value and abs(value) != float("inf"):
+                adx_value = round(value, 1)
+    except (TypeError, ValueError, KeyError, OverflowError):
+        pass
+    try:
+        if frames.get("1h") is not None:
+            value = float(get_latest(add_indicators(frames["1h"])).get("rsi"))
+            if value == value and abs(value) != float("inf"):
+                rsi_value = round(value, 1)
+    except (TypeError, ValueError, KeyError, OverflowError):
+        pass
+    stamp = datetime.now(timezone.utc).isoformat()
+    for position in positions:
+        previous = dict(position.get("timeframe_trends") or {})
+        previous.update({tf: trend for tf, trend in trends.items() if trend != "N/A"})
+        position["timeframe_trends"] = {tf: previous.get(tf, "N/A") for tf in ("15m", "1h", "4h", "1d")}
+        if adx_value is not None:
+            position["signal_adx"] = adx_value
+        if rsi_value is not None:
+            position["signal_rsi"] = rsi_value
+        position["bias_1d"] = position["timeframe_trends"].get("1d") or position.get("bias_1d") or "N/A"
+        position["bias_4h"] = position["timeframe_trends"].get("4h") or position.get("bias_4h") or "N/A"
+        position["indicator_updated_at"] = stamp
+        db.save_trade(position)
+
+
 _bot_config = {"enabled": False, "symbols": "", "min_score": 75, "min_quality": "A", "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8, "exit_on_opposite": True, "trade_style": "day", "cooldown_minutes": 30, "max_symbol_trades_day": 3, "max_daily_loss_pct": 2.0, "min_rr": 1.5, "direction": "both", "advanced_enabled": False, "advanced_sl_pct": 0.0, "advanced_tp1_pct": 0.0, "advanced_tp2_pct": 0.0, "advanced_limit_offset_pct": 0.0, "advanced_profit_lock": False, "advanced_profit_activation_pct": 0.8, "advanced_profit_callback_pct": 0.5, "dca_range_min_pct": 0.0, "dca_range_max_pct": 0.0}
 
 def _utc_daily_change_pct(df, current_price=None):
@@ -526,7 +589,7 @@ def _run_paper_auto_bot(signals):
         opened = [t for t in _trades.values() if t.get("status") in ("OPEN", "PENDING")]
         if cfg.get("advanced_enabled") and cfg.get("dca_enabled") and strategy != "hybrid":
             gap = max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
-            max_adds = max(1, min(int(cfg.get("dca_max_orders") or 3), 5))
+            max_adds = max(1, min(int(cfg.get("dca_max_orders") or 3), 100))
             multiplier = max(1.0, min(float(cfg.get("dca_multiplier") or 2.0), 3.0))
             for position in list(opened):
                 if not position.get("auto_trade") or position.get("status") != "OPEN": continue
@@ -577,7 +640,7 @@ def _run_paper_auto_bot(signals):
         if max_daily_loss and daily_bot_pnl <= -max_daily_loss:
             print(f"[auto-bot] daily loss guard active: {daily_bot_pnl:.2f} USDT")
             return
-        max_open = min(int(cfg.get("max_open") or 2), int(getattr(config, "V5_MAX_OPEN_PAPER_TRADES", 2))) if strategy == "hybrid" else int(cfg.get("max_open") or 2)
+        max_open = max(1, min(int(cfg.get("max_open") or 2), 100))
         for sig in sorted(signals or [], key=lambda x: int(x.get("score") or 0), reverse=True):
             if len(opened) >= max_open: break
             sym, side = str(sig.get("symbol") or "").upper(), str(sig.get("side") or "").upper()
@@ -834,14 +897,23 @@ def run_scan(top_n: int = 12):
             }
             _market_structure_cache[_market_symbol_key(sym)] = structure_snapshot
             _market_structure_refresh_at[_market_symbol_key(sym)] = time_mod.monotonic()
-            # Keep running-trade market context live; closed trades are intentionally immutable.
-            for position in _trades.values():
-                if position.get("status") == "OPEN" and _market_symbol_key(position.get("symbol")) == _market_symbol_key(sym):
-                    position["market_structure"] = dict(structure_snapshot)
-                    for field in ("daily_open", "daily_high", "daily_low", "change_7d_pct", "change_30d_pct", "change_1y_pct"):
-                        if structure_snapshot.get(field) is not None:
-                            position[field] = structure_snapshot[field]
-                    db.save_trade(position)
+            # Keep running-trade context live; closed trades are immutable.
+            open_symbol_positions = [
+                position for position in _trades.values()
+                if position.get("status") == "OPEN"
+                and _market_symbol_key(position.get("symbol")) == _market_symbol_key(sym)
+            ]
+            for position in open_symbol_positions:
+                position["market_structure"] = dict(structure_snapshot)
+                for field in ("daily_open", "daily_high", "daily_low", "change_7d_pct", "change_30d_pct", "change_1y_pct"):
+                    if structure_snapshot.get(field) is not None:
+                        position[field] = structure_snapshot[field]
+                cached_24h = _daily_open_cache.get(_market_symbol_key(sym)) or {}
+                if cached_24h.get("change") is not None:
+                    position["daily_change_pct"] = cached_24h["change"]
+                db.save_trade(position)
+            if open_symbol_positions and not client.rate_limited:
+                _refresh_open_trade_indicators(client, sym, open_symbol_positions)
             imbalance = book.get("book_imbalance_pct")
             spread = book.get("spread_pct")
             for item in signals:
@@ -1417,7 +1489,7 @@ async def get_auto_trade():
 @app.post("/api/auto-trade")
 async def set_auto_trade(body: Dict[str, Any]):
     try:
-        _bot_config.update({"advanced_enabled": bool(body.get("advanced_enabled", False)), "advanced_sl_pct": max(0.0,min(float(body.get("advanced_sl_pct",0)),50.0)), "advanced_tp1_pct": max(0.0,min(float(body.get("advanced_tp1_pct",0)),100.0)), "advanced_tp2_pct": max(0.0,min(float(body.get("advanced_tp2_pct",0)),200.0)), "advanced_limit_offset_pct": max(0.0,min(float(body.get("advanced_limit_offset_pct",0)),20.0)), "advanced_profit_lock": bool(body.get("advanced_profit_lock",False)), "advanced_profit_activation_pct": max(0.1,min(float(body.get("advanced_profit_activation_pct",0.8)),50.0)), "advanced_profit_callback_pct": max(0.1,min(float(body.get("advanced_profit_callback_pct",0.5)),5.0)), "dca_range_min_pct": max(0.0,min(float(body.get("dca_range_min_pct",0)),50.0)), "dca_range_max_pct": max(0.0,min(float(body.get("dca_range_max_pct",0)),100.0)), "enabled": bool(body.get("enabled", False)), "symbols": str(body.get("symbols") or "").upper().replace(" ", "")[:500], "min_score": max(60,min(int(body.get("min_score",75)),100)), "min_quality": str(body.get("min_quality") or "A").upper(), "amount_usd": max(5.0,min(float(body.get("amount_usd",50)),1000000.0)), "max_open": max(1,min(int(body.get("max_open",2)),10)), "trailing_pct": max(0.0,min(float(body.get("trailing_pct",0.8)),5.0)), "exit_on_opposite": bool(body.get("exit_on_opposite",True)), "trade_style": str(body.get("trade_style") or "day").lower(), "cooldown_minutes": max(0,min(int(body.get("cooldown_minutes",30)),1440)), "max_symbol_trades_day": max(1,min(int(body.get("max_symbol_trades_day",3)),30)), "max_daily_loss_pct": max(0.0,min(float(body.get("max_daily_loss_pct",2.0)),20.0)), "min_rr": max(1.0,min(float(body.get("min_rr",1.5)),10.0)), "direction": str(body.get("direction") or "both").lower(), "dca_enabled": bool(body.get("dca_enabled", False)), "dca_gap_pct": max(0.1,min(float(body.get("dca_gap_pct",1.5)),20.0)), "dca_max_orders": max(1,min(int(body.get("dca_max_orders",3)),5)), "dca_multiplier": max(1.0,min(float(body.get("dca_multiplier",2.0)),3.0))})
+        _bot_config.update({"advanced_enabled": bool(body.get("advanced_enabled", False)), "advanced_sl_pct": max(0.0,min(float(body.get("advanced_sl_pct",0)),50.0)), "advanced_tp1_pct": max(0.0,min(float(body.get("advanced_tp1_pct",0)),100.0)), "advanced_tp2_pct": max(0.0,min(float(body.get("advanced_tp2_pct",0)),200.0)), "advanced_limit_offset_pct": max(0.0,min(float(body.get("advanced_limit_offset_pct",0)),20.0)), "advanced_profit_lock": bool(body.get("advanced_profit_lock",False)), "advanced_profit_activation_pct": max(0.1,min(float(body.get("advanced_profit_activation_pct",0.8)),50.0)), "advanced_profit_callback_pct": max(0.1,min(float(body.get("advanced_profit_callback_pct",0.5)),5.0)), "dca_range_min_pct": max(0.0,min(float(body.get("dca_range_min_pct",0)),50.0)), "dca_range_max_pct": max(0.0,min(float(body.get("dca_range_max_pct",0)),100.0)), "enabled": bool(body.get("enabled", False)), "symbols": str(body.get("symbols") or "").upper().replace(" ", "")[:500], "min_score": max(60,min(int(body.get("min_score",75)),100)), "min_quality": str(body.get("min_quality") or "A").upper(), "amount_usd": max(5.0,min(float(body.get("amount_usd",50)),1000000.0)), "max_open": max(1,min(int(body.get("max_open",2)),100)), "trailing_pct": max(0.0,min(float(body.get("trailing_pct",0.8)),5.0)), "exit_on_opposite": bool(body.get("exit_on_opposite",True)), "trade_style": str(body.get("trade_style") or "day").lower(), "cooldown_minutes": max(0,min(int(body.get("cooldown_minutes",30)),1440)), "max_symbol_trades_day": max(1,min(int(body.get("max_symbol_trades_day",3)),30)), "max_daily_loss_pct": max(0.0,min(float(body.get("max_daily_loss_pct",2.0)),20.0)), "min_rr": max(1.0,min(float(body.get("min_rr",1.5)),10.0)), "direction": str(body.get("direction") or "both").lower(), "dca_enabled": bool(body.get("dca_enabled", False)), "dca_gap_pct": max(0.1,min(float(body.get("dca_gap_pct",1.5)),20.0)), "dca_max_orders": max(1,min(int(body.get("dca_max_orders",3)),100)), "dca_multiplier": max(1.0,min(float(body.get("dca_multiplier",2.0)),3.0))})
         if _bot_config["dca_range_max_pct"] and _bot_config["dca_range_max_pct"] < _bot_config["dca_range_min_pct"]:
             return JSONResponse({"ok":False,"error":"DCA range maximum must be greater than minimum"},status_code=400)
         if _bot_config["trade_style"] not in ("scalp","day","swing"): _bot_config["trade_style"] = "day"
@@ -1622,20 +1694,19 @@ async def api_trades():
     for trade in trades:
         symbol = _market_symbol_key(trade.get("symbol"))
         trade["price_precision"] = _symbol_price_precision.get(symbol)
-        trade["market_structure"] = dict(_market_structure_cache.get(symbol) or {})
-        trade.update(_daily_market_context_cache.get(symbol) or {})
-        trade["market_structure"].update(_daily_market_context_cache.get(symbol) or {})
-        trade["market_structure"]["liquidations"] = get_liquidation_summary(symbol)
         if trade.get("status") == "OPEN":
+            # Only open trades get live market updates. Closed trade snapshots stay frozen.
+            trade["market_structure"] = dict(_market_structure_cache.get(symbol) or trade.get("market_structure") or {})
+            trade.update(_daily_market_context_cache.get(symbol) or {})
+            trade["market_structure"].update(_daily_market_context_cache.get(symbol) or {})
+            trade["market_structure"]["liquidations"] = get_liquidation_summary(symbol)
             pressure = trade["market_structure"].setdefault("market_pressure", {})
             pressure["multi_exchange"] = get_multi_exchange_context(symbol)
+            cached = _daily_open_cache.get(symbol)
+            if cached and cached.get("change") is not None:
+                trade["daily_change_pct"] = cached["change"]
         trade["opened_at"] = _trade_opened_at(trade)
         trade["duration_seconds"] = _trade_duration_seconds(trade)
-        if trade.get("status") != "OPEN":
-            continue
-        cached = _daily_open_cache.get(symbol)
-        if cached and cached.get("change") is not None:
-            trade["daily_change_pct"] = cached["change"]
     return JSONResponse(
         {"trades": trades, "account": _account, "stats": _stats()},
         headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
@@ -1827,6 +1898,8 @@ def create_trade(body: TradeCreate):
     # optional scale metadata
     scale_mode = body.scale_mode if body.scale_mode in ("flat", "ascending") else None
     scale_orders = int(body.scale_orders or 0) if scale_mode else 0
+    if scale_mode and not 2 <= scale_orders <= 100:
+        return JSONResponse({"ok": False, "error": "Scaled entry orders must be between 2 and 100"}, status_code=400)
 
     # Liquidity is not used by order execution or the trade card; avoid a
     # blocking Binance ticker request during order placement.
@@ -1839,7 +1912,7 @@ def create_trade(body: TradeCreate):
         "leverage": lev, "max_leverage": max_lev, "leverage_verified": max_lev is not None, "margin_mode": margin_mode,
         "trade_style": (str(body.trade_style).lower() if str(body.trade_style or "").lower() in ("scalp", "day", "swing") else "day"),
         "signal_adx": body.signal_adx, "signal_rsi": body.signal_rsi,
-        "timeframe_trends": dict(body.timeframe_trends or {}), "bias_1d": body.bias_1d, "bias_4h": body.bias_4h,
+        "timeframe_trends": {tf: (body.timeframe_trends or {}).get(tf, "N/A") for tf in ("15m", "1h", "4h", "1d")}, "bias_1d": body.bias_1d or "N/A", "bias_4h": body.bias_4h or "N/A",
         "qty": round(qty, 6), "margin": round(margin, 2), "notional": round(notional, 2),
         "risk_usd": round(risk_usd, 2), "liquidity": liq,
         "trailing_pct": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled else None), "callback_rate": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled else None), "trailing_activation_price": None,
@@ -1848,7 +1921,7 @@ def create_trade(body: TradeCreate):
         "dca_reference_entry": entry_price,
         "advanced_dca_enabled": bool(body.advanced_enabled and body.dca_enabled),
         "dca_gap_pct": max(0.1, min(float(body.dca_gap_pct or 1.5), 20.0)),
-        "dca_max_orders": max(1, min(int(body.dca_max_orders or 3), 5)),
+        "dca_max_orders": max(1, min(int(body.dca_max_orders or 3), 100)),
         "dca_multiplier": max(1.0, min(float(body.dca_multiplier or 1.5), 3.0)),
         "dca_lower_price": float(body.dca_lower_price or 0) or None,
         "dca_upper_price": float(body.dca_upper_price or 0) or None,
@@ -1937,7 +2010,7 @@ def create_trade(body: TradeCreate):
         existing_trade["dca_count"] = int(existing_trade.get("dca_count") or 0) + 1
         existing_trade.setdefault("dca_history", []).append({"price": body.entry, "qty": round(qty, 8), "notional": round(notional, 2), "margin": round(margin, 2), "created_at": datetime.now(timezone.utc).isoformat()})
         if body.advanced_enabled:
-            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 3),5)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.5),3.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5)})
+            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 3),100)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.5),3.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5)})
             if existing_trade["profit_lock_enabled"]:
                 existing_trade["callback_rate"] = existing_trade["profit_callback_pct"]
                 existing_trade["trailing_pct"] = existing_trade["profit_callback_pct"]
@@ -2313,14 +2386,14 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <label><input id="botAdvProfitLock" type="checkbox"> Enable profit-lock trailing</label>
         <div class="bot-section-title" style="margin-top:14px">DCA & Scaled Entry</div>
         <div class="row2"><div><label>Auto DCA / Scale</label><select id="botDcaEnabled"><option value="false">OFF</option><option value="true">ON</option></select></div><div><label>Entry gap (%)</label><input id="botDcaGap" type="number" min="0.1" max="20" step="0.1" value="1.5"></div></div>
-        <div class="row2"><div><label>Maximum add orders</label><input id="botDcaMax" type="number" min="1" max="5" value="3"></div><div><label>Next order multiplier</label><input id="botDcaMultiplier" type="number" min="1" max="3" step="0.1" value="2"></div></div>
+        <div class="row2"><div><label>Maximum add orders</label><input id="botDcaMax" type="number" min="1" max="100" value="3"></div><div><label>Next order multiplier</label><input id="botDcaMultiplier" type="number" min="1" max="3" step="0.1" value="2"></div></div>
         <div class="row2"><div><label>DCA range from %</label><input id="botDcaMinPct" type="number" min="0" max="50" step="0.1" value="0"></div><div><label>DCA range up to % (0 = no cap)</label><input id="botDcaMaxPct" type="number" min="0" max="100" step="0.1" value="0"></div></div>
         <small class="bot-help">Adds to an existing bot position after each adverse price move by the configured gap. Adds are capped by order count and multiplier.</small>
         </div>
       </div>
       <div class="bot-section">
         <div class="bot-section-title"><span>04</span> Position & limits</div>
-        <div class="row2"><div><label>Position value (USDT)</label><input id="botAmount" type="number" min="5" max="1000000" step="any" value="50"></div><div><label>Max open bot trades</label><input id="botMaxOpen" type="number" min="1" max="10" value="2"></div></div>
+        <div class="row2"><div><label>Position value (USDT)</label><input id="botAmount" type="number" min="5" max="1000000" step="any" value="50"></div><div><label>Max open bot trades</label><input id="botMaxOpen" type="number" min="1" max="100" value="2"></div></div>
         <div class="row2"><div><label>Max trades / coin / day</label><input id="botMaxSymbolDay" type="number" min="1" max="30" value="3"></div><div><label>Coin cooldown (minutes)</label><input id="botCooldown" type="number" min="0" max="1440" value="30"></div></div>
         <div class="row2"><div><label>Daily loss limit (%)</label><input id="botDailyLoss" type="number" min="0" max="20" step="0.1" value="2"></div><div><label>Trailing stop (%) <small class="bot-help">0 = off</small></label><input id="botTrail" type="number" min="0" max="5" step="0.1" value="0.8"></div></div>
       </div>
@@ -2412,7 +2485,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <div id="box_qty" style="display:none"><label>Quantity</label><input type="number" id="m_qty" step="any" oninput="updateOrderPreview()"></div>
     <input type="hidden" id="m_scale" value="">
     <div id="scaledOrderFields" style="display:none">
-    <div class="row2"><div><label>Number of Orders</label><input type="number" id="m_scale_n" min="2" max="50" placeholder="2–50" oninput="updateOrderPreview()"></div><div></div></div>
+    <div class="row2"><div><label>Number of Orders</label><input type="number" id="m_scale_n" min="2" max="100" placeholder="2–100" oninput="updateOrderPreview()"></div><div></div></div>
     <div class="row2" id="scaleRangeFields" style="display:none">
       <div><label>Lower Range Price</label><input type="number" id="m_scale_low" min="0" step="any" placeholder="Range low" oninput="updateOrderPreview()"></div>
       <div><label>Upper Range Price</label><input type="number" id="m_scale_high" min="0" step="any" placeholder="Range high" oninput="updateOrderPreview()"></div>
@@ -2420,7 +2493,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     </div>
     <details class="trade-details" id="addAdvanced"><summary>Advanced Option</summary>
       <label><input type="checkbox" id="m_adv_dca"> Enable DCA</label>
-      <div class="row2"><div><label>DCA gap %</label><input type="number" id="m_dca_gap" min="0.1" max="20" step="0.1" value="1.5"></div><div><label>Maximum DCA orders</label><input type="number" id="m_dca_max" min="1" max="5" value="3"></div></div>
+      <div class="row2"><div><label>DCA gap %</label><input type="number" id="m_dca_gap" min="0.1" max="20" step="0.1" value="1.5"></div><div><label>Maximum DCA orders</label><input type="number" id="m_dca_max" min="1" max="100" value="3"></div></div>
       <div class="row2"><div><label>DCA multiplier</label><input type="number" id="m_dca_mult" min="1" max="3" step="0.1" value="1.5"></div><div><label>Limit Entry Offset %</label><input type="number" id="m_limit_offset" min="0" max="20" step="0.1" placeholder="Optional"></div></div>
       <div class="row2"><div><label>DCA lower price (optional)</label><input type="number" id="m_dca_low" min="0" step="any"></div><div><label>DCA upper price (optional)</label><input type="number" id="m_dca_high" min="0" step="any"></div></div>
       <div class="row2"><div><label>SL % override</label><input type="number" id="m_sl_pct" min="0" max="50" step="0.1" placeholder="Optional"></div><div><label>TP1 % override</label><input type="number" id="m_tp1_pct" min="0" max="100" step="0.1" placeholder="Optional"></div></div>
@@ -2720,7 +2793,7 @@ async function submitTrade(){
   if(mode==='risk')body.risk_pct=+m_risk.value||1;
   if(mode==='qty')body.quantity=+m_qty.value;
   if(body.scale_mode&&typ!=='LIMIT'){toast('Scaled orders require Limit order type');return;}
-  if(body.scale_mode&&(!Number.isInteger(body.scale_orders)||body.scale_orders<2||body.scale_orders>50)){toast('Set number of scaled orders (2–50)');return;}
+  if(body.scale_mode&&(!Number.isInteger(body.scale_orders)||body.scale_orders<2||body.scale_orders>100)){toast('Set number of scaled orders (2–100)');return;}
   if(body.scale_mode&&(!(rangeLow>0&&rangeHigh>rangeLow))){toast('Set a valid Lower Range and Upper Range');return;}
   if(body.scale_mode&&((m_side.value==='LONG'&&rangeHigh>=(+m_mkt.value||0))||(m_side.value==='SHORT'&&rangeLow<=(+m_mkt.value||0)))){toast('LONG range must be below market; SHORT range must be above market');return;}
   if(body.scale_mode&&body.scale_orders>=2&&!confirm('Place '+body.scale_orders+' separate pending orders?'))return;
