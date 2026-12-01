@@ -191,6 +191,7 @@ _market_structure_refresh_at: Dict[str, float] = {}
 _market_structure_rotation = 0
 _daily_market_context_cache: Dict[str, Dict[str, Any]] = {}
 _trade_indicator_refresh_at: Dict[str, float] = {}
+_open_trade_rotation = 0
 
 
 def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
@@ -735,7 +736,7 @@ def _run_paper_auto_bot(signals):
     except Exception as exc: print("[auto-bot] safe cycle error:", exc)
 
 def run_scan(top_n: int = 12):
-    global _scan_retry_after, _market_structure_rotation
+    global _scan_retry_after, _market_structure_rotation, _open_trade_rotation
     top_n = max(5, min(int(top_n or 26), 26))
     cooldown_remaining = int(_scan_retry_after - time_mod.monotonic())
     if cooldown_remaining > 0:
@@ -850,7 +851,16 @@ def run_scan(top_n: int = 12):
                 item["reasons"].append(f"Aligned BTC {btc_regime} regime")
 
         checked_derivatives = set()
-        priority_symbols = [_market_symbol_key(t.get("symbol")) for t in _trades.values() if t.get("status") == "OPEN"]
+        priority_symbols = list(dict.fromkeys(
+            _market_symbol_key(t.get("symbol")) for t in _trades.values()
+            if t.get("status") == "OPEN" and _market_symbol_key(t.get("symbol"))
+        ))
+        # Rotate open positions so a large portfolio does not starve positions
+        # after the first ten; each scan refreshes a different batch.
+        if priority_symbols:
+            position_start = _open_trade_rotation % len(priority_symbols)
+            priority_symbols = priority_symbols[position_start:] + priority_symbols[:position_start]
+            _open_trade_rotation = (position_start + 10) % len(priority_symbols)
         # Rotate the signal universe so lower-ranked coins also receive market-data refreshes.
         signal_symbols = list(dict.fromkeys(_market_symbol_key(x.get("symbol")) for x in sorted(signals, key=lambda x: x["score"], reverse=True)))
         if signal_symbols:
