@@ -199,16 +199,28 @@ def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
     symbol = _market_symbol_key(str(trade.get("symbol") or ""))
     snapshot = dict(_market_structure_cache.get(symbol) or trade.get("market_structure") or {})
     snapshot.update(_daily_market_context_cache.get(symbol) or {})
+    close_client = None
+    daily_fields = ("daily_open", "daily_high", "daily_low", "change_7d_pct", "change_30d_pct", "change_1y_pct")
+    if any(snapshot.get(key) is None for key in daily_fields):
+        try:
+            close_client = BinanceClient(futures=True)
+            daily_fallback = close_client.get_daily_market_context(
+                symbol, trade.get("close_price") or trade.get("current_price") or trade.get("entry")
+            )
+            snapshot.update({key: value for key, value in daily_fallback.items() if value is not None})
+        except Exception as exc:
+            print(f"[trade-close-snapshot] daily context {symbol}: {exc}")
     if snapshot:
         trade["market_structure"] = snapshot
-        for key in ("daily_open", "daily_high", "daily_low", "change_7d_pct", "change_30d_pct", "change_1y_pct"):
+        for key in daily_fields:
             if snapshot.get(key) is not None:
                 trade[key] = snapshot[key]
     cached = _daily_open_cache.get(symbol) or {}
     change = cached.get("change")
     if change is None:
         try:
-            change = BinanceClient(futures=True).get_24h_change_pct(symbol)
+            close_client = close_client or BinanceClient(futures=True)
+            change = close_client.get_24h_change_pct(symbol)
         except Exception as exc:
             print(f"[trade-close-snapshot] 24h ticker {symbol}: {exc}")
     if change is not None:
