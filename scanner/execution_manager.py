@@ -27,6 +27,78 @@ def _symbol_for_market(client: Any, raw_symbol: str) -> tuple[str, dict]:
     return market["symbol"], market
 
 
+def _amount_step(client: Any, market: dict) -> float:
+    """Return the smallest amount increment represented by CCXT market precision."""
+    precision = ((market.get("precision") or {}).get("amount"))
+    if precision in (None, ""):
+        return 0.0
+    try:
+        value = float(precision)
+        if value <= 0:
+            return 0.0
+        try:
+            import ccxt
+            tick_size_mode = getattr(ccxt, "TICK_SIZE", object())
+        except Exception:
+            tick_size_mode = object()
+        if getattr(client, "precisionMode", None) == tick_size_mode or (value < 1 and not value.is_integer()):
+            return value
+        return 10.0 ** (-int(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+
+
+def _minimum_order_notional(client: Any, market: dict, price: float) -> float:
+    """Estimate the minimum executable USDT value from amount step and cost limits."""
+    limits = market.get("limits") or {}
+    amount_limits = limits.get("amount") or {}
+    cost_limits = limits.get("cost") or {}
+    contract_size = float(market.get("contractSize") or 1)
+    minimum_amount = max(float(amount_limits.get("min") or 0), _amount_step(client, market))
+    minimum_cost = float(cost_limits.get("min") or 0)
+    return max(minimum_cost, minimum_amount * contract_size * float(price))
+
+
+def get_market_universe(exchange_ids: list[str], mode: str, client_factory=None) -> dict:
+    """Load each enabled venue's active USDT perpetual universe (read-only)."""
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    universe = {}
+    for exchange_id in exchange_ids:
+        client = None
+        venue = {"markets": {}, "error": None}
+        try:
+            client = client_factory(exchange_id, mode)
+            client.load_markets()
+            for market in (client.markets or {}).values():
+                if (not market.get("swap") or market.get("quote") != "USDT"
+                        or market.get("settle") != "USDT" or market.get("active") is False):
+                    continue
+                base = str(market.get("base") or "").upper()
+                if not base:
+                    continue
+                limits = market.get("limits") or {}
+                amount_limits = limits.get("amount") or {}
+                cost_limits = limits.get("cost") or {}
+                venue["markets"][base + "USDT"] = {
+                    "symbol": market.get("symbol"),
+                    "contract_size": float(market.get("contractSize") or 1),
+                    "min_amount": max(float(amount_limits.get("min") or 0), _amount_step(client, market)),
+                    "min_cost": float(cost_limits.get("min") or 0),
+                }
+        except Exception as exc:
+            venue["error"] = str(exc)[:180]
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+        universe[exchange_id] = venue
+    return universe
+
+
 def _max_tier_leverage(client: Any, symbol: str, market: dict, notional_usd: float | None = None) -> float:
     tiers_fn = getattr(client, "fetch_leverage_tiers", None)
     if callable(tiers_fn):
@@ -162,6 +234,12 @@ def execute_entry(
             if free + 1e-9 < required:
                 raise RuntimeError(f"INSUFFICIENT_EXCHANGE_BALANCE (need {required:.4f} USDT; available {free:.4f} USDT)")
             contract_size = float(market.get("contractSize") or 1)
+            minimum_notional = _minimum_order_notional(client, market, float(price))
+            if float(notional_usd) + 1e-9 < minimum_notional:
+                raise RuntimeError(
+                    f"BELOW_MINIMUM_NOTIONAL (need at least {minimum_notional:.4f} USDT; "
+                    f"requested {float(notional_usd):.4f} USDT)"
+                )
             raw_amount = (float(notional_usd) / float(price)) / contract_size
             amount = float(client.amount_to_precision(market_symbol, raw_amount))
             if amount <= 0:
@@ -558,6 +636,12 @@ def preflight_entry(
             if free + 1e-9 < required:
                 raise RuntimeError(f"INSUFFICIENT_EXCHANGE_BALANCE (need {required:.4f} USDT; available {free:.4f} USDT)")
             contract_size = float(market.get("contractSize") or 1)
+            minimum_notional = _minimum_order_notional(client, market, float(price))
+            if float(notional_usd) + 1e-9 < minimum_notional:
+                raise RuntimeError(
+                    f"BELOW_MINIMUM_NOTIONAL (need at least {minimum_notional:.4f} USDT; "
+                    f"requested {float(notional_usd):.4f} USDT)"
+                )
             amount = float(client.amount_to_precision(market_symbol, (float(notional_usd) / float(price)) / contract_size))
             limits = market.get("limits") or {}
             amount_limits = limits.get("amount") or {}
@@ -604,3 +688,5 @@ def cancel_protection_orders(*, execution: dict, exchange_id: str, mode: str, cl
     finally:
         try: client.close()
         except Exception: pass
+
+[executed on device: DESKTOP-S2E9RQE (b3584446-f63c-49da-9e43-3854a6219636)]

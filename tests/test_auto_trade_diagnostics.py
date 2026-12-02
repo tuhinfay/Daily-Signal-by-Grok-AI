@@ -67,6 +67,9 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
                 "engine": "MULTI_EXCHANGE_DEMO", "execution_mode": "EXCHANGE",
                 "mode": "demo", "enabled_exchanges": ["bitget"],
             }),
+            patch.object(api.execution_manager, "get_market_universe", return_value={
+                "bitget": {"markets": {"BTCUSDT": {"min_cost": 5, "min_amount": 0.001, "contract_size": 1}}}
+            }),
             patch.object(api, "create_trade", return_value={"ok": False, "error": "mock rejection"}) as create_mock,
             patch.object(api, "_calc_equity", return_value=None),
             patch.object(api.db, "save_account", return_value=None),
@@ -81,7 +84,7 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
     def test_auto_bot_records_jsonresponse_exchange_rejection(self):
         cfg = {
             "enabled": True, "symbols": "", "min_score": 75, "min_quality": "A",
-            "amount_usd": 5, "max_open": 2, "trailing_pct": 0, "exit_on_opposite": False,
+            "amount_usd": 50, "max_open": 2, "trailing_pct": 0, "exit_on_opposite": False,
             "trade_style": "scalp", "cooldown_minutes": 0, "max_symbol_trades_day": 3,
             "max_daily_loss_pct": 2, "min_rr": 1.5, "direction": "both",
             "advanced_enabled": False, "dca_enabled": False,
@@ -107,6 +110,9 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
                 "engine": "MULTI_EXCHANGE_DEMO", "execution_mode": "EXCHANGE",
                 "mode": "demo", "enabled_exchanges": ["bitget"],
             }),
+            patch.object(api.execution_manager, "get_market_universe", return_value={
+                "bitget": {"markets": {"BTCUSDT": {"min_cost": 5, "min_amount": 0.001, "contract_size": 1}}}
+            }),
             patch.object(api, "create_trade", return_value=rejection),
             patch.object(api, "_calc_equity", return_value=None),
             patch.object(api.db, "save_account", return_value=None),
@@ -120,6 +126,84 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
         self.assertEqual(runtime["rejections"][-1]["exchange_results"]["bitget"]["reason"],
                          "BELOW_MINIMUM_NOTIONAL")
 
+    def test_auto_bot_skips_symbols_not_listed_on_enabled_exchange(self):
+        cfg = {
+            "enabled": True, "symbols": "", "min_score": 75, "min_quality": "A",
+            "amount_usd": 50, "max_open": 2, "trailing_pct": 0, "exit_on_opposite": False,
+            "trade_style": "scalp", "cooldown_minutes": 0, "max_symbol_trades_day": 3,
+            "max_daily_loss_pct": 2, "min_rr": 1.5, "direction": "both",
+            "advanced_enabled": False, "dca_enabled": False,
+        }
+        signal = {
+            "symbol": "FIGHTUSDT", "side": "LONG", "score": 90, "quality": "A+",
+            "styles": ["scalp"], "rr": 2.0, "market_price": 1.0,
+            "entry": 1.0, "stop_loss": 0.9, "tp1": 1.2, "tp2": 1.3,
+            "max_leverage": 20,
+        }
+        with (
+            patch.object(api, "_bot_config", cfg),
+            patch.object(api, "_trades", {}),
+            patch.object(api, "_account", {"balance": 1000, "start_balance": 1000, "realized_pnl": 0, "equity": 1000}),
+            patch.object(api, "_cache", {"prices": {"FIGHTUSDT": 1.0}}),
+            patch.object(api, "_auto_trade_engine_info", return_value={
+                "engine": "MULTI_EXCHANGE_DEMO", "execution_mode": "EXCHANGE",
+                "mode": "demo", "enabled_exchanges": ["bitget"],
+            }),
+            patch.object(api.execution_manager, "get_market_universe", return_value={"bitget": {"markets": {}}}),
+            patch.object(api, "create_trade") as create_mock,
+            patch.object(api, "_calc_equity", return_value=None),
+            patch.object(api.db, "save_account", return_value=None),
+            patch.object(api, "_store_auto_trade_runtime",
+                         side_effect=lambda data: setattr(api, "_auto_trade_runtime", dict(data))),
+        ):
+            api._run_paper_auto_bot([signal])
+            runtime = api._auto_trade_runtime
+        create_mock.assert_not_called()
+        self.assertEqual(runtime["attempted"], 0)
+        self.assertEqual(runtime["status"], "NO_COMPATIBLE_MARKET")
+        self.assertIn("no active USDT perpetual market", runtime["market_skips"][-1]["reason"])
+
+    def test_auto_bot_skips_order_below_venue_minimum_value(self):
+        cfg = {
+            "enabled": True, "symbols": "", "min_score": 75, "min_quality": "A",
+            "amount_usd": 5, "max_open": 2, "trailing_pct": 0, "exit_on_opposite": False,
+            "trade_style": "scalp", "cooldown_minutes": 0, "max_symbol_trades_day": 3,
+            "max_daily_loss_pct": 2, "min_rr": 1.5, "direction": "both",
+            "advanced_enabled": False, "dca_enabled": False,
+        }
+        signal = {
+            "symbol": "XAUUSDT", "side": "LONG", "score": 90, "quality": "A+",
+            "styles": ["scalp"], "rr": 2.0, "market_price": 4000.0,
+            "entry": 4000.0, "stop_loss": 3900.0, "tp1": 4100.0, "tp2": 4200.0,
+            "max_leverage": 20,
+        }
+        with (
+            patch.object(api, "_bot_config", cfg),
+            patch.object(api, "_trades", {}),
+            patch.object(api, "_account", {"balance": 1000, "start_balance": 1000, "realized_pnl": 0, "equity": 1000}),
+            patch.object(api, "_cache", {"prices": {"XAUUSDT": 4000.0}}),
+            patch.object(api, "_auto_trade_engine_info", return_value={
+                "engine": "MULTI_EXCHANGE_DEMO", "execution_mode": "EXCHANGE",
+                "mode": "demo", "enabled_exchanges": ["bitget"],
+            }),
+            patch.object(api.execution_manager, "get_market_universe", return_value={
+                "bitget": {"markets": {"XAUUSDT": {"min_cost": 5, "min_amount": 0.01, "contract_size": 1}}}
+            }),
+            patch.object(api, "create_trade") as create_mock,
+            patch.object(api, "_calc_equity", return_value=None),
+            patch.object(api.db, "save_account", return_value=None),
+            patch.object(api, "_store_auto_trade_runtime",
+                         side_effect=lambda data: setattr(api, "_auto_trade_runtime", dict(data))),
+        ):
+            api._run_paper_auto_bot([signal])
+            runtime = api._auto_trade_runtime
+        create_mock.assert_not_called()
+        self.assertEqual(runtime["attempted"], 0)
+        self.assertEqual(runtime["status"], "NO_COMPATIBLE_MARKET")
+        self.assertIn("minimum order value about 40.0000 USDT", runtime["market_skips"][-1]["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()
+
+[executed on device: DESKTOP-S2E9RQE (b3584446-f63c-49da-9e43-3854a6219636)]

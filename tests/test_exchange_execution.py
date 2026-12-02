@@ -304,3 +304,48 @@ def test_full_close_reports_protection_orders_that_could_not_be_canceled():
     )
     assert result["status"] == "CLOSED"
     assert result["stale_protection_orders"] == ["stop-1"]
+
+def test_minimum_notional_from_amount_step_is_checked_before_precision_conversion():
+    class GoldExchange(FakeExchange):
+        def load_markets(self):
+            self.markets = {
+                "XAU/USDT:USDT": {
+                    "symbol": "XAU/USDT:USDT", "base": "XAU", "quote": "USDT",
+                    "settle": "USDT", "swap": True, "active": True,
+                    "contractSize": 1, "precision": {"amount": 2},
+                    "limits": {"amount": {"min": 0.01}, "cost": {"min": 5}}, "info": {},
+                }
+            }
+            return self.markets
+
+        def amount_to_precision(self, symbol, amount):
+            if amount < 0.01:
+                raise AssertionError("amount precision conversion should not run below the minimum")
+            return f"{amount:.2f}"
+
+    client = GoldExchange()
+    result = _run({"bitget": client}, symbol="XAUUSDT", price=4000, notional_usd=5)
+    row = result["results"]["bitget"]
+    assert row["status"] == "REJECTED"
+    assert "need at least 40.0000 USDT" in row["reason"]
+    assert not client.created
+
+
+def test_market_universe_includes_only_active_usdt_perpetuals():
+    class MixedMarkets(FakeExchange):
+        def load_markets(self):
+            self.markets = {
+                "BTC/USDT:USDT": {"symbol": "BTC/USDT:USDT", "base": "BTC", "quote": "USDT", "settle": "USDT", "swap": True, "active": True, "contractSize": 1, "precision": {"amount": 3}, "limits": {"amount": {"min": 0.001}, "cost": {"min": 5}}},
+                "BTC/USDT": {"symbol": "BTC/USDT", "base": "BTC", "quote": "USDT", "settle": None, "swap": False, "active": True},
+                "OLD/USDT:USDT": {"symbol": "OLD/USDT:USDT", "base": "OLD", "quote": "USDT", "settle": "USDT", "swap": True, "active": False},
+            }
+            return self.markets
+
+    from scanner.execution_manager import get_market_universe
+    client = MixedMarkets()
+    universe = get_market_universe(["bitget"], "demo", client_factory=lambda ex, mode: client)
+    assert "BTCUSDT" in universe["bitget"]["markets"]
+    assert "OLDUSDT" not in universe["bitget"]["markets"]
+    assert client.closed
+
+[executed on device: DESKTOP-S2E9RQE (b3584446-f63c-49da-9e43-3854a6219636)]

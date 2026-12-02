@@ -936,6 +936,7 @@ def _run_paper_auto_bot(signals):
         "attempted": 0,
         "opened": 0,
         "rejections": [],
+        "market_skips": [],
         "last_candidate": None,
         "last_error": None,
     }
@@ -952,6 +953,16 @@ def _run_paper_auto_bot(signals):
     try:
         # Manual positions must not consume the Auto Trade bot's own max-open quota.
         opened = [t for t in _trades.values() if t.get("auto_trade") and t.get("status") in ("OPEN", "PENDING")]
+        market_universe = {}
+        if engine_info.get("execution_mode") == "EXCHANGE":
+            market_universe = execution_manager.get_market_universe(
+                list(engine_info.get("enabled_exchanges") or []), str(engine_info.get("mode") or "demo")
+            )
+            if not market_universe or all(venue.get("error") and not (venue.get("markets") or {}) for venue in market_universe.values()):
+                errors = "; ".join(f"{key.upper()}: {value.get('error') or 'market list unavailable'}" for key, value in market_universe.items())
+                runtime.update({"status": "MARKET_CHECK_FAILED", "last_error": errors or "Could not load enabled exchange markets"})
+                _store_auto_trade_runtime(runtime)
+                return
         if cfg.get("advanced_enabled") and cfg.get("dca_enabled") and strategy != "hybrid":
             gap = max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
             max_adds = max(1, min(int(cfg.get("dca_max_orders") or 3), 100))
@@ -1055,6 +1066,31 @@ def _run_paper_auto_bot(signals):
                 if not sizing.get("ok"):
                     continue
                 quantity = sizing["quantity"]
+            if engine_info.get("execution_mode") == "EXCHANGE":
+                requested_value = float(quantity) * entry if quantity is not None else float(cfg.get("amount_usd") or 50)
+                eligible_venues = []
+                venue_reasons = []
+                for exchange_id in engine_info.get("enabled_exchanges") or []:
+                    venue = market_universe.get(exchange_id) or {}
+                    market = (venue.get("markets") or {}).get(sym)
+                    if not market:
+                        venue_reasons.append(f"{exchange_id.upper()}: no active USDT perpetual market")
+                        continue
+                    minimum_value = max(
+                        float(market.get("min_cost") or 0),
+                        float(market.get("min_amount") or 0) * float(market.get("contract_size") or 1) * entry,
+                    )
+                    # Leave a small buffer for amount-step rounding so an exact
+                    # minimum does not become a sub-minimum order after precision.
+                    if requested_value + 1e-9 < minimum_value * 1.01:
+                        venue_reasons.append(f"{exchange_id.upper()}: minimum order value about {minimum_value:.4f} USDT")
+                    else:
+                        eligible_venues.append(exchange_id)
+                if not eligible_venues:
+                    reason = "; ".join(venue_reasons) or "No enabled exchange supports this contract"
+                    runtime["market_skips"] = (runtime["market_skips"] + [{"symbol": sym, "side": side, "reason": reason}])[-10:]
+                    runtime["last_error"] = f"Skipped {sym}: {reason}"
+                    continue
             advanced = bool(cfg.get("advanced_enabled")) and strategy != "hybrid"
             sl_pct = float(cfg.get("advanced_sl_pct") or 0) if advanced else 0
             tp1_pct = float(cfg.get("advanced_tp1_pct") or 0) if advanced else 0
@@ -1153,6 +1189,9 @@ def _run_paper_auto_bot(signals):
         elif runtime["qualified_candidates"] == 0:
             runtime["status"] = "NO_QUALIFIED_SIGNAL"
             runtime["last_error"] = "No candidate was eligible after signal filters, cooldown, symbol-conflict and position-limit checks"
+        elif runtime["market_skips"] and not runtime["attempted"]:
+            runtime["status"] = "NO_COMPATIBLE_MARKET"
+            runtime["last_error"] = runtime["market_skips"][-1].get("reason") or "No enabled exchange supports the qualified symbols at the configured order value"
         else:
             runtime["status"] = "NO_ACTION"
         runtime["last_rejections"] = runtime["rejections"][-5:]
@@ -3811,3 +3850,5 @@ setInterval(async()=>{const a=await(await fetch('/api/account')).json();setAcc(a
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     uvicorn.run("api:app", host="0.0.0.0", port=port, reload=False)
+
+[executed on device: DESKTOP-S2E9RQE (b3584446-f63c-49da-9e43-3854a6219636)]

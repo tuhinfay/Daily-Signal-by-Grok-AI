@@ -1095,3 +1095,11 @@ Never copy .env or a live database into a public repository or ZIP.
 - Bitget Demo API: https://www.bitget.com/docs/uta/demo-trading/rest-api
 - Bybit Demo API: https://bybit-exchange.github.io/docs/v5/demo
 - Binance USD-M Futures API: https://developers.binance.com/docs/derivatives/usds-margined-futures/general-info
+
+### Auto Trade: exchange market compatibility
+
+When exchange execution is enabled, Auto Trade first loads the enabled venues' active USDT perpetual markets and skips scanner symbols that are not listed on any enabled venue. It also checks the configured position value against each contract's minimum amount/step and minimum cost before attempting an order. The bot never silently increases the configured position value to meet an exchange minimum; skipped symbols and minimum-value reasons are recorded in Auto Trade runtime diagnostics. The order executor and read-only preflight also report a clear minimum-notional requirement before amount precision conversion.
+
+For example, a signal such as `FIGHTUSDT` may exist in the scanner's broader market universe but not be a Bitget USDT perpetual. A small XAUUSDT order can also be below the contract's minimum amount step even when its nominal USD value is non-zero. In those cases the bot skips the candidate rather than repeatedly sending an order that the exchange must reject.
+
+[executed on device: DESKTOP-S2E9RQE (b3584446-f63c-49da-9e43-3854a6219636)]
