@@ -87,5 +87,30 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertEqual(closed["trade"]["status"], "CLOSED")
 
 
+    def test_all_exchange_rejections_include_venue_reason(self):
+        api.execution_manager.execute_entry = lambda **kwargs: {
+            "mode": "demo",
+            "success_count": 0,
+            "results": {
+                "bitget": {
+                    "exchange": "bitget",
+                    "status": "REJECTED",
+                    "reason": "No active USDT perpetual market for BULLAUSDT",
+                },
+            },
+        }
+        result = api._execute_exchange_entry({
+            "symbol": "BULLAUSDT", "side": "LONG", "entry": 10.0,
+            "notional": 50.0, "leverage": 10, "stop_loss": 9.0,
+            "tp2": 12.0, "margin_mode": "ISOLATED",
+        })
+        self.assertFalse(result["ok"])
+        self.assertIn("BITGET: No active USDT perpetual market for BULLAUSDT", result["error"])
+        self.assertEqual(
+            result["exchange_results"]["bitget"]["reason"],
+            "No active USDT perpetual market for BULLAUSDT",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
