@@ -222,8 +222,7 @@ def execute_entry(
     if client_factory is None:
         from scanner.exchange_manager import create_exchange
         client_factory = create_exchange
-    results = {}
-    for exchange_id in exchange_ids:
+    def _execute_one(exchange_id: str) -> dict:
         row = {
             "exchange": exchange_id, "mode": mode, "status": "REJECTED",
             "reason": None, "order_id": None, "symbol": None,
@@ -354,7 +353,18 @@ def execute_entry(
                     client.close()
                 except Exception:
                     pass
-        results[exchange_id] = row
+        return row
+
+    if len(exchange_ids) <= 1:
+        results = {exchange_id: _execute_one(exchange_id) for exchange_id in exchange_ids}
+    else:
+        # Exchange clients are independent; parallel preflight/order submission
+        # avoids serial network timeouts when multiple venues are enabled.
+        from concurrent.futures import ThreadPoolExecutor
+        workers = min(len(exchange_ids), 4)
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="exchange-entry") as pool:
+            rows = list(pool.map(_execute_one, exchange_ids))
+        results = dict(zip(exchange_ids, rows))
     return {"mode": mode, "results": results, "success_count": sum(1 for x in results.values() if x["status"] in ("OPEN", "PENDING"))}
 
 
