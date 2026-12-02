@@ -233,9 +233,13 @@ def _optional_account_data(client, exchange_id: str, mode: str) -> Dict[str, Any
                     market = client.market(position["symbol"]) if callable(getattr(client, "market", None)) else {}
                     contract_size = float((market or {}).get("contractSize") or 1)
                     entry_price = float(position.get("entry_price") or 0)
-                    calculated_value = (
-                        float(position["contracts"]) * contract_size * entry_price
-                    ) if entry_price > 0 else None
+                    mark_price = float(position.get("mark_price") or 0)
+                    # Prefer the exchange-reported notional; otherwise estimate current
+                    # position value from mark price (entry is only a last-resort fallback).
+                    reported_value = position.get("position_value_usdt")
+                    calculated_value = abs(float(reported_value)) if reported_value not in (None, "") else (
+                        float(position["contracts"]) * contract_size * (mark_price or entry_price)
+                    ) if (mark_price > 0 or entry_price > 0) else None
                     if calculated_value is not None:
                         position["position_value_usdt"] = round(calculated_value, 8)
                 except (TypeError, ValueError, KeyError):
