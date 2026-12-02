@@ -1192,11 +1192,11 @@ The dashboard's direct exchange liquidation feed combines:
 ### Validation recorded for this release
 
 The feature branch was validated with:
-- **99 automated tests passing** (4 warnings were FastAPI startup/shutdown event deprecation warnings).
+- **74 automated tests passing** in the latest full feature-branch test run.
 - Python compile check passing.
 - Dashboard JavaScript syntax validation passing.
 - Git diff whitespace check passing.
-- GitHub Actions “Application syntax checks” run 89 completed successfully for the preceding application-code update.
+- GitHub Actions “Application syntax checks” run 95 completed successfully after the exchange UI and execution updates; the latest full test workflow also completed all 74 unit tests successfully.
 - Read-only public WebSocket connectivity checks: Binance force-order stream connected; Bybit linear liquidation subscription acknowledged; Bybit ticker discovery returned symbols.
 
 These checks do not guarantee exchange order acceptance or profitability. No Live order was submitted as part of these validations. A GitHub code update does not deploy or restart an already-running VPS application.
