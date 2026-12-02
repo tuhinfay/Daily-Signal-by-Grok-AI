@@ -614,6 +614,8 @@ def trade_indicator_loop():
 
 
 _bot_config = {"enabled": False, "symbols": "", "min_score": 75, "min_quality": "A", "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8, "exit_on_opposite": True, "trade_style": "day", "cooldown_minutes": 30, "max_symbol_trades_day": 3, "max_daily_loss_pct": 2.0, "min_rr": 1.5, "direction": "both", "advanced_enabled": False, "advanced_sl_pct": 0.0, "advanced_tp1_pct": 0.0, "advanced_tp2_pct": 0.0, "advanced_limit_offset_pct": 0.0, "advanced_profit_lock": False, "advanced_profit_activation_pct": 0.8, "advanced_profit_callback_pct": 0.5, "dca_range_min_pct": 0.0, "dca_range_max_pct": 0.0}
+_auto_trade_runtime = {}
+_auto_trade_runtime_lock = threading.RLock()
 
 def _utc_daily_change_pct(df, current_price=None):
     """Calculate change from Binance Futures' active UTC 1d candle open (BD 06:00)."""
@@ -876,9 +878,60 @@ def _update_trade_liquidation_fields(trade: Dict[str, Any]) -> None:
         trade["liquidation_risk"] = "UNKNOWN"
  
 
+def _auto_trade_engine_info():
+    state, enabled = _enabled_exchange_state()
+    engine = f"MULTI_EXCHANGE_{state['mode'].upper()}" if enabled else "SIMULATED_PAPER_ONLY"
+    return {
+        "engine": engine,
+        "execution_mode": "EXCHANGE" if enabled else "PAPER",
+        "mode": state["mode"],
+        "enabled_exchanges": enabled,
+    }
+
+
+def _auto_trade_result_payload(result):
+    """Normalize direct route results, including FastAPI JSONResponse rejections."""
+    if isinstance(result, dict):
+        return result, None
+    status_code = getattr(result, "status_code", None)
+    body = getattr(result, "body", None)
+    if body:
+        try:
+            payload = json.loads(body.decode("utf-8") if isinstance(body, bytes) else str(body))
+            if isinstance(payload, dict):
+                return payload, status_code
+        except (UnicodeDecodeError, TypeError, ValueError):
+            pass
+    return {"ok": False, "error": f"Trade creation returned an unreadable response ({status_code or type(result).__name__})"}, status_code
+
+
+def _store_auto_trade_runtime(runtime):
+    global _auto_trade_runtime
+    payload = dict(runtime)
+    payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+    with _auto_trade_runtime_lock:
+        _auto_trade_runtime = payload
+    try:
+        db.set_meta("auto_trade_runtime", json.dumps(payload, separators=(",", ":"), default=str))
+    except Exception as exc:
+        print(f"[auto-bot] could not persist runtime status: {exc}")
+
+
 def _run_paper_auto_bot(signals):
     cfg = _bot_config
     if not cfg.get("enabled"): return
+    engine_info = _auto_trade_engine_info()
+    runtime = {
+        **engine_info,
+        "status": "SCANNING",
+        "signal_count": len(signals or []),
+        "qualified_candidates": 0,
+        "attempted": 0,
+        "opened": 0,
+        "rejections": [],
+        "last_candidate": None,
+        "last_error": None,
+    }
     quality = {"B": 1, "A": 2, "A+": 3}
     min_quality = quality.get(str(cfg.get("min_quality", "A")).upper(), 2)
     symbols = {x.strip().upper().replace("/", "") for x in str(cfg.get("symbols") or "").split(",") if x.strip()}
@@ -890,7 +943,8 @@ def _run_paper_auto_bot(signals):
     max_symbol_day = max(1, min(int(cfg.get("max_symbol_trades_day") or 3), 30))
     max_daily_loss = max(0.0, float(_account.get("start_balance") or _account.get("balance") or 0) * max(0.0, min(float(cfg.get("max_daily_loss_pct") or 0), 20.0)) / 100.0)
     try:
-        opened = [t for t in _trades.values() if t.get("status") in ("OPEN", "PENDING")]
+        # Manual positions must not consume the Auto Trade bot's own max-open quota.
+        opened = [t for t in _trades.values() if t.get("auto_trade") and t.get("status") in ("OPEN", "PENDING")]
         if cfg.get("advanced_enabled") and cfg.get("dca_enabled") and strategy != "hybrid":
             gap = max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
             max_adds = max(1, min(int(cfg.get("dca_max_orders") or 3), 100))
@@ -949,6 +1003,8 @@ def _run_paper_auto_bot(signals):
         bot_closed_today = [t for t in _trades.values() if t.get("auto_trade") and t.get("status") == "CLOSED" and str(t.get("closed_at") or "").startswith(today.isoformat())]
         daily_bot_pnl = sum(float(t.get("realized_pnl") or 0) for t in bot_closed_today)
         if max_daily_loss and daily_bot_pnl <= -max_daily_loss:
+            runtime.update({"status": "PAUSED_DAILY_LOSS", "last_error": f"Daily loss guard active: {daily_bot_pnl:.2f} USDT"})
+            _store_auto_trade_runtime(runtime)
             print(f"[auto-bot] daily loss guard active: {daily_bot_pnl:.2f} USDT")
             return
         max_open = max(1, min(int(cfg.get("max_open") or 2), 100))
@@ -975,6 +1031,8 @@ def _run_paper_auto_bot(signals):
             entry = float((sig.get("mark_price") if strategy == "hybrid" else None) or sig.get("market_price") or sig.get("entry") or 0); sl = float(sig.get("stop_loss") or 0); tp = float(sig.get("tp1") or 0)
             if entry <= 0 or sl <= 0 or tp <= 0: continue
             if (side == "LONG" and not sl < entry < tp) or (side == "SHORT" and not tp < entry < sl): continue
+            runtime["qualified_candidates"] += 1
+            runtime["last_candidate"] = {"symbol": sym, "side": side, "score": int(sig.get("score") or 0), "quality": sig.get("quality"), "rr": sig.get("rr")}
             before = set(_trades)
             quantity = None
             if strategy == "hybrid":
@@ -1014,25 +1072,50 @@ def _run_paper_auto_bot(signals):
                 sl_pct=sl_pct, tp1_pct=tp1_pct, tp2_pct=tp2_pct,
                 profit_lock_enabled=bool(cfg.get("advanced_profit_lock")) if advanced else False,
                 profit_activation_pct=cfg.get("advanced_profit_activation_pct"), profit_callback_pct=cfg.get("advanced_profit_callback_pct"),
-                note="V5 · exchange-step risk-sized simulated paper trade" if strategy == "hybrid" else "Auto Bot · simulated paper trade",
+                note=f"Auto Bot · {engine_info['execution_mode'].lower()} execution",
             )
             result = create_trade(req)
-            if isinstance(result, dict) and result.get("ok"):
-                for tid in set(_trades) - before:
-                    trade = _trades.get(tid)
-                    if trade:
-                        trade["auto_trade"] = True
-                        trade["trade_style"] = strategy
-                        trade["entry_source"] = "BOT"
-                        trade["auto_dca_base_usd"] = float(cfg.get("amount_usd") or 50)
-                        rate = float(cfg.get("trailing_pct") or 0)
-                        if rate >= 0.1 and not trade.get("exchange_executions"): trade["callback_rate"] = min(rate, 5.0)
-                        if advanced and cfg.get("advanced_profit_lock") and not trade.get("exchange_executions"):
-                            trade["callback_rate"] = float(cfg.get("advanced_profit_callback_pct") or 0.5)
-                            trade["profit_lock_enabled"] = True
-                            trade["profit_activation_pct"] = float(cfg.get("advanced_profit_activation_pct") or 0.8)
-                        db.save_trade(trade); opened.append(trade)
-                        break
+            payload, response_status = _auto_trade_result_payload(result)
+            runtime["attempted"] += 1
+            if not payload.get("ok"):
+                rejection = {
+                    "symbol": sym, "side": side, "http_status": response_status,
+                    "reason": str(payload.get("error") or "Trade was rejected")[:240],
+                    "exchange_results": payload.get("exchange_results") or {},
+                }
+                runtime["rejections"] = (runtime["rejections"] + [rejection])[-10:]
+                runtime["last_error"] = rejection["reason"]
+                print(f"[auto-bot] exchange entry rejected {sym} {side}: {rejection['reason']} · {rejection['exchange_results']}")
+                continue
+            created_trade = False
+            for tid in set(_trades) - before:
+                trade = _trades.get(tid)
+                if trade:
+                    trade["auto_trade"] = True
+                    trade["trade_style"] = strategy
+                    trade["entry_source"] = "BOT"
+                    trade["auto_dca_base_usd"] = float(cfg.get("amount_usd") or 50)
+                    rate = float(cfg.get("trailing_pct") or 0)
+                    if rate >= 0.1 and not trade.get("exchange_executions"): trade["callback_rate"] = min(rate, 5.0)
+                    if advanced and cfg.get("advanced_profit_lock") and not trade.get("exchange_executions"):
+                        trade["callback_rate"] = float(cfg.get("advanced_profit_callback_pct") or 0.5)
+                        trade["profit_lock_enabled"] = True
+                        trade["profit_activation_pct"] = float(cfg.get("advanced_profit_activation_pct") or 0.8)
+                    db.save_trade(trade)
+                    opened.append(trade)
+                    runtime["opened"] += 1
+                    runtime["last_success"] = {
+                        "symbol": sym, "side": side, "trade_id": tid,
+                        "exchange_executions": trade.get("exchange_executions") or {},
+                    }
+                    created_trade = True
+                    break
+            if not created_trade:
+                runtime["last_error"] = "Trade API returned success but no new trade record was created"
+                runtime["rejections"] = (runtime["rejections"] + [{
+                    "symbol": sym, "side": side, "reason": runtime["last_error"],
+                    "exchange_results": payload.get("exchange_results") or {},
+                }])[-10:]
         if cfg.get("exit_on_opposite"):
             latest = {str(x.get("symbol")): x for x in signals or []}
             for trade in list(_trades.values()):
@@ -1051,7 +1134,24 @@ def _run_paper_auto_bot(signals):
                 _freeze_trade_market_context(trade)
                 trade.update({"status":"CLOSED", "hit":"AUTO_SIGNAL_EXIT", "close_price":price, "realized_pnl":round(float(trade.get("estimated_exchange_realized_pnl") or 0) if trade.get("exchange_executions") else float(trade.get("realized_pnl") or 0)+pnl,4), "pnl_source":"exchange_price_estimate_excludes_fees_and_funding" if trade.get("exchange_executions") else "paper_simulation", "unrealized_pnl":0.0, "closed_at":datetime.now(timezone.utc).isoformat(), "needs_alert":True}); db.save_trade(trade)
         _calc_equity(); db.save_account(_account)
-    except Exception as exc: print("[auto-bot] safe cycle error:", exc)
+        if runtime["opened"]:
+            runtime["status"] = "EXECUTED"
+        elif runtime["attempted"]:
+            runtime["status"] = "REJECTED"
+            if runtime["rejections"]:
+                runtime["last_error"] = runtime["rejections"][-1].get("reason")
+        elif runtime["qualified_candidates"] == 0:
+            runtime["status"] = "NO_QUALIFIED_SIGNAL"
+            runtime["last_error"] = "No signal passed the Auto Trade strategy, score, quality, direction and R:R filters in this scan"
+        else:
+            runtime["status"] = "NO_ACTION"
+        runtime["last_rejections"] = runtime["rejections"][-5:]
+        _store_auto_trade_runtime(runtime)
+    except Exception as exc:
+        runtime["status"] = "ERROR"
+        runtime["last_error"] = str(exc)[:240]
+        _store_auto_trade_runtime(runtime)
+        print("[auto-bot] safe cycle error:", exc)
 
 def run_scan(top_n: int = 12):
     global _scan_retry_after, _market_structure_rotation, _open_trade_rotation
@@ -1752,6 +1852,12 @@ def startup():
         try:
             _bot_config.update(json.loads(db.get_meta("auto_trade_config", "{}") or "{}"))
         except Exception: pass
+        try:
+            saved_runtime = json.loads(db.get_meta("auto_trade_runtime", "{}") or "{}")
+            if isinstance(saved_runtime, dict):
+                _auto_trade_runtime.update(saved_runtime)
+        except Exception:
+            pass
         saved_ban_until = float(db.get_meta("binance_ban_until", "0") or 0)
         if saved_ban_until > time_mod.time():
             global _scan_retry_after
@@ -1841,7 +1947,7 @@ async def api_signals(style: str = Query("all")):
 
 @app.get("/api/auto-trade")
 async def get_auto_trade():
-    return {"config": _bot_config, "engine": "SIMULATED_PAPER_ONLY"}
+    return {"config": _bot_config, **_auto_trade_engine_info(), "runtime": _auto_trade_runtime}
 
 @app.post("/api/auto-trade")
 async def set_auto_trade(body: Dict[str, Any]):
@@ -1854,7 +1960,7 @@ async def set_auto_trade(body: Dict[str, Any]):
         if _bot_config["direction"] not in ("both","long","short"): _bot_config["direction"] = "both"
     except (TypeError,ValueError): return JSONResponse({"ok":False,"error":"Invalid Auto Trade settings"},status_code=400)
     db.set_meta("auto_trade_config", json.dumps(_bot_config))
-    return {"ok":True,"config":_bot_config,"engine":"SIMULATED_PAPER_ONLY"}
+    return {"ok":True,"config":_bot_config, **_auto_trade_engine_info(), "runtime": _auto_trade_runtime}
 
 @app.post("/api/auto-scan")
 async def set_auto_scan(enabled: bool = Query(True)):
@@ -2962,6 +3068,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <div><b>Bot engine</b><small>Automatically enter qualified signals</small></div>
         <select id="botEnabled" aria-label="Bot status"><option value="false">OFF</option><option value="true">ON</option></select>
       </div>
+      <div id="botExecutionInfo" class="hint" style="margin:8px 0 12px">Checking execution route…</div>
       <div class="bot-section">
         <div class="bot-section-title"><span>01</span> Strategy</div>
         <div class="bot-style-grid">
@@ -3117,10 +3224,23 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 
 <script>
 let soundOn=true, voiceOn=true, style='all', lastSig='', spokenAlerts=new Set(), pinManual=false, autoScan=true;
-async function loadBotSettings(){try{const d=await(await fetch('/api/auto-trade')).json(),c=d.config||{};botEnabled.value=String(!!c.enabled);botScore.value=c.min_score??75;botQuality.value=c.min_quality||'A';botStyle.value=['scalp','day','swing'].includes(c.trade_style)?c.trade_style:'day';document.querySelectorAll('input[name="botStyleChoice"]').forEach(x=>x.checked=x.value===botStyle.value);botDirection.value=c.direction||'both';botAmount.value=c.amount_usd??50;botMaxOpen.value=c.max_open??2;botTrail.value=c.trailing_pct??0.8;botMinRR.value=c.min_rr??1.5;botCooldown.value=c.cooldown_minutes??30;botMaxSymbolDay.value=c.max_symbol_trades_day??3;botDailyLoss.value=c.max_daily_loss_pct??2;botSymbols.value=c.symbols||'';botDcaEnabled.value=String(!!c.dca_enabled);botDcaGap.value=c.dca_gap_pct??1.5;botDcaMax.value=c.dca_max_orders??3;botDcaMultiplier.value=c.dca_multiplier??2;botDcaMinPct.value=c.dca_range_min_pct??0;botDcaMaxPct.value=c.dca_range_max_pct??0;botAdvanced.value=String(!!c.advanced_enabled);botAdvancedFields.style.display=c.advanced_enabled?'block':'none';botAdvSL.value=c.advanced_sl_pct??0;botAdvTP1.value=c.advanced_tp1_pct??0;botAdvTP2.value=c.advanced_tp2_pct??0;botAdvOffset.value=c.advanced_limit_offset_pct??0;botAdvActivation.value=c.advanced_profit_activation_pct??0.8;botAdvCallback.value=c.advanced_profit_callback_pct??0.5;botAdvProfitLock.checked=!!c.advanced_profit_lock;botOpposite.checked=c.exit_on_opposite!==false;botState.textContent=c.enabled?'ON':'OFF';botState.style.color=c.enabled?'#53d5aa':'';}catch(e){}}
+function updateBotExecutionInfo(d){
+ const el=document.getElementById('botExecutionInfo');if(!el)return;
+ const names=(d.enabled_exchanges||[]).map(x=>String(x).toUpperCase()).join(', ');
+ let msg=d.execution_mode==='EXCHANGE'?('Exchange routing ON · '+names+' · '+String(d.mode||'demo').toUpperCase()):'Paper simulation only · no exchange is currently enabled';
+ const rt=d.runtime||{};
+ if(rt.status){msg+=' · Last bot cycle: '+rt.status+' ('+(rt.opened||0)+' opened / '+(rt.attempted||0)+' attempted)';}
+ if(rt.last_error)msg+=' · '+String(rt.last_error).slice(0,220);
+ const rej=(rt.last_rejections||[]).slice(-2);
+ const details=rej.map(x=>{const ex=Object.entries(x.exchange_results||{}).map(([k,v])=>k.toUpperCase()+': '+(v.reason||v.status||'unknown')).join('; ');return x.symbol+' '+x.side+': '+(ex||x.reason||'rejected');}).join(' | ');
+ if(details)msg+=' · Details: '+details;
+ el.textContent=msg;
+}
+async function refreshAutoTradeExecutionInfo(){try{const r=await fetch('/api/auto-trade',{cache:'no-store'});if(r.ok)updateBotExecutionInfo(await r.json());}catch(e){}}
+async function loadBotSettings(){try{const d=await(await fetch('/api/auto-trade')).json(),c=d.config||{};updateBotExecutionInfo(d);botEnabled.value=String(!!c.enabled);botScore.value=c.min_score??75;botQuality.value=c.min_quality||'A';botStyle.value=['scalp','day','swing'].includes(c.trade_style)?c.trade_style:'day';document.querySelectorAll('input[name="botStyleChoice"]').forEach(x=>x.checked=x.value===botStyle.value);botDirection.value=c.direction||'both';botAmount.value=c.amount_usd??50;botMaxOpen.value=c.max_open??2;botTrail.value=c.trailing_pct??0.8;botMinRR.value=c.min_rr??1.5;botCooldown.value=c.cooldown_minutes??30;botMaxSymbolDay.value=c.max_symbol_trades_day??3;botDailyLoss.value=c.max_daily_loss_pct??2;botSymbols.value=c.symbols||'';botDcaEnabled.value=String(!!c.dca_enabled);botDcaGap.value=c.dca_gap_pct??1.5;botDcaMax.value=c.dca_max_orders??3;botDcaMultiplier.value=c.dca_multiplier??2;botDcaMinPct.value=c.dca_range_min_pct??0;botDcaMaxPct.value=c.dca_range_max_pct??0;botAdvanced.value=String(!!c.advanced_enabled);botAdvancedFields.style.display=c.advanced_enabled?'block':'none';botAdvSL.value=c.advanced_sl_pct??0;botAdvTP1.value=c.advanced_tp1_pct??0;botAdvTP2.value=c.advanced_tp2_pct??0;botAdvOffset.value=c.advanced_limit_offset_pct??0;botAdvActivation.value=c.advanced_profit_activation_pct??0.8;botAdvCallback.value=c.advanced_profit_callback_pct??0.5;botAdvProfitLock.checked=!!c.advanced_profit_lock;botOpposite.checked=c.exit_on_opposite!==false;botState.textContent=c.enabled?'ON':'OFF';botState.style.color=c.enabled?'#53d5aa':'';}catch(e){}}
 document.addEventListener('change',e=>{if(e.target.matches('input[name="botStyleChoice"]'))botStyle.value=e.target.value;});
 document.getElementById('botAdvanced').addEventListener('change',()=>{botAdvancedFields.style.display=botAdvanced.value==='true'?'block':'none';});
-async function saveBotSettings(){const p={advanced_enabled:botAdvanced.value==='true',advanced_sl_pct:+botAdvSL.value,advanced_tp1_pct:+botAdvTP1.value,advanced_tp2_pct:+botAdvTP2.value,advanced_limit_offset_pct:+botAdvOffset.value,advanced_profit_lock:botAdvProfitLock.checked,advanced_profit_activation_pct:+botAdvActivation.value,advanced_profit_callback_pct:+botAdvCallback.value,enabled:botEnabled.value==='true',min_score:+botScore.value,min_quality:botQuality.value,trade_style:botStyle.value,direction:botDirection.value,amount_usd:+botAmount.value,max_open:+botMaxOpen.value,trailing_pct:+botTrail.value,min_rr:+botMinRR.value,cooldown_minutes:+botCooldown.value,max_symbol_trades_day:+botMaxSymbolDay.value,max_daily_loss_pct:+botDailyLoss.value,symbols:botSymbols.value,dca_enabled:botDcaEnabled.value==='true',dca_gap_pct:+botDcaGap.value,dca_max_orders:+botDcaMax.value,dca_multiplier:+botDcaMultiplier.value,dca_range_min_pct:+botDcaMinPct.value||0,dca_range_max_pct:+botDcaMaxPct.value||0,exit_on_opposite:botOpposite.checked};try{const r=await fetch('/api/auto-trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Bot settings failed');return;}botState.textContent=d.config.enabled?'ON':'OFF';botState.style.color=d.config.enabled?'#53d5aa':'';toast(d.config.enabled?'Auto Trade enabled · paper mode':'Auto Trade settings saved');}catch(e){toast('Could not save Auto Trade settings');}}
+async function saveBotSettings(){const p={advanced_enabled:botAdvanced.value==='true',advanced_sl_pct:+botAdvSL.value,advanced_tp1_pct:+botAdvTP1.value,advanced_tp2_pct:+botAdvTP2.value,advanced_limit_offset_pct:+botAdvOffset.value,advanced_profit_lock:botAdvProfitLock.checked,advanced_profit_activation_pct:+botAdvActivation.value,advanced_profit_callback_pct:+botAdvCallback.value,enabled:botEnabled.value==='true',min_score:+botScore.value,min_quality:botQuality.value,trade_style:botStyle.value,direction:botDirection.value,amount_usd:+botAmount.value,max_open:+botMaxOpen.value,trailing_pct:+botTrail.value,min_rr:+botMinRR.value,cooldown_minutes:+botCooldown.value,max_symbol_trades_day:+botMaxSymbolDay.value,max_daily_loss_pct:+botDailyLoss.value,symbols:botSymbols.value,dca_enabled:botDcaEnabled.value==='true',dca_gap_pct:+botDcaGap.value,dca_max_orders:+botDcaMax.value,dca_multiplier:+botDcaMultiplier.value,dca_range_min_pct:+botDcaMinPct.value||0,dca_range_max_pct:+botDcaMaxPct.value||0,exit_on_opposite:botOpposite.checked};try{const r=await fetch('/api/auto-trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Bot settings failed');return;}botState.textContent=d.config.enabled?'ON':'OFF';botState.style.color=d.config.enabled?'#53d5aa':'';updateBotExecutionInfo(d);const route=d.execution_mode==='EXCHANGE'?((d.enabled_exchanges||[]).join(', ').toUpperCase()+' '+String(d.mode||'demo').toUpperCase()):'paper only · no exchange enabled';toast(d.config.enabled?'Auto Trade saved · '+route:'Auto Trade settings saved');}catch(e){toast('Could not save Auto Trade settings');}}
 if('Notification'in window && Notification.permission==='default') Notification.requestPermission();
 
 function speak(text){if(!voiceOn||!('speechSynthesis'in window))return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.rate=1;u.lang='en-US';speechSynthesis.speak(u);}catch(e){}}
@@ -3140,6 +3260,7 @@ async function loadExchanges(force=false){
     if(!r.ok||!d.ok)throw new Error(d.error||'Could not load exchange status');
     const mode=document.getElementById('exchangeMode');if(mode)mode.value=d.mode||'demo';
     const warning=document.getElementById('exchangeModeWarning');
+    refreshAutoTradeExecutionInfo();
     if(warning)warning.textContent=(d.mode==='live'?'LIVE MODE: real account data is shown. This screen does not place orders. Switching modes disables all exchange toggles.':'DEMO MODE: separate Demo/Testnet API credentials are required. Switching modes disables all exchange toggles.');
     grid.innerHTML=Object.entries(d.exchanges||{}).map(([id,x])=>{
       const bal=x.balance?'<div class="exchange-balance"><div><em>Total USDT</em><b>'+fmt(x.balance.total)+'</b></div><div><em>Available</em><b>'+fmt(x.balance.free)+'</b></div><div><em>Used</em><b>'+fmt(x.balance.used)+'</b></div></div>':'';
@@ -3662,6 +3783,7 @@ async function loadAccount(){const a=await(await fetch('/api/account')).json();s
 async function adjustFunds(action){const input=document.getElementById('fundAmount'),amount=Number(input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}const label=action==='add'?'Add':'Remove';if(!confirm(label+' $'+fmt(amount)+' USDT '+(action==='add'?'to':'from')+' paper account?'))return;try{const r=await fetch('/api/account/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Balance adjustment failed');return;}setAcc(d.account);const account=await(await fetch('/api/account')).json();renderStats(account.stats,accStats);input.value='';toast(label+'ed $'+fmt(amount)+' USDT');loadTrades();}catch(e){toast('Balance adjustment failed: '+(e.message||'network error'));}}
 async function checkAlerts(){try{const d=await(await fetch('/api/alerts')).json();if(d.count>0){const msg=d.alerts.map(t=>`${t.hit} ${t.symbol} ${t.pnl_pct||0}%`).join(' · ');alertBar.textContent='ALERT · '+msg;alertBar.style.display='block';d.alerts.forEach(t=>{const key=t.id+t.hit;if(!spokenAlerts.has(key)){spokenAlerts.add(key);speak(`${t.symbol.replace('USDT','')} ${t.hit} hit. PnL ${t.pnl_pct} percent`);beep(4);}});}else alertBar.style.display='none';}catch(e){}}
 loadBotSettings();
+setInterval(refreshAutoTradeExecutionInfo,20000);
 loadSignals();
 setInterval(()=>{if(!pinManual)loadSignals();},20000);
 setInterval(checkAlerts,10000);
