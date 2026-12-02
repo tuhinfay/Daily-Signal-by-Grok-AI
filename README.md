@@ -1215,3 +1215,11 @@ These checks do not guarantee exchange order acceptance or profitability. No Liv
 10. Keep the previous project folder and backups until the new installation and its data are verified. Do not delete old folders or worktrees merely because a newer GitHub commit exists.
 
 **Branch policy for this project:** current feature work belongs on `feature/multi-exchange-demo-live`. Do not commit or deploy these changes to `main` unless the repository owner explicitly asks for that.
+
+
+### Exchange position cards and contract-agreement retry safety
+
+- Exchange Open Positions now show the position's USDT notional value, entry price, quantity, leverage, and unrealized PnL in a compact card. Positive PnL is green, negative PnL is red, LONG is green, and SHORT is red.
+- The displayed position value uses the venue's reported notional when available, otherwise contracts × contract size × entry price. If the exchange does not provide enough data, the value is shown as unavailable rather than guessed.
+- Bybit contract Trading Terms / agreement errors (including retCodes 110123, 110125, and 110126) are stored as a per-symbol, per-exchange block in the app database. Subsequent signals for that symbol skip the blocked venue instead of repeatedly sending rejected orders; other eligible exchanges and symbols continue normally.
+- The agreement block is not auto-cleared and the app never signs terms on the user's behalf. Accept the relevant contract agreement directly in Bybit first; then clear that symbol's agreement block from the app database only after confirming the agreement is active. This is intentionally conservative to prevent retry loops.
