@@ -194,6 +194,7 @@ def _position_summary(positions: Any) -> list[Dict[str, Any]]:
             "entry_price": item.get("entryPrice"),
             "mark_price": item.get("markPrice"),
             "unrealized_pnl": item.get("unrealizedPnl"),
+            "position_value_usdt": abs(float(item.get("notional"))) if item.get("notional") not in (None, "") else None,
             "leverage": item.get("leverage"),
             "liquidation_price": item.get("liquidationPrice"),
         })
@@ -232,11 +233,13 @@ def _optional_account_data(client, exchange_id: str, mode: str) -> Dict[str, Any
                     market = client.market(position["symbol"]) if callable(getattr(client, "market", None)) else {}
                     contract_size = float((market or {}).get("contractSize") or 1)
                     entry_price = float(position.get("entry_price") or 0)
-                    position["position_value_usdt"] = round(
-                        float(position["contracts"]) * contract_size * entry_price, 8
+                    calculated_value = (
+                        float(position["contracts"]) * contract_size * entry_price
                     ) if entry_price > 0 else None
+                    if calculated_value is not None:
+                        position["position_value_usdt"] = round(calculated_value, 8)
                 except (TypeError, ValueError, KeyError):
-                    position["position_value_usdt"] = None
+                    pass
             data["positions_available"] = True
         except Exception as exc:
             data["positions_error"] = _safe_error_message(exchange_id, mode, str(exc))
