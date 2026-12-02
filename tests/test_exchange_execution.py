@@ -363,3 +363,43 @@ def test_bitget_future_position_write_permission_error_is_actionable():
         "Enable Futures Trade/Position write permission on the Demo API key."
     )
     assert not client.created
+
+def test_bybit_leverage_already_set_is_non_fatal_and_order_is_submitted():
+    class BybitLeverageAlreadySet(FakeExchange):
+        def set_leverage(self, leverage, *args):
+            raise RuntimeError('{"retCode":110043,"retMsg":"leverage not modified"}')
+
+    client = BybitLeverageAlreadySet()
+    result = _run({"bybit": client})
+    row = result["results"]["bybit"]
+    assert row["status"] == "OPEN"
+    assert client.created
+
+
+def test_bybit_leverage_other_errors_still_block_order():
+    class BybitLeverageFailure(FakeExchange):
+        def set_leverage(self, leverage, *args):
+            raise RuntimeError('{"retCode":110044,"retMsg":"leverage invalid"}')
+
+    client = BybitLeverageFailure()
+    result = _run({"bybit": client})
+    assert result["results"]["bybit"]["status"] == "REJECTED"
+    assert not client.created
+
+
+def test_order_create_success_with_unavailable_fetch_order_is_pending_not_rejected():
+    class BybitOrderLookupUnavailable(FakeExchange):
+        def create_order(self, symbol, kind, side, amount, price, params):
+            self.created.append((symbol, kind, side, amount, price, params))
+            return {"id": "bybit-order-123", "status": "open", "filled": 0, "average": None}
+
+        def fetch_order(self, order_id, symbol):
+            raise RuntimeError('fetchOrder() can only access an order if it is in last 500 orders')
+
+    client = BybitOrderLookupUnavailable()
+    result = _run({"bybit": client})
+    row = result["results"]["bybit"]
+    assert row["status"] == "PENDING"
+    assert row["order_id"] == "bybit-order-123"
+    assert row["reason"].startswith("ORDER_CREATED_STATUS_UNCONFIRMED:")
+    assert len(client.created) == 1

@@ -283,7 +283,15 @@ def execute_entry(
                 if not any(x in msg for x in ("not modified", "no need to change", "same position mode", "already")):
                     raise RuntimeError(f"POSITION_MODE_SET_FAILED: {str(exc)[:160]}")
             leverage_params = {"holdSide": side.lower()} if exchange_id == "bitget" and margin_mode == "ISOLATED" else {}
-            client.set_leverage(leverage, market_symbol, leverage_params)
+            try:
+                client.set_leverage(leverage, market_symbol, leverage_params)
+            except Exception as exc:
+                # Bybit returns retCode 110043 when the requested leverage is
+                # already configured. Treat only this exact no-op as success.
+                message = str(exc).lower()
+                already_set = exchange_id == "bybit" and "110043" in message and "leverage not modified" in message
+                if not already_set:
+                    raise
             params = _position_params(exchange_id, side, margin_mode)
             params["stopLoss"] = {"triggerPrice": client.price_to_precision(market_symbol, float(stop_loss))}
             if take_profit is not None:
@@ -297,12 +305,18 @@ def execute_entry(
                 raise RuntimeError("EXCHANGE_RETURNED_NO_ORDER_ID")
             status = str(order.get("status") or "").lower()
             filled = float(order.get("filled") or 0)
+            status_check_error = None
             if kind == "market" and status not in ("closed", "filled") and filled <= 0:
-                # Confirm once from the venue before treating the order as failed.
-                fetched = client.fetch_order(order_id, market_symbol)
-                status = str(fetched.get("status") or "").lower()
-                filled = float(fetched.get("filled") or 0)
-                order = fetched
+                # A successful create_order response is authoritative evidence
+                # that an order was submitted. A failed lookup must never turn
+                # it into REJECTED or trigger an unsafe duplicate retry.
+                try:
+                    fetched = client.fetch_order(order_id, market_symbol)
+                    status = str(fetched.get("status") or "").lower()
+                    filled = float(fetched.get("filled") or 0)
+                    order = fetched
+                except Exception as exc:
+                    status_check_error = str(exc)[:180]
             average_price = order.get("average") or order.get("price") or price
             filled_notional = filled * contract_size * float(average_price) if filled > 0 else 0.0
             row.update({
@@ -311,8 +325,9 @@ def execute_entry(
                 "filled_amount": round(filled, 12),
                 "filled_notional": round(filled_notional, 8),
                 "average_price": average_price,
-                "status": "OPEN" if status in ("closed", "filled") else "PENDING",
+                "status": "PENDING" if status_check_error else ("OPEN" if status in ("closed", "filled") else "PENDING"),
                 "exchange_status": status or "unknown",
+                "reason": ("ORDER_CREATED_STATUS_UNCONFIRMED: " + status_check_error) if status_check_error else None,
                 "updated_at": _now(),
             })
         except Exception as exc:
