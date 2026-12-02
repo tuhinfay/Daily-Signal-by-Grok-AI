@@ -1028,7 +1028,7 @@ Before sending an entry, each selected venue is handled independently:
 - Native attached Stop Loss support. TP2 is attached when provided and supported.
 - Order ID, status, filled quantity/notional and later venue position/protection synchronization.
 
-A venue without verifiable native attached Stop Loss support is rejected before entry. The app will not deliberately open an unprotected position as a fallback. A read-only preflight is available at POST /api/exchanges/preflight; it does not set leverage and does not create, modify or cancel orders.
+A venue without verifiable native attached Stop Loss support is rejected before entry. The app will not deliberately open an unprotected position as a fallback. A read-only preflight is available at POST /api/exchanges/preflight; it does not set leverage and does not create, modify or cancel orders. The signal scanner's symbol universe is not identical to every venue's listing. For example, the currently configured Bitget Demo market list does not contain BULLAUSDT, so Bitget must reject that symbol with `No active USDT perpetual market for BULLAUSDT`. Choose a contract that is listed as an active USDT perpetual on the enabled venue, or disable that venue for symbols it does not support. Manual order failures now display the venue and its actual rejection reason rather than only the generic all-exchanges-rejected message.
 
 ### Venue-specific support and current limitations
 
