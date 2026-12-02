@@ -19,7 +19,7 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         exchange_ids = list(api.exchange_manager.EXCHANGES)
         api._get_exchange_ui_state = lambda: {
             "mode": "demo",
-            "enabled": {key: key in ("bitget", "bybit") for key in exchange_ids},
+            "enabled": {key: key in ("binance", "bybit") for key in exchange_ids},
         }
         api._account = {"balance": 1000.0, "equity": 1000.0, "start_balance": 1000.0, "realized_pnl": 0.0}
         api._trades = {}
@@ -44,8 +44,8 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
             "mode": "demo",
             "success_count": 1,
             "results": {
-                "bitget": {
-                    "exchange": "bitget", "status": "OPEN", "order_id": "bg-1",
+                "binance": {
+                    "exchange": "binance", "status": "OPEN", "order_id": "bg-1",
                     "symbol": "BTC/USDT:USDT", "leverage": 10, "max_leverage": 125,
                     "requested_notional": 100, "actual_notional": 100,
                     "amount": 1, "margin_required": 10, "filled_amount": 1,
@@ -64,19 +64,19 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertTrue(created["ok"])
         trade = created["trade"]
         self.assertEqual(trade["status"], "OPEN")
-        self.assertEqual(trade["exchange_executions"]["bitget"]["status"], "OPEN")
+        self.assertEqual(trade["exchange_executions"]["binance"]["status"], "OPEN")
         self.assertEqual(trade["exchange_executions"]["bybit"]["status"], "REJECTED")
 
         api.execution_manager.execute_entry = lambda **kwargs: {
             "mode": "demo", "success_count": 1,
-            "results": {"bitget": {
+            "results": {"binance": {
                 "status": "OPEN", "order_id": "bg-dca", "symbol": "BTC/USDT:USDT",
                 "requested_notional": 50, "actual_notional": 50, "amount": 0.5, "leverage": 10,
             }},
         }
         dca = asyncio.run(api.dca_trade(trade["id"], api.DcaBody(amount_usd=50, price=100)))
         self.assertTrue(dca["ok"])
-        self.assertEqual(len(trade["exchange_executions"]["bitget"]["add_orders"]), 1)
+        self.assertEqual(len(trade["exchange_executions"]["binance"]["add_orders"]), 1)
 
         api.execution_manager.execute_reduce = lambda **kwargs: {
             "status": "CLOSED", "close_order_id": "bg-close",
@@ -92,8 +92,8 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
             "mode": "demo",
             "success_count": 0,
             "results": {
-                "bitget": {
-                    "exchange": "bitget",
+                "binance": {
+                    "exchange": "binance",
                     "status": "REJECTED",
                     "reason": "No active USDT perpetual market for BULLAUSDT",
                 },
@@ -105,9 +105,9 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
             "tp2": 12.0, "margin_mode": "ISOLATED",
         })
         self.assertFalse(result["ok"])
-        self.assertIn("BITGET: No active USDT perpetual market for BULLAUSDT", result["error"])
+        self.assertIn("BINANCE: No active USDT perpetual market for BULLAUSDT", result["error"])
         self.assertEqual(
-            result["exchange_results"]["bitget"]["reason"],
+            result["exchange_results"]["binance"]["reason"],
             "No active USDT perpetual market for BULLAUSDT",
         )
 

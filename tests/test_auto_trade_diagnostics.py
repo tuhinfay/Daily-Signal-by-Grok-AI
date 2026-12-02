@@ -1,4 +1,4 @@
-import unittest
+﻿import unittest
 from unittest.mock import patch
 
 from fastapi.responses import JSONResponse
@@ -16,25 +16,25 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
     def test_json_response_rejection_is_decoded(self):
         response = JSONResponse(
             {"ok": False, "error": "All enabled exchanges rejected this order",
-             "exchange_results": {"bitget": {"status": "REJECTED", "reason": "BELOW_MINIMUM_NOTIONAL"}}},
+             "exchange_results": {"binance": {"status": "REJECTED", "reason": "BELOW_MINIMUM_NOTIONAL"}}},
             status_code=409,
         )
         parsed, status = api._auto_trade_result_payload(response)
         self.assertEqual(status, 409)
         self.assertFalse(parsed["ok"])
-        self.assertEqual(parsed["exchange_results"]["bitget"]["reason"], "BELOW_MINIMUM_NOTIONAL")
+        self.assertEqual(parsed["exchange_results"]["binance"]["reason"], "BELOW_MINIMUM_NOTIONAL")
 
     def test_engine_reports_selected_demo_exchange(self):
         with patch.object(api, "_enabled_exchange_state",
-                          return_value=({"mode": "demo", "enabled": {"bitget": True}}, ["bitget"])):
+                          return_value=({"mode": "demo", "enabled": {"binance": True}}, ["binance"])):
             info = api._auto_trade_engine_info()
         self.assertEqual(info["engine"], "MULTI_EXCHANGE_DEMO")
         self.assertEqual(info["execution_mode"], "EXCHANGE")
-        self.assertEqual(info["enabled_exchanges"], ["bitget"])
+        self.assertEqual(info["enabled_exchanges"], ["binance"])
 
     def test_engine_reports_paper_when_no_exchange_enabled(self):
         with patch.object(api, "_enabled_exchange_state",
-                          return_value=({"mode": "demo", "enabled": {"bitget": False}}, [])):
+                          return_value=({"mode": "demo", "enabled": {"binance": False}}, [])):
             info = api._auto_trade_engine_info()
         self.assertEqual(info["engine"], "SIMULATED_PAPER_ONLY")
         self.assertEqual(info["execution_mode"], "PAPER")
@@ -65,10 +65,10 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
             patch.object(api, "_symbol_leverage_cap", return_value=20),
             patch.object(api, "_auto_trade_engine_info", return_value={
                 "engine": "MULTI_EXCHANGE_DEMO", "execution_mode": "EXCHANGE",
-                "mode": "demo", "enabled_exchanges": ["bitget"],
+                "mode": "demo", "enabled_exchanges": ["binance"],
             }),
             patch.object(api.execution_manager, "get_market_universe", return_value={
-                "bitget": {"markets": {"BTCUSDT": {"min_cost": 5, "min_amount": 0.001, "contract_size": 1}}}
+                "binance": {"markets": {"BTCUSDT": {"min_cost": 5, "min_amount": 0.001, "contract_size": 1}}}
             }),
             patch.object(api, "create_trade", return_value={"ok": False, "error": "mock rejection"}) as create_mock,
             patch.object(api, "_calc_equity", return_value=None),
@@ -97,7 +97,7 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
         }
         rejection = JSONResponse(
             {"ok": False, "error": "All enabled exchanges rejected this order",
-             "exchange_results": {"bitget": {"status": "REJECTED", "reason": "BELOW_MINIMUM_NOTIONAL"}}},
+             "exchange_results": {"binance": {"status": "REJECTED", "reason": "BELOW_MINIMUM_NOTIONAL"}}},
             status_code=409,
         )
         with (
@@ -108,10 +108,10 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
             patch.object(api, "_symbol_leverage_cap", return_value=20),
             patch.object(api, "_auto_trade_engine_info", return_value={
                 "engine": "MULTI_EXCHANGE_DEMO", "execution_mode": "EXCHANGE",
-                "mode": "demo", "enabled_exchanges": ["bitget"],
+                "mode": "demo", "enabled_exchanges": ["binance"],
             }),
             patch.object(api.execution_manager, "get_market_universe", return_value={
-                "bitget": {"markets": {"BTCUSDT": {"min_cost": 5, "min_amount": 0.001, "contract_size": 1}}}
+                "binance": {"markets": {"BTCUSDT": {"min_cost": 5, "min_amount": 0.001, "contract_size": 1}}}
             }),
             patch.object(api, "create_trade", return_value=rejection),
             patch.object(api, "_calc_equity", return_value=None),
@@ -123,7 +123,7 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
             runtime = api._auto_trade_runtime
         self.assertEqual(runtime["status"], "REJECTED")
         self.assertEqual(runtime["attempted"], 1)
-        self.assertEqual(runtime["rejections"][-1]["exchange_results"]["bitget"]["reason"],
+        self.assertEqual(runtime["rejections"][-1]["exchange_results"]["binance"]["reason"],
                          "BELOW_MINIMUM_NOTIONAL")
 
     def test_auto_bot_skips_symbols_not_listed_on_enabled_exchange(self):
@@ -147,9 +147,9 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
             patch.object(api, "_cache", {"prices": {"FIGHTUSDT": 1.0}}),
             patch.object(api, "_auto_trade_engine_info", return_value={
                 "engine": "MULTI_EXCHANGE_DEMO", "execution_mode": "EXCHANGE",
-                "mode": "demo", "enabled_exchanges": ["bitget"],
+                "mode": "demo", "enabled_exchanges": ["binance"],
             }),
-            patch.object(api.execution_manager, "get_market_universe", return_value={"bitget": {"markets": {}}}),
+            patch.object(api.execution_manager, "get_market_universe", return_value={"binance": {"markets": {}}}),
             patch.object(api, "create_trade") as create_mock,
             patch.object(api, "_calc_equity", return_value=None),
             patch.object(api.db, "save_account", return_value=None),
@@ -184,10 +184,10 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
             patch.object(api, "_cache", {"prices": {"XAUUSDT": 4000.0}}),
             patch.object(api, "_auto_trade_engine_info", return_value={
                 "engine": "MULTI_EXCHANGE_DEMO", "execution_mode": "EXCHANGE",
-                "mode": "demo", "enabled_exchanges": ["bitget"],
+                "mode": "demo", "enabled_exchanges": ["binance"],
             }),
             patch.object(api.execution_manager, "get_market_universe", return_value={
-                "bitget": {"markets": {"XAUUSDT": {"min_cost": 5, "min_amount": 0.01, "contract_size": 1}}}
+                "binance": {"markets": {"XAUUSDT": {"min_cost": 5, "min_amount": 0.01, "contract_size": 1}}}
             }),
             patch.object(api, "create_trade") as create_mock,
             patch.object(api, "_calc_equity", return_value=None),

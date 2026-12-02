@@ -14,7 +14,7 @@ from typing import Any, Dict
 import ccxt
 import httpx
 
-_EXCHANGE_IDS = ("binanceusdm", "bybit", "okx", "bitget", "gateio", "mexc", "kucoinfutures", "hyperliquid")
+_EXCHANGE_IDS = ("binanceusdm", "bybit", "okx", "gateio", "mexc", "kucoinfutures", "hyperliquid")
 _TIMEOUT_MS = 4000
 _CACHE_TTL = 30.0
 _lock = threading.RLock()

@@ -85,7 +85,17 @@ def _get_exchange_ui_state():
     if mode not in ("demo", "live"):
         mode = "demo"
     enabled = state.get("enabled") if isinstance(state.get("enabled"), dict) else {}
-    return {"mode": mode, "enabled": {key: bool(enabled.get(key, False)) for key in exchange_manager.EXCHANGES}}
+    clean = {"mode": mode, "enabled": {key: bool(enabled.get(key, False)) for key in exchange_manager.EXCHANGES}}
+    # One-time migration: remove retired venues and force every exchange OFF
+    # after this release. Future manual UI changes are preserved normally.
+    try:
+        if db.get_meta("exchange_defaults_migrated_v2", "0") != "1":
+            clean["enabled"] = {key: False for key in exchange_manager.EXCHANGES}
+            _save_exchange_ui_state(clean)
+            db.set_meta("exchange_defaults_migrated_v2", "1")
+    except Exception as exc:
+        print(f"[exchange-config] defaults migration deferred: {exc}")
+    return clean
 
 
 def _save_exchange_ui_state(state):
@@ -3194,7 +3204,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
   <div class="exchange-wrap">
     <div class="exchange-head">
       <div><h2>Exchange Connections</h2><p>Connect and inspect Demo or Live accounts. API secrets stay on the backend.</p></div>
-      <div class="exchange-mode"><label for="exchangeMode">Account mode</label><select id="exchangeMode" onchange="changeExchangeMode()"><option value="demo">Demo</option><option value="live">Live</option></select></div>
+      <div class="exchange-mode"><label for="exchangeMode">Account mode</label><select id="exchangeMode" onchange="changeExchangeMode()"><option value="demo">Demo</option><option value="live">Main / Live</option></select></div>
     </div>
     <div class="exchange-warning" id="exchangeModeWarning">Demo mode uses separate Demo/Testnet API credentials. Switching modes disables all exchange toggles.</div>
     <div class="exchange-grid" id="exchangeGrid"><div class="empty">Loading exchange status…</div></div>
@@ -3374,7 +3384,7 @@ function marketStructureHTML(m,p){
  const compact=v=>{if(v==null||!Number.isFinite(Number(v)))return '—';const n=Number(v),a=Math.abs(n);return a>=1e9?(n/1e9).toFixed(1)+'B':a>=1e6?(n/1e6).toFixed(1)+'M':a>=1e3?(n/1e3).toFixed(1)+'K':n.toFixed(0);};
  const cell=tf=>{const x=tfs[tf]||{},buy=Number(x.buy_usdt),sell=Number(x.sell_usdt),long=x.long_pct,short=x.short_pct;const bc=Number.isFinite(buy)&&Number.isFinite(sell)?(buy>=sell?'var(--gn)':'var(--rd)'):'var(--text)',sc=Number.isFinite(buy)&&Number.isFinite(sell)?(sell>=buy?'var(--rd)':'var(--gn)'):'var(--text)';const flow=(v,pct)=>v==null||!Number.isFinite(Number(v))?'—':compact(v)+(pct!=null?' '+fmt(pct)+'%':'');return '<tr><td style="font-weight:800;text-align:left;padding:2px 1px">'+tf+'</td><td style="text-align:left;color:var(--gn);font-weight:800;padding:2px 0">'+(long==null?'—':fmt(long)+'%')+'</td><td style="text-align:left;color:var(--rd);font-weight:800;padding:2px 0">'+(short==null?'—':fmt(short)+'%')+'</td><td style="padding:2px 0;white-space:nowrap;font-size:9px"><div style="display:grid;grid-template-columns:1fr auto 1fr;text-align:center;gap:2px"><span style="color:'+bc+';font-weight:700">'+flow(x.buy_usdt,x.buy_pct)+'</span><span style="opacity:.5">/</span><span style="color:'+sc+';font-weight:700">'+flow(x.sell_usdt,x.sell_pct)+'</span></div></td><td style="text-align:right;font-weight:800;color:'+bc+';padding:2px 1px">'+compact(x.total_volume_usdt)+'</td></tr>';};
  const hasRows=labels.some(tf=>tfs[tf]&&Object.values(tfs[tf]).some(v=>v!=null));
-  const liqRow=tf=>{const remote=remoteLiq[tf]||{},local=localLiq[tf]||{},hasRemote=remote.long_usdt!=null||remote.short_usdt!=null,localReady=!!(m.liquidations&&m.liquidations.connected&&m.liquidations.collected_since),hasLocal=localReady&&(local.long_usdt!=null||local.short_usdt!=null),remoteTotal=Number(remote.long_usdt||0)+Number(remote.short_usdt||0),localTotal=Number(local.long_usdt||0)+Number(local.short_usdt||0),useLocal=hasLocal&&(!hasRemote||(remoteTotal===0&&localTotal>0)),x=useLocal?local:(hasRemote?remote:{}),src=useLocal?'Binance WS':hasRemote?'Marketlight':'No feed';return '<span title="'+src+'" style="white-space:nowrap"><b>'+tf.toUpperCase()+'</b> <span style="color:var(--gn)">L '+compact(x.long_usdt)+'</span> / <span style="color:var(--rd)">S '+compact(x.short_usdt)+'</span> <small style="opacity:.65">'+src+'</small></span>';};
+  const liqRow=tf=>{const remote=remoteLiq[tf]||{},local=localLiq[tf]||{},hasRemote=remote.long_usdt!=null||remote.short_usdt!=null,localReady=!!(m.liquidations&&m.liquidations.connected&&m.liquidations.collected_since),hasLocal=localReady&&(local.long_usdt!=null||local.short_usdt!=null),parts=[];if(hasLocal)parts.push('<span style="white-space:nowrap"><span style="color:var(--gn)">L '+compact(local.long_usdt)+'</span> / <span style="color:var(--rd)">S '+compact(local.short_usdt)+'</span> <small style="opacity:.65">'+(m.liquidations.source||'Binance + Bybit WS')+'</small></span>');if(hasRemote)parts.push('<span style="white-space:nowrap"><span style="color:var(--gn)">L '+compact(remote.long_usdt)+'</span> / <span style="color:var(--rd)">S '+compact(remote.short_usdt)+'</span> <small style="opacity:.65">Marketlight aggregate</small></span>');if(!parts.length)parts.push('<small style="opacity:.65">No feed</small>');return '<span style="white-space:normal"><b>'+tf.toUpperCase()+'</b> '+parts.join(' <span style="opacity:.35">·</span> ')+'</span>';};
  const box='margin-top:4px;padding:4px 4px;border:1px solid var(--bd,#263449);border-radius:7px;font-size:9px;line-height:1.25;min-width:0;width:100%;max-width:100%;box-sizing:border-box;overflow:hidden';
  const oiColor='var(--cyan)';
  const book=multi.book_imbalance_pct,bookColor=book==null?'var(--mut)':Number(book)>0?'var(--gn)':Number(book)<0?'var(--rd)':'var(--mut)';
@@ -3715,7 +3725,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
       <div class="vals">
         <div><em>Average Entry</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div>
         <div><em>Mark Price</em><strong>${t.current_price==null?'—':fmtSymbolPrice(t.symbol,t.current_price,t.price_precision)}</strong></div>
-        <div><em>Target Position Value</em><strong>${fmt(t.notional||((t.current_price||t.entry)*(t.qty||0)))}</strong></div>
+        <div><em>Position Value</em><strong>${fmt(t.notional||((t.current_price||t.entry)*(t.qty||0)))}</strong></div>
 <div><em>${t.exchange_executions?'Reference Liq':'Liquidation Price'}</em><strong>${t.liquidation_price?(t.liquidation_risk==="LOW"?"✓ Safe · ":"⚠ ")+fmtSymbolPrice(t.symbol,t.liquidation_price,t.price_precision):"—"}</strong></div>
         <div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div>
         <div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div>

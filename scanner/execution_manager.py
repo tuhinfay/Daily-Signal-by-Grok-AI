@@ -52,11 +52,6 @@ def _friendly_execution_error(exchange_id: str, exc: Exception) -> str:
     """Translate common venue permission failures into actionable operator guidance."""
     message = str(exc)
     lowered = message.lower()
-    if exchange_id == "bitget" and "40014" in lowered and ("future pos write" in lowered or "permission" in lowered):
-        return (
-            "Bitget API key lacks Futures position write permission. "
-            "Enable Futures Trade/Position write permission on the Demo API key."
-        )
     return message[:240]
 
 
@@ -164,7 +159,7 @@ def _max_tier_leverage(client: Any, symbol: str, market: dict, notional_usd: flo
 
 
 def _free_usdt(client: Any, exchange_id: str) -> float:
-    balance = client.fetch_balance({"productType": "USDT-FUTURES"}) if exchange_id == "bitget" else client.fetch_balance()
+    balance = client.fetch_balance()
     free = (balance.get("free") or {}).get("USDT")
     if free is None:
         raise RuntimeError("USDT_FREE_BALANCE_UNAVAILABLE")
@@ -202,12 +197,6 @@ def _position_params(exchange_id: str, side: str, margin_mode: str) -> dict:
         return {"positionIdx": 1 if side == "LONG" else 2}
     if exchange_id == "binance":
         return {"positionSide": side}
-    if exchange_id == "bitget":
-        return {
-            "marginMode": "isolated" if margin_mode == "ISOLATED" else "cross",
-            "holdSide": side.lower(),
-            "tradeSide": "open",
-        }
     return {}
 
 
@@ -308,9 +297,8 @@ def execute_entry(
                 msg = str(exc).lower()
                 if not any(x in msg for x in ("not modified", "no need to change", "same position mode", "already")):
                     raise RuntimeError(f"POSITION_MODE_SET_FAILED: {str(exc)[:160]}")
-            leverage_params = {"holdSide": side.lower()} if exchange_id == "bitget" and margin_mode == "ISOLATED" else {}
             try:
-                client.set_leverage(leverage, market_symbol, leverage_params)
+                client.set_leverage(leverage, market_symbol, {})
             except Exception as exc:
                 # Bybit returns retCode 110043 when the requested leverage is
                 # already configured. Treat only this exact no-op as success.
@@ -450,9 +438,7 @@ def execute_reduce(
         if amount <= 0:
             raise RuntimeError("CLOSE_AMOUNT_ROUNDED_TO_ZERO")
         params = _position_params(exchange_id, wanted, "CROSS")
-        if exchange_id == "bitget":
-            params["tradeSide"] = "close"
-        elif exchange_id == "bybit":
+        if exchange_id == "bybit":
             params["reduceOnly"] = True
         # Binance hedge mode rejects reduceOnly; positionSide makes this close-side unambiguous.
         order = client.create_order(market_symbol, "market", "sell" if wanted == "LONG" else "buy", amount, None, params)
@@ -523,9 +509,7 @@ def update_position_stop(
         amount = float(client.amount_to_precision(market_symbol, float(position.get("contracts") or 0)))
         params = _position_params(exchange_id, wanted, "CROSS")
         params["stopLossPrice"] = client.price_to_precision(market_symbol, float(stop_loss))
-        if exchange_id == "bitget":
-            params["tradeSide"] = "close"
-        elif exchange_id == "bybit":
+        if exchange_id == "bybit":
             params["reduceOnly"] = True
         previous_id = execution.get("stop_order_id")
         order = client.create_order(market_symbol, "market", "sell" if wanted == "LONG" else "buy", amount, None, params)
@@ -622,9 +606,7 @@ def update_position_take_profit(
         amount = float(client.amount_to_precision(market_symbol, float(position.get("contracts") or 0)))
         params = _position_params(exchange_id, wanted, "CROSS")
         params["takeProfitPrice"] = client.price_to_precision(market_symbol, float(take_profit))
-        if exchange_id == "bitget":
-            params["tradeSide"] = "close"
-        elif exchange_id == "bybit":
+        if exchange_id == "bybit":
             params["reduceOnly"] = True
         previous_id = execution.get("take_profit_order_id")
         order = client.create_order(market_symbol, "market", "sell" if wanted == "LONG" else "buy", amount, None, params)

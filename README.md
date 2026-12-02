@@ -2,7 +2,7 @@
 
 **Binance USDⓈ-M Futures market scanner + technical signal dashboard + optional multi-exchange Demo/Live futures execution.**
 
-> **Important:** Public market analysis is sourced independently from private exchange execution. Manual Trade and Auto Trade can route orders to enabled Bitget, Bybit or Binance USD-M accounts in the selected Demo/Live mode. If no exchange is enabled, trades remain simulated in the local ledger. Exchange orders are real orders within the selected account environment; Live mode risks real funds. No signal, test, preflight or feature guarantees profit. Futures trading is high risk.
+> **Important:** Public market analysis is sourced independently from private exchange execution. Manual Trade and Auto Trade can route orders to enabled Bybit or Binance USD-M accounts in the selected Demo/Live mode. If no exchange is enabled, trades remain simulated in the local ledger. Exchange orders are real orders within the selected account environment; Live mode risks real funds. No signal, test, preflight or feature guarantees profit. Futures trading is high risk.
 
 - Repository: https://github.com/tuhinfay/Daily-Signal-by-Grok-AI
 - Working branch for this feature: **feature/multi-exchange-demo-live**
@@ -352,9 +352,9 @@ The local Binance force-order WebSocket is **forward-only**: collection begins w
 | Buy/Sell/Vol | Binance Futures kline quote turnover and taker-buy quote turnover | Current candle can be incomplete |
 | OI and funding | Public Binance derivatives endpoints; selected context may include Bybit/OKX | Some fields may be missing or delayed |
 | Order book | Public order-book snapshot | Short-lived snapshot; orders can change |
-| Multi-exchange context | CCXT public APIs for Binance USD-M, Bybit, OKX, Bitget, Gate.io, MEXC, KuCoin Futures and Hyperliquid | Some venues can timeout or lack the matching contract |
+| Multi-exchange context | CCXT public APIs for Binance USD-M, Bybit, OKX, Gate.io, MEXC, KuCoin Futures and Hyperliquid | Some venues can timeout or lack the matching contract |
 | Marketlight derivatives/liquidation | Marketlight public API; attribution is CC BY 4.0 | Depends on provider availability and coverage |
-| Local liquidations | Binance all-market force-order WebSocket | Only collected while this app is connected; not historical |
+| Local liquidations | Binance USD-M + Bybit linear public WebSockets | Sampled venue feeds; collected while app is connected, in-memory 24h only |
 | Trade storage | SQLite by default; PostgreSQL if configured | Stores paper records and local exchange execution metadata; the exchange remains authoritative for actual orders and positions |
 
 ### Signal scan frequency
@@ -999,23 +999,18 @@ The Account tab includes **Clear All Trade & Account Data**. It asks for the das
 
 ## 17. Multi-exchange Demo/Live futures execution
 
-This branch adds optional exchange-backed futures execution for **Bitget, Bybit and Binance USD-M Futures**. Public market scanning still uses Binance USD-M public data. Private account access and order execution are handled separately through CCXT using credentials stored only on the server.
+This branch supports **Bybit and Binance USD-M Futures only** for optional exchange-backed execution. Bitget has been retired from the exchange registry and UI. Public market scanning and public liquidation data do not require exchange API credentials.
 
-### Execution routing: paper vs exchange
+### Safe defaults and routing
 
-| Dashboard state | What happens |
-|---|---|
-| No exchange is enabled | Manual Trade and Auto Trade create local simulated paper records only |
-| Demo mode + Bitget/Bybit enabled | Orders are routed to the selected exchange's Demo environment |
-| Live mode + venue enabled | Orders are routed to the selected Live account and can use real funds |
-| Venue connected but toggle OFF | No orders are sent to that venue |
-| Venue rejects preflight/order | That venue is recorded as REJECTED; successful venues are retained independently |
+- The default account mode is **Demo**.
+- Bybit and Binance Demo/Live account modes are available, but **all exchange toggles are OFF by default**.
+- On the first run after this update, a one-time settings migration removes the retired Bitget entry and turns both supported exchanges OFF. Manual ON/OFF choices are preserved after that migration.
+- Changing Demo/Live mode turns all exchange toggles OFF.
+- With no exchange enabled, Manual Trade and Auto Trade remain in local paper/simulation mode; no exchange orders are sent.
+- Only a venue explicitly enabled by the user can receive orders. Live mode can use real funds, so verify the selected mode before enabling a venue.
 
-The Exchanges tab has a global Demo/Live selector and independent venue toggles. Changing the mode automatically turns all venue toggles OFF. Test API and confirm CONNECTED, then enable only the venue you intend to use. Manual Trade and Auto Trade use the same enabled-venue selection.
-
-**Auto Trade does not place an order on every scan.** It runs after a completed scan and only attempts candidates that pass the configured strategy, direction, watchlist, score, quality, R:R, cooldown, per-symbol daily limit, open-position limit and daily-loss guard. The Auto Trade panel shows the active route and latest cycle status. Rejected candidates include venue-specific reasons, such as unsupported symbol, amount/notional below minimum, insufficient USDT, leverage tier, or unsupported attached protection.
-
-### What the execution manager checks
+### Execution checks
 
 Before sending an entry, each selected venue is handled independently:
 
@@ -1023,47 +1018,42 @@ Before sending an entry, each selected venue is handled independently:
 - Active USDT-settled perpetual market and venue-specific symbol mapping.
 - Contract size, amount/price precision, minimum/maximum quantity and notional.
 - Leverage tier for the requested position value; optional per-venue maximum leverage.
-- Available USDT balance, estimated margin and fee reserve. The app does not silently reduce the requested position value.
+- Available USDT balance, estimated margin and fee reserve.
 - Margin mode and hedge/position-side parameters for the specific exchange.
 - Native attached Stop Loss support. TP2 is attached when provided and supported.
 - Order ID, status, filled quantity/notional and later venue position/protection synchronization.
 
-A venue without verifiable native attached Stop Loss support is rejected before entry. The app will not deliberately open an unprotected position as a fallback. A read-only preflight is available at POST /api/exchanges/preflight; it does not set leverage and does not create, modify or cancel orders. The signal scanner's symbol universe is not identical to every venue's listing. For example, the currently configured Bitget Demo market list does not contain BULLAUSDT, so Bitget must reject that symbol with `No active USDT perpetual market for BULLAUSDT`. Choose a contract that is listed as an active USDT perpetual on the enabled venue, or disable that venue for symbols it does not support. Manual order failures now display the venue and its actual rejection reason rather than only the generic all-exchanges-rejected message.
+A venue without verifiable native attached Stop Loss support is rejected before entry. The app will not deliberately open an unprotected position as a fallback. A read-only preflight is available at POST /api/exchanges/preflight; it does not set leverage and does not create, modify or cancel orders.
 
-### Venue-specific support and current limitations
+### Venue support
 
-| Venue | Account modes | Execution notes |
+| Venue | Account modes | Notes |
 |---|---|---|
-| Bitget | Demo and Live | Uses separate credentials and Demo Trading mode; supports per-venue USDT futures market resolution, leverage tiers, hedge-side parameters and native attached protection when advertised by the installed CCXT adapter |
-| Bybit | Demo and Live | Uses separate credentials and Bybit Demo Trading (not the separate Testnet environment); uses hedge positionIdx and venue protection parameters |
-| Binance USD-M Futures | Demo/Testnet and Live credentials | Current adapter rejects entry if CCXT does not advertise native attached Stop Loss for the contract/order path. Do not expect Binance execution until that adapter capability is verified and implemented |
+| Bybit | Demo and Live | Uses Bybit Demo Trading (not the separate Testnet environment); hedge positionIdx and venue protection parameters |
+| Binance USD-M Futures | Demo/Testnet and Live | Demo uses the USD-M Futures Testnet credentials; execution is gated by the installed CCXT adapter's native Stop Loss support |
 
 Additional limitations:
 - TP1 and profit-lock/trailing logic are app-managed. The application must remain online for those triggers to be evaluated.
 - Native trailing-stop amendments are not implemented in this adapter.
-- Exchange-backed Stop Loss / TP2 tightening is supported where the venue adapter allows it. Loosening/removing protection is blocked when it could leave stale conditional orders.
 - Venue PnL, fills, quantity, margin, leverage and liquidation values are authoritative. Local PnL estimates can exclude fees, funding and slippage.
-- A position closed directly on the exchange may need the app's next synchronization/reconciliation cycle before the local trade history is fully reconciled.
-- API permissions, IP restrictions, account mode, contract availability and exchange maintenance can prevent execution even when credentials are valid.
+- A position closed directly on the exchange may need the app's next synchronization/reconciliation cycle before local trade history is fully reconciled.
 
 ### Configure exchange credentials
 
 1. Stop the app before editing credentials.
-2. Copy .env.example to .env if it does not already exist.
+2. Copy .env.example to .env only if .env does not already exist.
 3. Add credentials for only the exchange and mode you intend to use.
 4. Restart the app so the backend reloads .env.
-5. Open **Exchanges**, choose Demo, press **Test API**, confirm CONNECTED and turn ON the venue.
-6. Keep the dashboard in Demo while checking the full workflow. Read-only preflight is not an order test.
+5. Open **Exchanges**, choose Demo, press **Test API**, confirm CONNECTED and manually turn ON the venue.
 
 Variable names:
 
 | Exchange | Live variables | Demo variables |
 |---|---|---|
-| Bitget | BITGET_API_KEY, BITGET_SECRET_KEY, BITGET_PASSPHRASE | BITGET_DEMO_API_KEY, BITGET_DEMO_SECRET_KEY, BITGET_DEMO_PASSPHRASE |
 | Bybit | BYBIT_API_KEY, BYBIT_SECRET_KEY | BYBIT_DEMO_API_KEY, BYBIT_DEMO_SECRET_KEY |
 | Binance USD-M Futures | BINANCE_API_KEY, BINANCE_SECRET_KEY | BINANCE_DEMO_API_KEY, BINANCE_DEMO_SECRET_KEY |
 
-Demo and Live credentials must be separate. Bybit Demo Trading is not the same as Bybit Testnet. Bitget Demo requires a dedicated Demo API key and passphrase. Binance Demo variables refer to the USD-M Futures Testnet environment. Check each exchange's current official documentation when creating keys.
+Demo and Live credentials must be separate. Bybit Demo Trading is not the same as Bybit Testnet. Binance Demo variables refer to the USD-M Futures Testnet environment. Retired Bitget variables left in a local .env are ignored; this update does not modify .env.
 
 Use the minimum permissions required:
 - Read permission for account/balance and position visibility.
@@ -1072,6 +1062,10 @@ Use the minimum permissions required:
 - Bind the key to the server's fixed public IP where possible.
 - Never commit .env or paste API secrets into chat, tickets or logs. If exposed, revoke the key immediately.
 
+### Liquidation data sources
+
+The liquidation panel displays the direct Binance USD-M public force-order stream and Bybit public linear-perpetual allLiquidation stream as one exchange-feed total, while keeping Marketlight aggregate values separate to avoid double counting. Bybit subscribes to the 100 highest-turnover USDT perpetuals, with a small fallback list if ticker discovery is unavailable. These public streams require no API keys, are sampled by the exchanges, are forward-only and retained in memory for up to 24 hours; they are not a complete historical liquidation archive. CoinGlass real-time liquidation WebSocket access requires a Standard or higher API plan, so it is not included as a free source.
+
 ### Safe deployment/update procedure
 
 When downloading the branch ZIP manually on Windows or a VPS, use:
@@ -1079,27 +1073,19 @@ When downloading the branch ZIP manually on Windows or a VPS, use:
 https://github.com/tuhinfay/Daily-Signal-by-Grok-AI/archive/refs/heads/feature/multi-exchange-demo-live.zip
 
 1. Stop the running application.
-2. Back up the active database (daily_signal.db for SQLite, or a PostgreSQL backup) and the existing .env.
+2. Back up the active database and existing .env.
 3. Extract the new ZIP into a **new folder** first; do not overwrite the old project in place.
-4. Copy the old .env into the new project folder only after confirming it is the correct environment file. Never replace it with .env.example.
-5. If using SQLite, copy the correct daily_signal.db into the new folder, or preserve the configured DATA_DIR. Do not start with a blank database by accident.
-6. Install/update dependencies using the new project's virtual environment: python -m pip install -r requirements.txt.
-7. Start the new project and verify /health, login, /api/position-mode, /api/exchanges, /api/auto-trade and the Exchanges tab.
-8. Confirm the dashboard points to the intended folder/port and the Demo mode is selected before enabling a venue.
-9. Keep the old project and backups until the new app and database are confirmed healthy.
+4. Preserve the correct .env and configured database location.
+5. Install/update dependencies using the new project's virtual environment: python -m pip install -r requirements.txt.
+6. Start the new project and verify /health, login, /api/exchanges and the Exchanges tab.
+7. Confirm Demo mode is selected and both exchange toggles are OFF before manually enabling a venue.
+8. Keep the old project and backups until the new app and database are confirmed healthy.
 
 Never copy .env or a live database into a public repository or ZIP.
 
-### Official exchange references
+### Official references
 
-- Bitget Demo API: https://www.bitget.com/docs/uta/demo-trading/rest-api
 - Bybit Demo API: https://bybit-exchange.github.io/docs/v5/demo
+- Bybit all-liquidation WebSocket: https://bybit-exchange.github.io/docs/v5/websocket/public/all-liquidation
 - Binance USD-M Futures API: https://developers.binance.com/docs/derivatives/usds-margined-futures/general-info
-
-### Auto Trade: exchange market compatibility
-
-When exchange execution is enabled, Auto Trade first loads the enabled venues' active USDT perpetual markets and skips scanner symbols that are not listed on any enabled venue. It also checks the configured position value against each contract's minimum amount/step and minimum cost before attempting an order. The bot never silently increases the configured position value to meet an exchange minimum; skipped symbols and minimum-value reasons are recorded in Auto Trade runtime diagnostics. The order executor and read-only preflight also report a clear minimum-notional requirement before amount precision conversion.
-
-For example, a signal such as `FIGHTUSDT` may exist in the scanner's broader market universe but not be a Bitget USDT perpetual. A small XAUUSDT order can also be below the contract's minimum amount step even when its nominal USD value is non-zero. In those cases the bot skips the candidate rather than repeatedly sending an order that the exchange must reject.
-
-If Bitget returns API error `40014` with `future pos write permissions`, the API key can authenticate/read balances but does not have Futures trading write permission. Enable the Futures Trade / position write permission for the correct Demo API key in Bitget, save the updated Demo credentials, and run the exchange connection check again. Do not switch to Live mode as a workaround.
+- CoinGlass liquidation WebSocket plans: https://docs.coinglass.com/reference/ws-liquidation-order

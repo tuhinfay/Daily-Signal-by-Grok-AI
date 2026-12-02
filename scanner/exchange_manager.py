@@ -19,13 +19,6 @@ _STATUS_LOCK = threading.RLock()
 _CACHE_TTL = 20.0
 
 EXCHANGES = {
-    "bitget": {
-        "label": "Bitget",
-        "ccxt_id": "bitget",
-        "passphrase": True,
-        "demo_method": "sandbox",
-        "products": ["Spot", "USDT Futures"],
-    },
     "bybit": {
         "label": "Bybit",
         "ccxt_id": "bybit",
@@ -155,9 +148,8 @@ def create_exchange(exchange_id: str, mode: str):
 
     # Demo is deliberately explicit: never silently fall back to live or testnet.
     if mode == "demo":
-        if exchange_id in ("bitget", "bybit"):
-            # Native CCXT demo mode sends Bitget PAPTRADING=1 on its normal host
-            # and selects Bybit Demo Trading (not the separate Testnet network).
+        if exchange_id == "bybit":
+            # Select Bybit Demo Trading (not the separate Testnet network).
             enable_demo = getattr(client, "enable_demo_trading", None)
             if not callable(enable_demo):
                 raise RuntimeError("CCXT_UPDATE_REQUIRED_FOR_DEMO_TRADING")
@@ -273,10 +265,7 @@ def check_connection(exchange_id: str, mode: str, force: bool = False, include_a
     }
     try:
         client = create_exchange(exchange_id, mode)
-        # Bitget requires an explicit futures productType for its classic
-        # USDT-M account balance endpoint; relying on the adapter default can
-        # route some account versions to a non-existent endpoint (40404).
-        balance = client.fetch_balance({"productType": "USDT-FUTURES"}) if exchange_id == "bitget" else client.fetch_balance()
+        balance = client.fetch_balance()
         result.update({
             "status": "CONNECTED",
             "message": "API authentication successful",

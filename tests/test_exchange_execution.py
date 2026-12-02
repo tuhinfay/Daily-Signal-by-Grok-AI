@@ -1,4 +1,4 @@
-from scanner.execution_manager import execute_entry, execute_reduce, cancel_entry_order, fetch_entry_status, fetch_position_state
+﻿from scanner.execution_manager import execute_entry, execute_reduce, cancel_entry_order, fetch_entry_status, fetch_position_state
 
 
 class FakeExchange:
@@ -101,9 +101,9 @@ def _run(clients, **overrides):
 def test_broadcast_keeps_success_when_one_exchange_has_insufficient_balance():
     ok = FakeExchange(free=100)
     poor = FakeExchange(free=1)
-    result = _run({"bitget": ok, "bybit": poor})
+    result = _run({"binance": ok, "bybit": poor})
     assert result["success_count"] == 1
-    assert result["results"]["bitget"]["status"] == "OPEN"
+    assert result["results"]["binance"]["status"] == "OPEN"
     assert result["results"]["bybit"]["status"] == "REJECTED"
     assert "INSUFFICIENT_EXCHANGE_BALANCE" in result["results"]["bybit"]["reason"]
     assert ok.created and not poor.created
@@ -111,8 +111,8 @@ def test_broadcast_keeps_success_when_one_exchange_has_insufficient_balance():
 
 def test_requested_notional_is_not_silently_reduced():
     client = FakeExchange(free=1)
-    result = _run({"bitget": client}, notional_usd=250)
-    row = result["results"]["bitget"]
+    result = _run({"binance": client}, notional_usd=250)
+    row = result["results"]["binance"]
     assert row["status"] == "REJECTED"
     assert row["requested_notional"] == 250
     assert not client.created
@@ -120,24 +120,24 @@ def test_requested_notional_is_not_silently_reduced():
 
 def test_exchange_leverage_tier_is_checked_before_order():
     client = FakeExchange(max_leverage=5)
-    result = _run({"bitget": client}, requested_leverage=10)
-    assert result["results"]["bitget"]["status"] == "REJECTED"
-    assert "LEVERAGE_EXCEEDS_EXCHANGE_TIER" in result["results"]["bitget"]["reason"]
+    result = _run({"binance": client}, requested_leverage=10)
+    assert result["results"]["binance"]["status"] == "REJECTED"
+    assert "LEVERAGE_EXCEEDS_EXCHANGE_TIER" in result["results"]["binance"]["reason"]
     assert not client.created
 
 
 def test_missing_native_stop_protection_blocks_entry():
     client = FakeExchange(protection=False)
-    result = _run({"bitget": client})
-    assert result["results"]["bitget"]["status"] == "REJECTED"
-    assert result["results"]["bitget"]["reason"] == "NATIVE_ATTACHED_PROTECTION_UNSUPPORTED"
+    result = _run({"binance": client})
+    assert result["results"]["binance"]["status"] == "REJECTED"
+    assert result["results"]["binance"]["reason"] == "NATIVE_ATTACHED_PROTECTION_UNSUPPORTED"
     assert not client.created
 
 
 def test_contract_size_and_amount_precision_are_exchange_specific():
     client = FakeExchange(contract_size=0.01)
-    result = _run({"bitget": client})
-    row = result["results"]["bitget"]
+    result = _run({"binance": client})
+    row = result["results"]["binance"]
     assert row["status"] == "OPEN"
     # $100 at $100 = 1 BTC, divided by 0.01 BTC per contract = 100 contracts.
     assert client.created[0][3] == 100.0
@@ -163,7 +163,7 @@ def test_reduce_closes_actual_exchange_contracts_not_local_target_qty():
 def test_pending_order_cancellation_uses_venue_order_id():
     client = FakeExchange()
     result = cancel_entry_order(
-        exchange_id="bitget", mode="demo", symbol="BTCUSDT",
+        exchange_id="binance", mode="demo", symbol="BTCUSDT",
         order_id="demo-order-1", client_factory=lambda ex, mode: client,
     )
     assert result["status"] == "CANCELED"
@@ -173,7 +173,7 @@ def test_pending_order_status_does_not_assume_local_price_fill():
     client = FakeExchange()
     result = fetch_entry_status(
         execution={"symbol": "BTC/USDT:USDT", "order_id": "demo-order-1"},
-        exchange_id="bitget", mode="demo", client_factory=lambda ex, mode: client,
+        exchange_id="binance", mode="demo", client_factory=lambda ex, mode: client,
     )
     assert result["status"] == "PENDING"
 
@@ -181,7 +181,7 @@ def test_pending_order_status_does_not_assume_local_price_fill():
 def test_position_state_reports_exchange_leverage_and_contracts():
     client = FakeExchange()
     result = fetch_position_state(
-        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="bitget",
+        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="binance",
         mode="demo", side="LONG", client_factory=lambda ex, mode: client,
     )
     assert result["found"] is True
@@ -240,19 +240,19 @@ def test_exchange_tp2_tightening_uses_native_trigger():
 def test_read_only_preflight_never_submits_orders():
     client = FakeExchange(free=100)
     result = preflight_entry(
-        exchange_ids=["bitget"], mode="demo", symbol="BTCUSDT", side="LONG",
+        exchange_ids=["binance"], mode="demo", symbol="BTCUSDT", side="LONG",
         price=100, notional_usd=100, requested_leverage=10,
         margin_mode="ISOLATED", stop_loss=95, take_profit=110,
         client_factory=lambda ex, mode: client,
     )
     assert result["ready_count"] == 1
-    assert result["results"]["bitget"]["status"] == "READY"
+    assert result["results"]["binance"]["status"] == "READY"
     assert client.created == []
 
 def test_max_leverage_mode_uses_each_exchange_contract_tier():
     client = FakeExchange(max_leverage=50, free=10)
-    result = _run({"bitget": client}, use_max_leverage=True, notional_usd=100)
-    row = result["results"]["bitget"]
+    result = _run({"binance": client}, use_max_leverage=True, notional_usd=100)
+    row = result["results"]["binance"]
     assert row["status"] == "OPEN"
     assert row["leverage"] == 50
     assert client.leverage_set == 50
@@ -262,12 +262,12 @@ def test_max_leverage_mode_uses_each_exchange_contract_tier():
 def test_read_only_preflight_uses_exchange_max_leverage_without_order():
     client = FakeExchange(max_leverage=50, free=10)
     result = preflight_entry(
-        exchange_ids=["bitget"], mode="demo", symbol="BTCUSDT", side="LONG",
+        exchange_ids=["binance"], mode="demo", symbol="BTCUSDT", side="LONG",
         price=100, notional_usd=100, requested_leverage=10, use_max_leverage=True,
         margin_mode="ISOLATED", stop_loss=95, take_profit=110,
         client_factory=lambda ex, mode: client,
     )
-    row = result["results"]["bitget"]
+    row = result["results"]["binance"]
     assert row["status"] == "READY"
     assert row["leverage"] == 50
     assert row["margin_required"] == 2
@@ -324,8 +324,8 @@ def test_minimum_notional_from_amount_step_is_checked_before_precision_conversio
             return f"{amount:.2f}"
 
     client = GoldExchange()
-    result = _run({"bitget": client}, symbol="XAUUSDT", price=4000, notional_usd=5)
-    row = result["results"]["bitget"]
+    result = _run({"binance": client}, symbol="XAUUSDT", price=4000, notional_usd=5)
+    row = result["results"]["binance"]
     assert row["status"] == "REJECTED"
     assert "need at least 40.0000 USDT" in row["reason"]
     assert not client.created
@@ -343,26 +343,11 @@ def test_market_universe_includes_only_active_usdt_perpetuals():
 
     from scanner.execution_manager import get_market_universe
     client = MixedMarkets()
-    universe = get_market_universe(["bitget"], "demo", client_factory=lambda ex, mode: client)
-    assert "BTCUSDT" in universe["bitget"]["markets"]
-    assert "OLDUSDT" not in universe["bitget"]["markets"]
+    universe = get_market_universe(["binance"], "demo", client_factory=lambda ex, mode: client)
+    assert "BTCUSDT" in universe["binance"]["markets"]
+    assert "OLDUSDT" not in universe["binance"]["markets"]
     assert client.closed
 
-
-def test_bitget_future_position_write_permission_error_is_actionable():
-    class PermissionDeniedExchange(FakeExchange):
-        def create_order(self, *args, **kwargs):
-            raise RuntimeError('{"code":"40014","msg":"Incorrect permissions, need future pos write permissions"}')
-
-    client = PermissionDeniedExchange()
-    result = _run({"bitget": client})
-    row = result["results"]["bitget"]
-    assert row["status"] == "REJECTED"
-    assert row["reason"] == (
-        "Bitget API key lacks Futures position write permission. "
-        "Enable Futures Trade/Position write permission on the Demo API key."
-    )
-    assert not client.created
 
 def test_bybit_leverage_already_set_is_non_fatal_and_order_is_submitted():
     class BybitLeverageAlreadySet(FakeExchange):

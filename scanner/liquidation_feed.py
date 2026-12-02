@@ -1,7 +1,8 @@
-"""Best-effort public Binance USD-M liquidation stream collector.
+"""Free public liquidation streams from Binance USD-M and Bybit linear perps.
 
-The all-market force-order stream is forward-only. Data starts when this process
-connects; it is not historical exchange-wide liquidation history.
+Both feeds are exchange-reported forced-liquidation events. They are sampled by
+the venues (not complete exchange ledgers), forward-only, and retained in memory
+for at most 24 hours. No API keys or trading permissions are used.
 """
 from __future__ import annotations
 
@@ -11,14 +12,18 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict
 
+import httpx
 import websocket
-
 
 _lock = threading.Lock()
 _orders: Dict[str, Dict[str, Any]] = {}
+_bybit_orders: Dict[str, Dict[str, Any]] = {}
 _started_at = None
+_bybit_started_at = None
 _connected = False
+_bybit_connected = False
 _thread_started = False
+_bybit_thread_started = False
 
 
 def _on_open(_ws):
@@ -36,7 +41,14 @@ def _on_close(_ws, _status, _message):
 
 
 def _on_error(_ws, error):
-    print(f"[liquidation-feed] websocket error: {error}")
+    print(f"[liquidation-feed:binance] websocket error: {error}")
+
+
+def _prune_orders(target: Dict[str, Dict[str, Any]]) -> None:
+    cutoff = int(time.time() * 1000) - 86_400_000
+    for old_key, old_row in list(target.items()):
+        if old_row["timestamp_ms"] < cutoff:
+            target.pop(old_key, None)
 
 
 def _on_message(_ws, message):
@@ -51,8 +63,8 @@ def _on_message(_ws, message):
         executed_qty = float(event.get("z") or event.get("q") or 0)
         if not symbol or side not in ("BUY", "SELL") or not order_id or event_ms <= 0 or price <= 0 or executed_qty <= 0:
             return
-        # SELL liquidation orders close LONGs; BUY liquidation orders close SHORTs.
         row = {
+            "exchange": "Binance",
             "symbol": symbol,
             "liquidated_side": "LONG" if side == "SELL" else "SHORT",
             "timestamp_ms": event_ms,
@@ -61,44 +73,144 @@ def _on_message(_ws, message):
         key = symbol + ":" + order_id
         with _lock:
             old = _orders.get(key)
-            # Force-order stream can publish updates for the same order; keep its
-            # largest cumulative executed notional rather than double-counting it.
             if old is None or row["notional_usdt"] > old["notional_usdt"]:
                 _orders[key] = row
-            cutoff = int(time.time() * 1000) - 86_400_000
-            for old_key, old_row in list(_orders.items()):
-                if old_row["timestamp_ms"] < cutoff:
-                    _orders.pop(old_key, None)
+            _prune_orders(_orders)
     except Exception as exc:
-        print(f"[liquidation-feed] message parse failed: {exc}")
+        print(f"[liquidation-feed:binance] message parse failed: {exc}")
+
+
+def _record_bybit_event(event: Dict[str, Any], envelope_ts: int | None = None) -> None:
+    symbol = str(event.get("s") or "").upper()
+    side = str(event.get("S") or "").lower()
+    event_ms = int(event.get("T") or envelope_ts or 0)
+    price = float(event.get("p") or 0)
+    quantity = float(event.get("v") or 0)
+    if not symbol.endswith("USDT") or side not in ("buy", "sell") or event_ms <= 0 or price <= 0 or quantity <= 0:
+        return
+    row = {
+        "exchange": "Bybit",
+        "symbol": symbol,
+        "liquidated_side": "LONG" if side == "buy" else "SHORT",
+        "timestamp_ms": event_ms,
+        "notional_usdt": price * quantity,
+    }
+    # Bybit sends snapshots without a unique order ID. Use the event tuple to
+    # avoid counting retransmitted copies of the same update twice.
+    key = f"{symbol}:{event_ms}:{side}:{price}:{quantity}"
+    with _lock:
+        _bybit_orders[key] = row
+        _prune_orders(_bybit_orders)
+
+
+def _bybit_on_message(_ws, message):
+    try:
+        payload = json.loads(message)
+        envelope_ts = int(payload.get("ts") or 0)
+        for event in payload.get("data") or []:
+            if isinstance(event, dict):
+                _record_bybit_event(event, envelope_ts)
+    except Exception as exc:
+        print(f"[liquidation-feed:bybit] message parse failed: {exc}")
+
+
+def _bybit_symbols() -> list[str]:
+    # Subscribe to the 100 most liquid USDT linear perpetuals. Bybit requires
+    # one allLiquidation topic per symbol, unlike Binance's all-market stream.
+    try:
+        with httpx.Client(timeout=5.0, headers={"User-Agent": "DailySignal/1.0"}) as client:
+            response = client.get("https://api.bybit.com/v5/market/tickers", params={"category": "linear"})
+            response.raise_for_status()
+            payload = response.json()
+        if int(payload.get("retCode", -1)) != 0:
+            raise RuntimeError("Bybit ticker API returned non-zero retCode")
+        rows = (payload.get("result") or {}).get("list") or []
+        rows = [row for row in rows if str(row.get("symbol") or "").endswith("USDT")]
+        rows.sort(key=lambda row: float(row.get("turnover24h") or 0), reverse=True)
+        symbols = [str(row["symbol"]) for row in rows[:100] if row.get("symbol")]
+        if symbols:
+            return symbols
+    except Exception as exc:
+        print(f"[liquidation-feed:bybit] ticker discovery failed; using fallback symbols: {exc}")
+    return ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT", "BNBUSDT", "ADAUSDT", "LINKUSDT", "AVAXUSDT", "LTCUSDT"]
+
+
+def _bybit_on_open(ws):
+    global _bybit_connected, _bybit_started_at
+    with _lock:
+        _bybit_connected = True
+        if _bybit_started_at is None:
+            _bybit_started_at = datetime.now(timezone.utc).isoformat()
+    symbols = _bybit_symbols()
+    topics = [f"allLiquidation.{symbol}" for symbol in symbols]
+    for start in range(0, len(topics), 50):
+        ws.send(json.dumps({"op": "subscribe", "args": topics[start:start + 50]}))
+    print(f"[liquidation-feed:bybit] subscribed to {len(topics)} linear USDT symbols")
+
+
+def _bybit_on_close(_ws, _status, _message):
+    global _bybit_connected
+    with _lock:
+        _bybit_connected = False
+
+
+def _bybit_on_error(_ws, error):
+    print(f"[liquidation-feed:bybit] websocket error: {error}")
 
 
 def start_liquidation_feed():
-    global _thread_started
+    global _thread_started, _bybit_thread_started
     with _lock:
-        if _thread_started:
-            return
-        _thread_started = True
+        if not _thread_started:
+            _thread_started = True
+            start_binance = True
+        else:
+            start_binance = False
+        if not _bybit_thread_started:
+            _bybit_thread_started = True
+            start_bybit = True
+        else:
+            start_bybit = False
 
-    def run():
-        while True:
-            try:
-                ws = websocket.WebSocketApp(
-                    "wss://fstream.binance.com/market/ws/!forceOrder@arr",
-                    on_open=_on_open,
-                    on_message=_on_message,
-                    on_error=_on_error,
-                    on_close=_on_close,
-                )
-                ws.run_forever(ping_interval=120, ping_timeout=20)
-            except Exception as exc:
-                print(f"[liquidation-feed] reconnecting after error: {exc}")
-            with _lock:
-                global _connected
-                _connected = False
-            time.sleep(5)
+    if start_binance:
+        def run_binance():
+            while True:
+                try:
+                    ws = websocket.WebSocketApp(
+                        "wss://fstream.binance.com/market/ws/!forceOrder@arr",
+                        on_open=_on_open,
+                        on_message=_on_message,
+                        on_error=_on_error,
+                        on_close=_on_close,
+                    )
+                    ws.run_forever(ping_interval=120, ping_timeout=20)
+                except Exception as exc:
+                    print(f"[liquidation-feed:binance] reconnecting after error: {exc}")
+                with _lock:
+                    global _connected
+                    _connected = False
+                time.sleep(5)
+        threading.Thread(target=run_binance, name="binance-liquidation-feed", daemon=True).start()
 
-    threading.Thread(target=run, name="binance-liquidation-feed", daemon=True).start()
+    if start_bybit:
+        def run_bybit():
+            while True:
+                try:
+                    ws = websocket.WebSocketApp(
+                        "wss://stream.bybit.com/v5/public/linear",
+                        on_open=_bybit_on_open,
+                        on_message=_bybit_on_message,
+                        on_error=_bybit_on_error,
+                        on_close=_bybit_on_close,
+                    )
+                    ws.run_forever(ping_interval=20, ping_timeout=10)
+                except Exception as exc:
+                    print(f"[liquidation-feed:bybit] reconnecting after error: {exc}")
+                with _lock:
+                    global _bybit_connected
+                    _bybit_connected = False
+                time.sleep(5)
+        threading.Thread(target=run_bybit, name="bybit-liquidation-feed", daemon=True).start()
 
 
 def get_liquidation_summary(symbol: str) -> Dict[str, Any]:
@@ -106,24 +218,48 @@ def get_liquidation_summary(symbol: str) -> Dict[str, Any]:
     now_ms = int(time.time() * 1000)
     windows = {"1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
     with _lock:
-        rows = [dict(row) for row in _orders.values() if row["symbol"] == clean]
+        binance_rows = [dict(row) for row in _orders.values() if row["symbol"] == clean]
+        bybit_rows = [dict(row) for row in _bybit_orders.values() if row["symbol"] == clean]
         started = _started_at
-        connected = _connected
+        bybit_started = _bybit_started_at
+        binance_connected = _connected
+        bybit_connected = _bybit_connected
+
+    all_rows = binance_rows + bybit_rows
     result = {}
     for label, duration in windows.items():
-        selected = [row for row in rows if now_ms - duration <= row["timestamp_ms"] <= now_ms]
+        selected = [row for row in all_rows if now_ms - duration <= row["timestamp_ms"] <= now_ms]
         long_usdt = sum(row["notional_usdt"] for row in selected if row["liquidated_side"] == "LONG")
         short_usdt = sum(row["notional_usdt"] for row in selected if row["liquidated_side"] == "SHORT")
+        by_exchange = {}
+        for exchange in ("Binance", "Bybit"):
+            exchange_rows = [row for row in selected if row["exchange"] == exchange]
+            by_exchange[exchange.lower()] = {
+                "long_usdt": round(sum(row["notional_usdt"] for row in exchange_rows if row["liquidated_side"] == "LONG"), 2),
+                "short_usdt": round(sum(row["notional_usdt"] for row in exchange_rows if row["liquidated_side"] == "SHORT"), 2),
+                "orders": len(exchange_rows),
+            }
         result[label] = {
             "long_usdt": round(long_usdt, 2),
             "short_usdt": round(short_usdt, 2),
             "total_usdt": round(long_usdt + short_usdt, 2),
             "orders": len(selected),
+            "by_exchange": by_exchange,
         }
+
+    active_sources = []
+    if binance_connected or started:
+        active_sources.append("Binance WS")
+    if bybit_connected or bybit_started:
+        active_sources.append("Bybit WS")
     return {
         "timeframes": result,
-        "source": "Binance all-market force-order stream",
-        "connected": connected,
-        "collected_since": started,
+        "source": " + ".join(active_sources) if active_sources else "Binance + Bybit public WebSocket",
+        "sources": {
+            "binance": {"connected": binance_connected, "collected_since": started, "events_24h": len(binance_rows)},
+            "bybit": {"connected": bybit_connected, "collected_since": bybit_started, "events_24h": len(bybit_rows)},
+        },
+        "connected": binance_connected or bybit_connected,
+        "collected_since": started or bybit_started,
         "historical": False,
     }

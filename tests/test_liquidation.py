@@ -1,4 +1,5 @@
 import unittest
+import time
 
 import api
 from scanner import liquidation_feed
@@ -47,26 +48,27 @@ class LiquidationEstimateTests(unittest.TestCase):
     def test_invalid_trade_has_no_liquidation_price(self):
         self.assertIsNone(api._estimate_liquidation_price({"side": "LONG", "qty": 0}))
 
-
     def test_liquidation_summary_has_distinct_1h_4h_and_1d_windows(self):
-        now_ms = int(__import__("time").time() * 1000)
+        now_ms = int(time.time() * 1000)
         with liquidation_feed._lock:
             original = dict(liquidation_feed._orders)
+            original_bybit = dict(liquidation_feed._bybit_orders)
             liquidation_feed._orders.clear()
+            liquidation_feed._bybit_orders.clear()
             liquidation_feed._orders["BTCUSDT:1"] = {
-                "symbol": "BTCUSDT", "liquidated_side": "LONG",
+                "exchange": "Binance", "symbol": "BTCUSDT", "liquidated_side": "LONG",
                 "timestamp_ms": now_ms - 10_000, "notional_usdt": 125.0,
             }
             liquidation_feed._orders["BTCUSDT:2"] = {
-                "symbol": "BTCUSDT", "liquidated_side": "SHORT",
+                "exchange": "Binance", "symbol": "BTCUSDT", "liquidated_side": "SHORT",
                 "timestamp_ms": now_ms - 120_000, "notional_usdt": 75.0,
             }
             liquidation_feed._orders["BTCUSDT:3"] = {
-                "symbol": "BTCUSDT", "liquidated_side": "LONG",
+                "exchange": "Binance", "symbol": "BTCUSDT", "liquidated_side": "LONG",
                 "timestamp_ms": now_ms - 7_200_000, "notional_usdt": 300.0,
             }
             liquidation_feed._orders["BTCUSDT:4"] = {
-                "symbol": "BTCUSDT", "liquidated_side": "SHORT",
+                "exchange": "Binance", "symbol": "BTCUSDT", "liquidated_side": "SHORT",
                 "timestamp_ms": now_ms - 43_200_000, "notional_usdt": 500.0,
             }
         try:
@@ -82,6 +84,36 @@ class LiquidationEstimateTests(unittest.TestCase):
             with liquidation_feed._lock:
                 liquidation_feed._orders.clear()
                 liquidation_feed._orders.update(original)
+                liquidation_feed._bybit_orders.clear()
+                liquidation_feed._bybit_orders.update(original_bybit)
+
+    def test_bybit_events_are_normalized_and_combined_with_binance(self):
+        now_ms = int(time.time() * 1000)
+        with liquidation_feed._lock:
+            original_binance = dict(liquidation_feed._orders)
+            original_bybit = dict(liquidation_feed._bybit_orders)
+            liquidation_feed._orders.clear()
+            liquidation_feed._bybit_orders.clear()
+        try:
+            liquidation_feed._record_bybit_event({
+                "s": "BTCUSDT", "S": "Buy", "T": now_ms - 1000,
+                "p": "100", "v": "2",
+            })
+            liquidation_feed._record_bybit_event({
+                "s": "BTCUSDT", "S": "Sell", "T": now_ms - 500,
+                "p": "100", "v": "3",
+            })
+            result = liquidation_feed.get_liquidation_summary("BTCUSDT")
+            self.assertEqual(result["timeframes"]["1h"]["long_usdt"], 200.0)
+            self.assertEqual(result["timeframes"]["1h"]["short_usdt"], 300.0)
+            self.assertEqual(result["timeframes"]["1h"]["by_exchange"]["bybit"]["orders"], 2)
+            self.assertIn("Bybit", result["source"])
+        finally:
+            with liquidation_feed._lock:
+                liquidation_feed._orders.clear()
+                liquidation_feed._orders.update(original_binance)
+                liquidation_feed._bybit_orders.clear()
+                liquidation_feed._bybit_orders.update(original_bybit)
 
 
 if __name__ == "__main__":
