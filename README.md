@@ -1,8 +1,8 @@
 # Daily Signal by Grok AI
 
-**Binance USDⓈ-M Futures market scanner + technical signal dashboard + simulated paper-trading journal.**
+**Binance USDⓈ-M Futures market scanner + technical signal dashboard + optional multi-exchange Demo/Live futures execution.**
 
-> **Important:** This project analyses public market data and simulates trades inside its own database. It does **not** place real Binance orders, manage a real exchange account, or guarantee profitable signals. Futures trading is high risk.
+> **Important:** Public market analysis is sourced independently from private exchange execution. Manual Trade and Auto Trade can route orders to enabled Bitget, Bybit or Binance USD-M accounts in the selected Demo/Live mode. If no exchange is enabled, trades remain simulated in the local ledger. Exchange orders are real orders within the selected account environment; Live mode risks real funds. No signal, test, preflight or feature guarantees profit. Futures trading is high risk.
 
 - Repository: https://github.com/tuhinfay/Daily-Signal-by-Grok-AI
 - Working branch for this feature: **feature/multi-exchange-demo-live**
@@ -47,15 +47,17 @@ Daily Signal scans Binance USDT-margined perpetual futures markets and displays 
 | Market Structure | Shows account positioning, taker buy/sell volume, order-book context, OI, funding and liquidation context when available |
 | Daily price context | Shows current UTC daily candle Open/High/Low and 7D/30D/1Y price changes |
 | Support / Resistance | Finds nearby confirmed local pivot levels on the signal's strategy timeframe |
-| My Trades | Simulates positions, tracks PnL, SL/TP, trade times and closed-trade history |
-| Auto Trade | Optional bot that creates simulated paper positions according to its settings |
+| My Trades | Tracks local paper positions and exchange-backed positions, fills, venue margin/leverage, protection and trade history |
+| Auto Trade | Evaluates qualified signals after each completed scan; routes to enabled exchanges or uses paper simulation when none are enabled |
 | Backtesting | Runs historical strategy research on supplied OHLCV CSV files |
 | V5 research tools | Includes quality scoring, hard filters, backtest, walk-forward and forward-paper validation components |
 
 ### What it does NOT do
 
-- It does not send BUY, SELL, leverage or close orders to your Binance account.
-- It does not need a Binance API key for the public market-data functions.
+- Public Binance market-data functions do not need a private API key.
+- Exchange order execution is opt-in: the user must configure credentials, select Demo or Live, test the connection and turn a venue ON.
+- A successful API connection test or read-only preflight does not submit an order.
+- Binance USD-M order execution is rejected when the installed adapter cannot confirm native attached Stop Loss support; the app does not fall back to an unprotected order.
 - A displayed signal is not a promise or probability of profit.
 - A missing value is not zero. Some public endpoints may be delayed, rate-limited or unavailable.
 - Paper-trading PnL is not the same as an exchange fill. Real fees, funding, slippage, spread, latency and liquidation can differ.
@@ -74,9 +76,13 @@ flowchart TD
     D --> E[LONG / SHORT candidates]
     E --> F[Score, filters and risk levels]
     F --> G[Signals dashboard]
-    G --> H[User adds a paper trade]
-    H --> I[SQLite or PostgreSQL database]
+    G --> H{Manual Trade / Auto Trade}
+    H --> I[Paper ledger when no venue is enabled]
+    H --> X[CCXT execution manager for enabled venues]
+    X --> Y[Per-exchange balance, symbol, tier and protection checks]
+    Y --> Z[Demo or Live exchange order]
     I --> J[My Trades and history]
+    Z --> J
     K[Binance public price WebSocket / REST] --> J
     L[Binance force-order WebSocket] --> M[Liquidation rolling buffer]
     M --> G
@@ -144,23 +150,23 @@ TP1 %  2.68%        TP2 %  4.77%
 
 ### My Trades tab
 
-My Trades is an internal **paper-trading ledger**. It records simulated positions and does not place an exchange order.
+My Trades contains two distinct execution types:
+- **Paper** — simulated locally; no exchange order is sent.
+- **Exchange-backed** — an order/position created on each enabled venue in the selected Demo or Live mode. The exchange is authoritative for fills, position size, margin, leverage, liquidation and native protection.
 
-A trade can be:
-- **OPEN** — a simulated position is running.
-- **PENDING** — a simulated limit entry is waiting for its condition.
-- **CLOSED** — the simulated position has been closed.
-- **CANCELED** — a pending simulated entry was canceled.
+A trade can be **OPEN**, **PENDING**, **CLOSED**, **CANCELED** or **REJECTED**. For exchange-backed trades, PENDING means the venue limit order is waiting; the background sync checks venue order status. The card shows per-exchange results and rejection reasons when available.
 
-The dashboard can show Entry Price, Current/Close Price, Quantity, Trade Amount, leverage setting, margin mode, unrealized/realized PnL, SL/TP, Opened, Closed and Time.
+The dashboard can show Entry Price, Current/Close Price, Quantity, target Position Value, per-exchange fill/margin/leverage/liquidation, unrealized/realized PnL, SL/TP, Opened, Closed and Time. Main-card PnL/quantity may be reference estimates; venue values are authoritative.
 
 **Time** on a closed trade means the elapsed duration between opening and closing. It is not the clock time of day.
 
 ### Auto Trade
 
-Auto Trade is a paper-trading automation feature. It may create simulated trades from eligible signals using the configured strategy and risk settings. Turning it on does not connect to a Binance trading account and does not execute live orders.
+Auto Trade evaluates signals after a scan completes. When one or more exchanges are enabled in the Exchanges tab, each eligible candidate is routed to those venues independently using the global Demo/Live mode. If no venue is enabled, Auto Trade creates simulated paper positions only.
 
-Review the bot's settings carefully. A simulated bot result does not prove that the same strategy will work with real fills.
+The bot only attempts a trade when all configured conditions pass: strategy/timeframe, direction, watchlist, minimum score, minimum quality, minimum TP1 R:R, daily symbol limit, cooldown, open-position limit and daily-loss guard. It is normal for a scan to produce no order when no candidate qualifies. The Auto Trade panel reports the active route and the latest cycle/rejection details; check the exchange-specific reason before changing filters or size.
+
+Auto Trade depends on Auto Scan completing a scan cycle. If the scan is stuck, rate-limited or stale, the bot will not receive a fresh signal cycle. Demo mode should be verified before considering Live. A paper result or mock test does not prove that real fills will match.
 
 ### Movers
 
@@ -348,7 +354,7 @@ The local Binance force-order WebSocket is **forward-only**: collection begins w
 | Multi-exchange context | CCXT public APIs for Binance USD-M, Bybit, OKX, Bitget, Gate.io, MEXC, KuCoin Futures and Hyperliquid | Some venues can timeout or lack the matching contract |
 | Marketlight derivatives/liquidation | Marketlight public API; attribution is CC BY 4.0 | Depends on provider availability and coverage |
 | Local liquidations | Binance all-market force-order WebSocket | Only collected while this app is connected; not historical |
-| Paper-trade storage | SQLite by default; PostgreSQL if configured | Back up the database you actually use |
+| Trade storage | SQLite by default; PostgreSQL if configured | Stores paper records and local exchange execution metadata; the exchange remains authoritative for actual orders and positions |
 
 ### Signal scan frequency
 
@@ -404,7 +410,7 @@ Choose a folder where the app and its database can remain permanently, for examp
 
 ~~~bat
 cd /d D:\Apps
-git clone --branch v5-enhancement --single-branch https://github.com/tuhinfay/Daily-Signal-by-Grok-AI.git
+git clone --branch feature/multi-exchange-demo-live --single-branch https://github.com/tuhinfay/Daily-Signal-by-Grok-AI.git
 cd Daily-Signal-by-Grok-AI
 ~~~
 
@@ -413,8 +419,8 @@ If the folder already exists, update it instead of cloning again:
 ~~~bat
 cd /d D:\Apps\Daily-Signal-by-Grok-AI
 git fetch origin
-git switch v5-enhancement
-git pull --ff-only origin v5-enhancement
+git switch feature/multi-exchange-demo-live
+git pull --ff-only origin feature/multi-exchange-demo-live
 ~~~
 
 ### Step 4 — Create the virtual environment and install packages
@@ -455,7 +461,7 @@ Wait for the message that the service stopped and port 8083 is free before start
 
 - [ ] Git installed
 - [ ] Python 3.12 installed and on PATH
-- [ ] Correct folder and v5-enhancement branch
+- [ ] Correct folder and feature/multi-exchange-demo-live branch
 - [ ] .venv created
 - [ ] requirements.txt installed successfully
 - [ ] start.bat reports healthy
@@ -489,7 +495,7 @@ Python 3.10+ is recommended; Python 3.12 is used in CI.
 ~~~bash
 sudo mkdir -p /opt/daily-signal
 sudo chown -R "$USER":"$USER" /opt/daily-signal
-git clone --branch v5-enhancement --single-branch https://github.com/tuhinfay/Daily-Signal-by-Grok-AI.git /opt/daily-signal
+git clone --branch feature/multi-exchange-demo-live --single-branch https://github.com/tuhinfay/Daily-Signal-by-Grok-AI.git /opt/daily-signal
 cd /opt/daily-signal
 ~~~
 
@@ -498,8 +504,8 @@ For an existing installation:
 ~~~bash
 cd /opt/daily-signal
 git fetch origin
-git switch v5-enhancement
-git pull --ff-only origin v5-enhancement
+git switch feature/multi-exchange-demo-live
+git pull --ff-only origin feature/multi-exchange-demo-live
 ~~~
 
 ### Step 3 — Install Python dependencies
@@ -589,7 +595,7 @@ sudo ufw status
 
 Do not enable UFW until you have allowed SSH, or you may lock yourself out.
 
-**Security warning:** the dashboard/API is not documented as having user login protection. Do not expose port 8083 openly to the public internet without adding suitable authentication and HTTPS through a properly configured reverse proxy/firewall. Prefer VPN or private network access.
+**Security warning:** the dashboard has a backend username/password login and an HttpOnly session cookie, but you should still use a unique APP_PASSWORD, HTTPS, a firewall and preferably VPN/private-network access. Do not expose the service directly to the public internet without a properly configured reverse proxy and access controls. Never put exchange API secrets in browser JavaScript or source control.
 
 ---
 
@@ -598,7 +604,7 @@ Do not enable UFW until you have allowed SSH, or you may lock yourself out.
 Install Git and Python 3.12 (for example, from the official Python installer or Homebrew), then open Terminal:
 
 ~~~bash
-git clone --branch v5-enhancement --single-branch https://github.com/tuhinfay/Daily-Signal-by-Grok-AI.git
+git clone --branch feature/multi-exchange-demo-live --single-branch https://github.com/tuhinfay/Daily-Signal-by-Grok-AI.git
 cd Daily-Signal-by-Grok-AI
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
@@ -618,7 +624,7 @@ Open http://127.0.0.1:8083. Press Ctrl+C in Terminal to stop.
 |---|---|
 | Start | start.bat |
 | Stop | stop.bat |
-| Update code | git pull --ff-only origin v5-enhancement |
+| Update code | Stop the app, back up .env and the active database, then update/extract the intended feature/multi-exchange-demo-live build without overwriting local secrets or data |
 | Update dependencies | .venv\Scripts\python.exe -m pip install -r requirements.txt |
 | Check health | Open http://127.0.0.1:8083/health |
 
@@ -643,7 +649,7 @@ Update:
 cd /opt/daily-signal
 sudo systemctl stop daily-signal
 git fetch origin
-git pull --ff-only origin v5-enhancement
+git pull --ff-only origin feature/multi-exchange-demo-live
 .venv/bin/python -m pip install -r requirements.txt
 sudo systemctl start daily-signal
 sudo systemctl status daily-signal
@@ -876,7 +882,19 @@ GitHub Actions workflow: .github/workflows/v5-tests.yml. It installs requirement
 - Check /health and the dashboard's last-updated time.
 - Check server logs for Binance rate-limit messages.
 - Wait for the retry cooldown; do not launch multiple app copies.
-- Confirm auto scan is enabled in the dashboard.
+- Confirm Auto Scan is enabled in the dashboard.
+
+### Auto Trade is ON but no exchange order appears
+
+1. Open **Exchanges** and confirm the selected mode is the intended **Demo** or **Live** mode.
+2. Confirm at least one venue is **CONNECTED** and its API connection toggle is **ON**. A connected but OFF venue receives no orders.
+3. Open /api/position-mode after logging in; engine should be MULTI_EXCHANGE and enabled_exchanges should list the intended venue. SIMULATED means no venue is enabled.
+4. Open /api/auto-trade after logging in. Check config.enabled, engine, execution_mode and runtime. The latest cycle reports NO_QUALIFIED_SIGNAL, REJECTED, PAUSED_DAILY_LOSS or ERROR as applicable.
+5. Check the Auto Trade panel for the last rejection detail. Common causes include a symbol not listed on the selected venue, minimum amount/notional, leverage tier, insufficient available USDT, invalid SL/TP side, unsupported native attached protection, API permission or network errors.
+6. Check that Auto Scan is ON and that a scan has completed recently. Auto Trade runs after a completed scan; an old last_updated timestamp or scanning=true for an unusually long time means the bot may not yet have received a fresh cycle.
+7. Check that the candidate meets strategy, score, quality, direction, watchlist and minimum R:R settings. A high-scoring Binance signal may still be unavailable on another exchange.
+8. Use the read-only Exchange Preflight before testing an order. Preflight checks balance, market, leverage tier, amount limits and native SL/TP support; it does not set leverage or place/cancel orders.
+9. Do not lower safeguards or switch to Live just to force an order. First resolve the exact rejection reason in Demo.
 
 ### Market Structure values show —
 
@@ -915,11 +933,16 @@ These endpoints are served by the FastAPI application on port 8083.
 | /api/signals | GET | Current signals; optional style filter |
 | /api/market-structure/{symbol} | GET | Refresh/read market context for one symbol |
 | /api/price-monitor | GET | Price monitor status |
-| /api/trades | GET | Paper-trade list and account/equity context |
-| /api/trades | POST | Create a simulated paper trade |
-| /api/trades/{id}/close | POST | Close a simulated trade |
-| /api/trades/{id} | PATCH | Update simulated trade protection/settings |
-| /api/auto-trade | GET | Read auto-trade configuration |
+| /api/trades | GET | Paper and exchange-backed trade list/account context |
+| /api/trades | POST | Create a paper trade or route to all enabled exchange venues |
+| /api/trades/{id}/close | POST | Close a paper position or reduce/close venue positions |
+| /api/trades/{id} | PATCH | Update local trade fields and supported venue protection amendments |
+| /api/auto-trade | GET / POST | Read/save bot configuration, active execution route and latest runtime diagnostics |
+| /api/exchanges | GET | Read connection, balance and available account/order status |
+| /api/exchanges/settings | POST | Set Demo/Live mode and enable/disable venues after connection checks |
+| /api/exchanges/{exchange_id}/test | POST | Read-only private API connectivity test |
+| /api/exchanges/preflight | POST | Read-only symbol, balance, tier, amount and native-protection preflight |
+| /api/position-mode | GET | Current execution engine, selected mode and enabled venues |
 | /api/v5/forward-validation | GET | V5 forward-paper validation status |
 | /scan | GET | Request a scan and redirect to dashboard |
 
@@ -941,7 +964,7 @@ Supported style filters depend on the selected scanner mode; common V4 filters a
 
 ## 16. Disclaimer
 
-Daily Signal by Grok AI is an educational market-analysis and simulated paper-trading project. It is not financial advice, investment advice or a recommendation to buy or sell any asset. Cryptocurrency futures are highly leveraged and can result in rapid loss of capital. Verify data, understand liquidation risk and independently evaluate every trade. Never risk money you cannot afford to lose.
+Daily Signal by Grok AI is an educational market-analysis and trading-automation tool. It is not financial advice, investment advice or a recommendation to buy or sell any asset. Demo orders are simulated by the venue; Live orders can lose real funds. Cryptocurrency futures are highly leveraged and can result in rapid loss of capital, including liquidation. Verify every order, understand exchange-specific contract rules and never risk money you cannot afford to lose.
 
 
 ### Latest signal-card presentation notes
@@ -961,60 +984,111 @@ Daily Signal by Grok AI is an educational market-analysis and simulated paper-tr
 
 ## Dashboard password and account reset
 
-The dashboard is protected by a backend login page (not a browser-native authentication popup). Sign in once to receive an HttpOnly session cookie; normal live polling uses API requests and does not reload the page. The session expires after 12 hours.
+The dashboard uses backend username/password authentication and an HttpOnly session cookie. Configure a unique password before any internet-facing deployment:
 
-- Username: `admin` (default)
-- Password: `4980` (default, as requested)
+- Set APP_USERNAME and a strong, unique APP_PASSWORD in the local .env or hosting provider's secret settings.
+- Do not use a sample/default password on a public server.
+- The session expires after 12 hours.
+- Serve the dashboard over HTTPS and restrict network access with a firewall or VPN.
+- Never publish .env, API keys, database URLs or exchange secrets in GitHub, screenshots or chat.
 
-The password is checked by the Python backend; it is not embedded in the dashboard HTML or JavaScript. For any internet-facing deployment, set a unique `APP_PASSWORD` environment variable (and optionally `APP_USERNAME`) in the hosting provider and serve the app over HTTPS. Do not rely on the default password for a public production deployment.
-
-The Account tab includes **Clear All Trade & Account Data**. It asks for the password again, then permanently deletes open, pending and closed paper trades and resets the simulated account to the configured demo starting balance. This action cannot be undone.
-
+The Account tab includes **Clear All Trade & Account Data**. It asks for the dashboard password again, then permanently deletes local trade/account records and resets the local simulated account. It does not delete orders or positions from an exchange account. Before using it, separately verify and manage any exchange positions/orders in the exchange itself. This local reset cannot be undone.
 
 ---
 
-## 17. Multi-exchange API connections (new branch)
+## 17. Multi-exchange Demo/Live futures execution
 
-This branch adds an **Exchange Connections** dashboard for Bitget, Bybit and Binance. Each venue has an independent connection status and ON/OFF selection, with a global Demo/Live account-mode selector. Switching Demo/Live automatically turns all venue selections OFF so that a mode change cannot silently leave an exchange enabled.
+This branch adds optional exchange-backed futures execution for **Bitget, Bybit and Binance USD-M Futures**. Public market scanning still uses Binance USD-M public data. Private account access and order execution are handled separately through CCXT using credentials stored only on the server.
 
-### What is included in this stage
+### Execution routing: paper vs exchange
 
-- Read-only private API authentication check for each configured exchange.
-- USDT total, available and used balance display when the exchange returns those fields.
-- Open Futures positions, open orders and recent closed-order history where the exchange and API permissions support them; unsupported/private-permission errors are shown separately.
-- Explicit status messages for missing credentials, invalid credentials, missing permissions, IP restrictions, rate limits and connection failures.
-- Separate credentials for Demo and Live modes.
-- API secrets remain on the backend and are never sent to dashboard JavaScript.
-- The dashboard ON/OFF control only selects whether a successfully authenticated venue is enabled in the connection manager.
+| Dashboard state | What happens |
+|---|---|
+| No exchange is enabled | Manual Trade and Auto Trade create local simulated paper records only |
+| Demo mode + Bitget/Bybit enabled | Orders are routed to the selected exchange's Demo environment |
+| Live mode + venue enabled | Orders are routed to the selected Live account and can use real funds |
+| Venue connected but toggle OFF | No orders are sent to that venue |
+| Venue rejects preflight/order | That venue is recorded as REJECTED; successful venues are retained independently |
 
-**Important:** this stage is for connection verification and read-only account visibility (balance, open positions and order lists) only. It does **not** place, modify or close exchange orders. Existing My Trades and Auto Trade remain simulated paper trading. Do not treat the Exchange Connections ON switch as permission to place live orders.
+The Exchanges tab has a global Demo/Live selector and independent venue toggles. Changing the mode automatically turns all venue toggles OFF. Test API and confirm CONNECTED, then enable only the venue you intend to use. Manual Trade and Auto Trade use the same enabled-venue selection.
 
-### Configure credentials locally
+**Auto Trade does not place an order on every scan.** It runs after a completed scan and only attempts candidates that pass the configured strategy, direction, watchlist, score, quality, R:R, cooldown, per-symbol daily limit, open-position limit and daily-loss guard. The Auto Trade panel shows the active route and latest cycle status. Rejected candidates include venue-specific reasons, such as unsupported symbol, amount/notional below minimum, insufficient USDT, leverage tier, or unsupported attached protection.
 
-1. Copy `.env.example` to `.env` in the project root.
-2. Fill only the credentials for the exchange and mode you intend to test.
-3. Restart the application after changing `.env`. If an existing virtual environment still has an older CCXT version, update it once while online with `.venv\\Scripts\\python.exe -m pip install -U ccxt` (Windows) or `python -m pip install -U ccxt` (Linux/macOS). Startup does not download code automatically.
-4. Open the **Exchanges** tab, select Demo or Live, press **Test API**, and enable only a venue showing **CONNECTED**.
+### What the execution manager checks
 
-Example variable names (leave values empty in the repository template):
+Before sending an entry, each selected venue is handled independently:
+
+- Correct Demo or Live client; no silent fallback between environments.
+- Active USDT-settled perpetual market and venue-specific symbol mapping.
+- Contract size, amount/price precision, minimum/maximum quantity and notional.
+- Leverage tier for the requested position value; optional per-venue maximum leverage.
+- Available USDT balance, estimated margin and fee reserve. The app does not silently reduce the requested position value.
+- Margin mode and hedge/position-side parameters for the specific exchange.
+- Native attached Stop Loss support. TP2 is attached when provided and supported.
+- Order ID, status, filled quantity/notional and later venue position/protection synchronization.
+
+A venue without verifiable native attached Stop Loss support is rejected before entry. The app will not deliberately open an unprotected position as a fallback. A read-only preflight is available at POST /api/exchanges/preflight; it does not set leverage and does not create, modify or cancel orders.
+
+### Venue-specific support and current limitations
+
+| Venue | Account modes | Execution notes |
+|---|---|---|
+| Bitget | Demo and Live | Uses separate credentials and Demo Trading mode; supports per-venue USDT futures market resolution, leverage tiers, hedge-side parameters and native attached protection when advertised by the installed CCXT adapter |
+| Bybit | Demo and Live | Uses separate credentials and Bybit Demo Trading (not the separate Testnet environment); uses hedge positionIdx and venue protection parameters |
+| Binance USD-M Futures | Demo/Testnet and Live credentials | Current adapter rejects entry if CCXT does not advertise native attached Stop Loss for the contract/order path. Do not expect Binance execution until that adapter capability is verified and implemented |
+
+Additional limitations:
+- TP1 and profit-lock/trailing logic are app-managed. The application must remain online for those triggers to be evaluated.
+- Native trailing-stop amendments are not implemented in this adapter.
+- Exchange-backed Stop Loss / TP2 tightening is supported where the venue adapter allows it. Loosening/removing protection is blocked when it could leave stale conditional orders.
+- Venue PnL, fills, quantity, margin, leverage and liquidation values are authoritative. Local PnL estimates can exclude fees, funding and slippage.
+- A position closed directly on the exchange may need the app's next synchronization/reconciliation cycle before the local trade history is fully reconciled.
+- API permissions, IP restrictions, account mode, contract availability and exchange maintenance can prevent execution even when credentials are valid.
+
+### Configure exchange credentials
+
+1. Stop the app before editing credentials.
+2. Copy .env.example to .env if it does not already exist.
+3. Add credentials for only the exchange and mode you intend to use.
+4. Restart the app so the backend reloads .env.
+5. Open **Exchanges**, choose Demo, press **Test API**, confirm CONNECTED and turn ON the venue.
+6. Keep the dashboard in Demo while checking the full workflow. Read-only preflight is not an order test.
+
+Variable names:
 
 | Exchange | Live variables | Demo variables |
 |---|---|---|
-| Bitget | `BITGET_API_KEY`, `BITGET_SECRET_KEY`, `BITGET_PASSPHRASE` | `BITGET_DEMO_API_KEY`, `BITGET_DEMO_SECRET_KEY`, `BITGET_DEMO_PASSPHRASE` |
-| Bybit | `BYBIT_API_KEY`, `BYBIT_SECRET_KEY` | `BYBIT_DEMO_API_KEY`, `BYBIT_DEMO_SECRET_KEY` |
-| Binance USD-M Futures | `BINANCE_API_KEY`, `BINANCE_SECRET_KEY` | `BINANCE_DEMO_API_KEY`, `BINANCE_DEMO_SECRET_KEY` |
+| Bitget | BITGET_API_KEY, BITGET_SECRET_KEY, BITGET_PASSPHRASE | BITGET_DEMO_API_KEY, BITGET_DEMO_SECRET_KEY, BITGET_DEMO_PASSPHRASE |
+| Bybit | BYBIT_API_KEY, BYBIT_SECRET_KEY | BYBIT_DEMO_API_KEY, BYBIT_DEMO_SECRET_KEY |
+| Binance USD-M Futures | BINANCE_API_KEY, BINANCE_SECRET_KEY | BINANCE_DEMO_API_KEY, BINANCE_DEMO_SECRET_KEY |
 
-Use a separate Demo/Testnet API key pair for each Demo environment. Bybit Demo Trading is not the same as Bybit Testnet. Bitget Demo uses a dedicated Demo API key. Binance Demo credentials in this template refer to the USD-M Futures Testnet. Confirm the selected exchange's current API documentation before creating keys. For Bitget balance/account visibility, the API key may also need **Unified Trading Account → Management → Read Only**; do not enable Management Read & Write, Wallet transfer, or Withdrawal for this purpose. Keep **Unified Trading Account → Trade → Read & Write** only if you intend to authorize order trading in a later execution release.
+Demo and Live credentials must be separate. Bybit Demo Trading is not the same as Bybit Testnet. Bitget Demo requires a dedicated Demo API key and passphrase. Binance Demo variables refer to the USD-M Futures Testnet environment. Check each exchange's current official documentation when creating keys.
 
-### Credential security
+Use the minimum permissions required:
+- Read permission for account/balance and position visibility.
+- Trade permission only on the key intended for order execution.
+- Keep withdrawal and transfer permissions disabled.
+- Bind the key to the server's fixed public IP where possible.
+- Never commit .env or paste API secrets into chat, tickets or logs. If exposed, revoke the key immediately.
 
-- The existing `.gitignore` excludes `.env` and `.env.local`.
-- Commit `.env.example` only; never commit `.env`, real API keys, Secret Keys or Passphrases.
-- Use API keys with read and trade permissions only when required. Keep withdrawal and transfer permissions disabled.
-- Bind the API key to the server's fixed public IP where possible.
-- If a key was exposed, revoke it at the exchange immediately and create a replacement.
+### Safe deployment/update procedure
 
-Official references:
+When downloading the branch ZIP manually on Windows or a VPS:
+
+1. Stop the running application.
+2. Back up the active database (daily_signal.db for SQLite, or a PostgreSQL backup) and the existing .env.
+3. Extract the new ZIP into a **new folder** first; do not overwrite the old project in place.
+4. Copy the old .env into the new project folder only after confirming it is the correct environment file. Never replace it with .env.example.
+5. If using SQLite, copy the correct daily_signal.db into the new folder, or preserve the configured DATA_DIR. Do not start with a blank database by accident.
+6. Install/update dependencies using the new project's virtual environment: python -m pip install -r requirements.txt.
+7. Start the new project and verify /health, login, /api/position-mode, /api/exchanges, /api/auto-trade and the Exchanges tab.
+8. Confirm the dashboard points to the intended folder/port and the Demo mode is selected before enabling a venue.
+9. Keep the old project and backups until the new app and database are confirmed healthy.
+
+Never copy .env or a live database into a public repository or ZIP.
+
+### Official exchange references
+
 - Bitget Demo API: https://www.bitget.com/docs/uta/demo-trading/rest-api
 - Bybit Demo API: https://bybit-exchange.github.io/docs/v5/demo
-- Binance API documentation: https://developers.binance.com/docs/derivatives/usds-margined-futures/general-info
+- Binance USD-M Futures API: https://developers.binance.com/docs/derivatives/usds-margined-futures/general-info
