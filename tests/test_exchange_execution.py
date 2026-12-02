@@ -348,4 +348,20 @@ def test_market_universe_includes_only_active_usdt_perpetuals():
     assert "OLDUSDT" not in universe["bitget"]["markets"]
     assert client.closed
 
+
+def test_bitget_future_position_write_permission_error_is_actionable():
+    class PermissionDeniedExchange(FakeExchange):
+        def create_order(self, *args, **kwargs):
+            raise RuntimeError('{"code":"40014","msg":"Incorrect permissions, need future pos write permissions"}')
+
+    client = PermissionDeniedExchange()
+    result = _run({"bitget": client})
+    row = result["results"]["bitget"]
+    assert row["status"] == "REJECTED"
+    assert row["reason"] == (
+        "Bitget API key lacks Futures position write permission. "
+        "Enable Futures Trade/Position write permission on the Demo API key."
+    )
+    assert not client.created
+
 [executed on device: DESKTOP-S2E9RQE (b3584446-f63c-49da-9e43-3854a6219636)]

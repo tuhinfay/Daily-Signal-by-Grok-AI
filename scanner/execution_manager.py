@@ -48,6 +48,18 @@ def _amount_step(client: Any, market: dict) -> float:
         return 0.0
 
 
+def _friendly_execution_error(exchange_id: str, exc: Exception) -> str:
+    """Translate common venue permission failures into actionable operator guidance."""
+    message = str(exc)
+    lowered = message.lower()
+    if exchange_id == "bitget" and "40014" in lowered and ("future pos write" in lowered or "permission" in lowered):
+        return (
+            "Bitget API key lacks Futures position write permission. "
+            "Enable Futures Trade/Position write permission on the Demo API key."
+        )
+    return message[:240]
+
+
 def _minimum_order_notional(client: Any, market: dict, price: float) -> float:
     """Estimate the minimum executable USDT value from amount step and cost limits."""
     limits = market.get("limits") or {}
@@ -305,7 +317,7 @@ def execute_entry(
             })
         except Exception as exc:
             row["status"] = "REJECTED"
-            row["reason"] = str(exc)[:240]
+            row["reason"] = _friendly_execution_error(exchange_id, exc)
             row["updated_at"] = _now()
         finally:
             if client is not None:
