@@ -1173,6 +1173,22 @@ The dashboard's direct exchange liquidation feed combines:
 - The My Trades value label is **Position Value** (not “Target Position Value”).
 - The label change is presentation-only; it does not change position sizing, notional calculations, quantities or PnL calculations.
 
+### Exchange dashboard, position linkage and execution responsiveness
+
+- The Exchange tab presents each connected venue in a compact account card. **Open Positions**, **Open Orders** and **Recent Orders** are collapsed by default.
+- Each disclosure state is stored in the browser's local storage per exchange and section. Expanding a section remains expanded across dashboard refreshes and page reloads on that browser until it is collapsed again.
+- My Trades shows the premium exchange-linked position panel only when an actual venue order ID is present. Paper-only trades and rejected/unlinked exchange attempts do not display an exchange execution panel.
+- Closing a linked exchange-backed trade sends a reduce-only close against the recorded venue execution. This explicit exit remains available even when the exchange's entry toggle is OFF; OFF prevents new entries, it must not disable an emergency exit. The UI confirms that the linked exchange position will be closed before sending the request.
+- Independent Bybit and Binance entry requests are now submitted concurrently, so one slow venue does not needlessly wait for the other venue's preflight and order submission. Each venue still reports its own success/failure independently.
+
+### VPS outage and protective-order limits
+
+- Native Stop Loss and TP2 are attached at the exchange when a supported exchange entry is placed. Confirm the venue's **actual open position and attached protection** after entry; a successful app response alone is not enough.
+- TP1 and app-managed profit-lock/trailing logic require the VPS application to remain online. If the VPS stops, those app-managed rules cannot run.
+- For positions that must remain protected during a VPS outage, use exchange-native stop-loss / take-profit protection and verify it on the exchange itself. Do not rely only on the dashboard's paper values or in-memory triggers.
+- Restarting the VPS does not automatically guarantee the app has reconciled every open position. After restart, check the Exchanges tab and My Trades against the exchange's actual positions and open orders before enabling new entries.
+- Exchange API keys should have futures trading permission only, withdrawals disabled, and IP restrictions where supported. Keep emergency exchange web access available independently of the VPS.
+
 ### Validation recorded for this release
 
 The feature branch was validated with:
