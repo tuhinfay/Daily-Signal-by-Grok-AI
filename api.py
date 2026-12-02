@@ -3850,5 +3850,3 @@ setInterval(async()=>{const a=await(await fetch('/api/account')).json();setAcc(a
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     uvicorn.run("api:app", host="0.0.0.0", port=port, reload=False)
-
-[executed on device: DESKTOP-S2E9RQE (b3584446-f63c-49da-9e43-3854a6219636)]

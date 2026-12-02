@@ -700,5 +700,3 @@ def cancel_protection_orders(*, execution: dict, exchange_id: str, mode: str, cl
     finally:
         try: client.close()
         except Exception: pass
-
-[executed on device: DESKTOP-S2E9RQE (b3584446-f63c-49da-9e43-3854a6219636)]

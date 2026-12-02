@@ -1103,5 +1103,3 @@ When exchange execution is enabled, Auto Trade first loads the enabled venues' a
 For example, a signal such as `FIGHTUSDT` may exist in the scanner's broader market universe but not be a Bitget USDT perpetual. A small XAUUSDT order can also be below the contract's minimum amount step even when its nominal USD value is non-zero. In those cases the bot skips the candidate rather than repeatedly sending an order that the exchange must reject.
 
 If Bitget returns API error `40014` with `future pos write permissions`, the API key can authenticate/read balances but does not have Futures trading write permission. Enable the Futures Trade / position write permission for the correct Demo API key in Bitget, save the updated Demo credentials, and run the exchange connection check again. Do not switch to Live mode as a workaround.
-
-[executed on device: DESKTOP-S2E9RQE (b3584446-f63c-49da-9e43-3854a6219636)]

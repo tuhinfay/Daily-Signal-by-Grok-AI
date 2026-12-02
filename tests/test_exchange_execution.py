@@ -363,5 +363,3 @@ def test_bitget_future_position_write_permission_error_is_actionable():
         "Enable Futures Trade/Position write permission on the Demo API key."
     )
     assert not client.created
-
-[executed on device: DESKTOP-S2E9RQE (b3584446-f63c-49da-9e43-3854a6219636)]
