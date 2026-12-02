@@ -39,6 +39,45 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
         self.assertEqual(info["engine"], "SIMULATED_PAPER_ONLY")
         self.assertEqual(info["execution_mode"], "PAPER")
 
+    def test_manual_open_positions_do_not_consume_auto_bot_quota(self):
+        cfg = {
+            "enabled": True, "symbols": "", "min_score": 75, "min_quality": "A",
+            "amount_usd": 50, "max_open": 1, "trailing_pct": 0, "exit_on_opposite": False,
+            "trade_style": "scalp", "cooldown_minutes": 0, "max_symbol_trades_day": 3,
+            "max_daily_loss_pct": 2, "min_rr": 1.5, "direction": "both",
+            "advanced_enabled": False, "dca_enabled": False,
+        }
+        signal = {
+            "symbol": "BTCUSDT", "side": "LONG", "score": 90, "quality": "A+",
+            "styles": ["scalp"], "rr": 2.0, "market_price": 100.0,
+            "entry": 100.0, "stop_loss": 95.0, "tp1": 110.0, "tp2": 115.0,
+            "max_leverage": 20,
+        }
+        manual_positions = {
+            "manual-1": {"id": "manual-1", "symbol": "ETHUSDT", "side": "LONG", "status": "OPEN"},
+            "manual-2": {"id": "manual-2", "symbol": "SOLUSDT", "side": "SHORT", "status": "OPEN"},
+        }
+        with (
+            patch.object(api, "_bot_config", cfg),
+            patch.object(api, "_trades", manual_positions),
+            patch.object(api, "_account", {"balance": 1000, "start_balance": 1000, "realized_pnl": 0, "equity": 1000}),
+            patch.object(api, "_cache", {"prices": {"BTCUSDT": 100.0}}),
+            patch.object(api, "_symbol_leverage_cap", return_value=20),
+            patch.object(api, "_auto_trade_engine_info", return_value={
+                "engine": "MULTI_EXCHANGE_DEMO", "execution_mode": "EXCHANGE",
+                "mode": "demo", "enabled_exchanges": ["bitget"],
+            }),
+            patch.object(api, "create_trade", return_value={"ok": False, "error": "mock rejection"}) as create_mock,
+            patch.object(api, "_calc_equity", return_value=None),
+            patch.object(api.db, "save_account", return_value=None),
+            patch.object(api, "_store_auto_trade_runtime",
+                         side_effect=lambda data: setattr(api, "_auto_trade_runtime", dict(data))),
+        ):
+            api._run_paper_auto_bot([signal])
+            runtime = api._auto_trade_runtime
+        create_mock.assert_called_once()
+        self.assertEqual(runtime["attempted"], 1)
+
     def test_auto_bot_records_jsonresponse_exchange_rejection(self):
         cfg = {
             "enabled": True, "symbols": "", "min_score": 75, "min_quality": "A",
