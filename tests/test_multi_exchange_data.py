@@ -1,3 +1,4 @@
+import time
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +9,19 @@ class MultiExchangeAggregationTests(unittest.TestCase):
     def setUp(self):
         data._cache.clear()
         data._marketlight_cache.clear()
+        data._refreshing.clear()
+
+    def _wait_for_refresh(self, symbol):
+        data.get_multi_exchange_context(symbol)
+        base = data._base(symbol)
+        deadline = time.monotonic() + 6.0
+        while time.monotonic() < deadline:
+            with data._lock:
+                result = data._cache.get(base)
+            if result is not None:
+                return result
+            time.sleep(0.01)
+        self.fail(f"Background multi-exchange refresh did not finish for {base}")
 
     def test_aggregates_only_available_venue_trade_samples(self):
         def venue(exchange_id, base):
@@ -23,7 +37,7 @@ class MultiExchangeAggregationTests(unittest.TestCase):
         with patch.object(data, "_venue_snapshot", side_effect=venue), patch.object(
             data, "_marketlight", return_value={"status": "unavailable", "liquidations": {}}
         ):
-            result = data.get_multi_exchange_context("BTCUSDT")
+            result = self._wait_for_refresh("BTCUSDT")
 
         self.assertEqual(result["exchange_count"], 2)
         self.assertEqual(result["timeframes"]["5m"]["buy_usdt"], 240.0)
@@ -37,7 +51,7 @@ class MultiExchangeAggregationTests(unittest.TestCase):
             "exchange": "offline", "status": "unavailable", "timeframes": {},
             "bid_usdt": None, "ask_usdt": None,
         }), patch.object(data, "_marketlight", return_value={"status": "unavailable", "liquidations": {}}):
-            result = data.get_multi_exchange_context("UNKNOWNUSDT")
+            result = self._wait_for_refresh("UNKNOWNUSDT")
 
         self.assertEqual(result["exchange_count"], 0)
         self.assertIsNone(result["timeframes"]["5m"]["buy_usdt"])
