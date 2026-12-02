@@ -30,6 +30,7 @@
 14. [Troubleshooting](#14-troubleshooting)
 15. [API endpoints](#15-api-endpoints)
 16. [Disclaimer](#16-disclaimer)
+17. [Multi-exchange Demo/Live futures execution](#17-multi-exchange-demolive-futures-execution)
 
 ---
 
@@ -154,7 +155,7 @@ My Trades contains two distinct execution types:
 - **Paper** — simulated locally; no exchange order is sent.
 - **Exchange-backed** — an order/position created on each enabled venue in the selected Demo or Live mode. The exchange is authoritative for fills, position size, margin, leverage, liquidation and native protection.
 
-A trade can be **OPEN**, **PENDING**, **CLOSED**, **CANCELED** or **REJECTED**. For exchange-backed trades, PENDING means the venue limit order is waiting; the background sync checks venue order status. The card shows per-exchange results and rejection reasons when available.
+A local trade record can be **OPEN**, **PENDING**, **CLOSED** or **CANCELED**. Each venue execution row can separately be **REJECTED**. If all enabled venues reject an entry, the app does not create a local open trade; the Auto Trade runtime records the rejection reason. For exchange-backed trades, PENDING means the venue limit order is waiting; the background sync checks venue order status. The card shows per-exchange results and rejection reasons when available.
 
 The dashboard can show Entry Price, Current/Close Price, Quantity, target Position Value, per-exchange fill/margin/leverage/liquidation, unrealized/realized PnL, SL/TP, Opened, Closed and Time. Main-card PnL/quantity may be reference estimates; venue values are authoritative.
 
@@ -888,7 +889,7 @@ GitHub Actions workflow: .github/workflows/v5-tests.yml. It installs requirement
 
 1. Open **Exchanges** and confirm the selected mode is the intended **Demo** or **Live** mode.
 2. Confirm at least one venue is **CONNECTED** and its API connection toggle is **ON**. A connected but OFF venue receives no orders.
-3. Open /api/position-mode after logging in; engine should be MULTI_EXCHANGE and enabled_exchanges should list the intended venue. SIMULATED means no venue is enabled.
+3. Open /api/position-mode after logging in; engine should be MULTI_EXCHANGE and enabled_exchanges should list the intended venue. In /api/auto-trade, engine should be MULTI_EXCHANGE_DEMO or MULTI_EXCHANGE_LIVE. SIMULATED means no venue is enabled.
 4. Open /api/auto-trade after logging in. Check config.enabled, engine, execution_mode and runtime. The latest cycle reports NO_QUALIFIED_SIGNAL, REJECTED, PAUSED_DAILY_LOSS or ERROR as applicable.
 5. Check the Auto Trade panel for the last rejection detail. Common causes include a symbol not listed on the selected venue, minimum amount/notional, leverage tier, insufficient available USDT, invalid SL/TP side, unsupported native attached protection, API permission or network errors.
 6. Check that Auto Scan is ON and that a scan has completed recently. Auto Trade runs after a completed scan; an old last_updated timestamp or scanning=true for an unusually long time means the bot may not yet have received a fresh cycle.
@@ -1073,7 +1074,9 @@ Use the minimum permissions required:
 
 ### Safe deployment/update procedure
 
-When downloading the branch ZIP manually on Windows or a VPS:
+When downloading the branch ZIP manually on Windows or a VPS, use:
+
+https://github.com/tuhinfay/Daily-Signal-by-Grok-AI/archive/refs/heads/feature/multi-exchange-demo-live.zip
 
 1. Stop the running application.
 2. Back up the active database (daily_signal.db for SQLite, or a PostgreSQL backup) and the existing .env.
