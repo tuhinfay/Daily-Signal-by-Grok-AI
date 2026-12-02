@@ -227,6 +227,16 @@ def _optional_account_data(client, exchange_id: str, mode: str) -> Dict[str, Any
     if callable(fetch_positions):
         try:
             data["positions"] = _position_summary(fetch_positions())
+            for position in data["positions"]:
+                try:
+                    market = client.market(position["symbol"]) if callable(getattr(client, "market", None)) else {}
+                    contract_size = float((market or {}).get("contractSize") or 1)
+                    entry_price = float(position.get("entry_price") or 0)
+                    position["position_value_usdt"] = round(
+                        float(position["contracts"]) * contract_size * entry_price, 8
+                    ) if entry_price > 0 else None
+                except (TypeError, ValueError, KeyError):
+                    position["position_value_usdt"] = None
             data["positions_available"] = True
         except Exception as exc:
             data["positions_error"] = _safe_error_message(exchange_id, mode, str(exc))
