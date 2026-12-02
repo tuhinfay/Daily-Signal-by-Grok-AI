@@ -22,7 +22,7 @@ class ExchangeDefaultsTests(unittest.TestCase):
         with patch.object(api.db, "get_meta", side_effect=get_meta), \
              patch.object(api.db, "set_meta", side_effect=set_meta):
             state = api._get_exchange_ui_state()
-            self.assertEqual(state["mode"], "live")
+            self.assertEqual(state["mode"], "demo")
             self.assertEqual(state["enabled"], {"bybit": False, "binance": False})
             self.assertEqual(store["exchange_defaults_migrated_v2"], "1")
             saved = __import__("json").loads(store["exchange_ui_state"])

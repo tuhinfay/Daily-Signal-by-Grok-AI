@@ -90,6 +90,7 @@ def _get_exchange_ui_state():
     # after this release. Future manual UI changes are preserved normally.
     try:
         if db.get_meta("exchange_defaults_migrated_v2", "0") != "1":
+            clean["mode"] = "demo"
             clean["enabled"] = {key: False for key in exchange_manager.EXCHANGES}
             _save_exchange_ui_state(clean)
             db.set_meta("exchange_defaults_migrated_v2", "1")
