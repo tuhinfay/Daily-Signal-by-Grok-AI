@@ -1,0 +1,91 @@
+import asyncio
+import unittest
+
+import api
+
+
+class ExchangeApiIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.originals = {}
+        for name in (
+            "_get_exchange_ui_state", "_account", "_trades", "_calc_equity",
+            "_update_trade_liquidation_fields", "_freeze_trade_market_context",
+        ):
+            self.originals[name] = getattr(api, name)
+        self.original_db = (api.db.save_trade, api.db.save_trades_and_account)
+        self.original_entry = api.execution_manager.execute_entry
+        self.original_reduce = api.execution_manager.execute_reduce
+
+        exchange_ids = list(api.exchange_manager.EXCHANGES)
+        api._get_exchange_ui_state = lambda: {
+            "mode": "demo",
+            "enabled": {key: key in ("bitget", "bybit") for key in exchange_ids},
+        }
+        api._account = {"balance": 1000.0, "equity": 1000.0, "start_balance": 1000.0, "realized_pnl": 0.0}
+        api._trades = {}
+        api._calc_equity = lambda: None
+        api._update_trade_liquidation_fields = lambda trade: None
+        api._freeze_trade_market_context = lambda trade: trade.update({
+            "closed_indicator_snapshot": {"timeframe_trends": dict(trade.get("timeframe_trends") or {})},
+            "closed_indicator_snapshot_at": "2026-01-01T00:00:00+00:00",
+        })
+        api.db.save_trade = lambda *args, **kwargs: None
+        api.db.save_trades_and_account = lambda *args, **kwargs: None
+
+    def tearDown(self):
+        for name, value in self.originals.items():
+            setattr(api, name, value)
+        api.db.save_trade, api.db.save_trades_and_account = self.original_db
+        api.execution_manager.execute_entry = self.original_entry
+        api.execution_manager.execute_reduce = self.original_reduce
+
+    def test_partial_rejection_dca_and_close_are_exchange_routed(self):
+        api.execution_manager.execute_entry = lambda **kwargs: {
+            "mode": "demo",
+            "success_count": 1,
+            "results": {
+                "bitget": {
+                    "exchange": "bitget", "status": "OPEN", "order_id": "bg-1",
+                    "symbol": "BTC/USDT:USDT", "leverage": 10, "max_leverage": 125,
+                    "requested_notional": 100, "actual_notional": 100,
+                    "amount": 1, "margin_required": 10, "filled_amount": 1,
+                },
+                "bybit": {
+                    "exchange": "bybit", "status": "REJECTED",
+                    "reason": "INSUFFICIENT_EXCHANGE_BALANCE", "requested_notional": 100,
+                },
+            },
+        }
+        body = api.TradeCreate(
+            symbol="BTCUSDT", side="LONG", entry=100, stop_loss=95,
+            tp1=110, tp2=120, leverage=10, amount_usd=100, margin_mode="ISOLATED",
+        )
+        created = api.create_trade(body)
+        self.assertTrue(created["ok"])
+        trade = created["trade"]
+        self.assertEqual(trade["status"], "OPEN")
+        self.assertEqual(trade["exchange_executions"]["bitget"]["status"], "OPEN")
+        self.assertEqual(trade["exchange_executions"]["bybit"]["status"], "REJECTED")
+
+        api.execution_manager.execute_entry = lambda **kwargs: {
+            "mode": "demo", "success_count": 1,
+            "results": {"bitget": {
+                "status": "OPEN", "order_id": "bg-dca", "symbol": "BTC/USDT:USDT",
+                "requested_notional": 50, "actual_notional": 50, "amount": 0.5, "leverage": 10,
+            }},
+        }
+        dca = asyncio.run(api.dca_trade(trade["id"], api.DcaBody(amount_usd=50, price=100)))
+        self.assertTrue(dca["ok"])
+        self.assertEqual(len(trade["exchange_executions"]["bitget"]["add_orders"]), 1)
+
+        api.execution_manager.execute_reduce = lambda **kwargs: {
+            "status": "CLOSED", "close_order_id": "bg-close",
+            "closed_amount": 1.5, "remaining_amount": 0,
+        }
+        closed = asyncio.run(api.close_trade(trade["id"]))
+        self.assertTrue(closed["ok"])
+        self.assertEqual(closed["trade"]["status"], "CLOSED")
+
+
+if __name__ == "__main__":
+    unittest.main()

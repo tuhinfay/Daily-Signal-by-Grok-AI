@@ -19,6 +19,7 @@ from scanner.forward_validation import evaluate_forward_trades
 from scanner.indicators import add_indicators, get_latest
 from scanner import db
 from scanner import exchange_manager
+from scanner import execution_manager
 exchange_manager.load_local_env()  # Load local credentials before APP_USERNAME / APP_PASSWORD are read.
 import config
 
@@ -33,11 +34,7 @@ _APP_USERNAME = os.environ.get("APP_USERNAME", "admin")
 _SESSION_COOKIE = "daily_signal_session"
 _SESSION_TTL = 12 * 60 * 60
 
-LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daily Signal · Login</title><style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#060a12;color:#eef3ff;font:15px system-ui,sans-serif}.panel{width:min(360px,calc(100% - 40px));padding:28px;border:1px solid #25334a;border-radius:16px;background:#0c1322;box-shadow:0 18px 60px #0008}h1{font-size:21px;margin:0 0 8px}p{color:#93a4bf;margin:0 0 22px}.field{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #34435d;border-radius:9px;background:#060a12;color:#fff;font-size:16px}.btn{width:100%;padding:13px;border:0;border-radius:9px;background:#0891b2;color:white;font-weight:800;font-size:15px}.err{color:#fb7185;min-height:20px;margin-top:12px}
-</style></head><body><form class="panel" id="login"><h1>Daily Signal</h1><p>Sign in to open your trading dashboard</p><label>Username<input class="field" name="username" value="admin" autocomplete="username" required></label><label>Password<input class="field" name="password" type="password" autocomplete="current-password" autofocus required></label><button class="btn" id="submit">Login</button><div class="err" id="error"></div></form><script>
-document.getElementById('login').addEventListener('submit',async e=>{e.preventDefault();const b=document.getElementById('submit'),err=document.getElementById('error');b.disabled=true;b.textContent='Checking…';err.textContent='';try{const f=new FormData(e.target),r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:f.get('username'),password:f.get('password')})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Login failed');window.location.replace('/');}catch(x){err.textContent=x.message||'Could not sign in';b.disabled=false;b.textContent='Login';}});
-</script></body></html>"""
+LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daily Signal · Login</title><style>\n*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#060a12;color:#eef3ff;font:15px system-ui,sans-serif}.panel{width:min(360px,calc(100% - 40px));padding:28px;border:1px solid #25334a;border-radius:16px;background:#0c1322;box-shadow:0 18px 60px #0008}h1{font-size:21px;margin:0 0 8px}p{color:#93a4bf;margin:0 0 22px}.field{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #34435d;border-radius:9px;background:#060a12;color:#fff;font-size:16px}.btn{width:100%;padding:13px;border:0;border-radius:9px;background:#0891b2;color:white;font-weight:800;font-size:15px}.err{color:#fb7185;min-height:20px;margin-top:12px}\n</style></head><body><form class="panel" id="login"><h1>Daily Signal</h1><p>Sign in to open your trading dashboard</p><label>Username<input class="field" name="username" value="admin" autocomplete="username" required></label><label>Password<input class="field" name="password" type="password" autocomplete="current-password" autofocus required></label><button class="btn" id="submit">Login</button><div class="err" id="error"></div></form><script>\ndocument.getElementById('login').addEventListener('submit',async e=>{e.preventDefault();const b=document.getElementById('submit'),err=document.getElementById('error');b.disabled=true;b.textContent='Checking…';err.textContent='';try{const f=new FormData(e.target),r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:f.get('username'),password:f.get('password')})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Login failed');window.location.replace('/');}catch(x){err.textContent=x.message||'Could not sign in';b.disabled=false;b.textContent='Login';}});\n</script></body></html>"""
 
 def _make_session_token():
     expires = str(int(time_mod.time()) + _SESSION_TTL)
@@ -95,6 +92,233 @@ def _save_exchange_ui_state(state):
     db.set_meta("exchange_ui_state", json.dumps(state, separators=(",", ":")))
 
 
+def _enabled_exchange_state():
+    state = _get_exchange_ui_state()
+    enabled = [key for key, value in state["enabled"].items() if value]
+    return state, enabled
+
+
+def _execute_exchange_entry(trade, notional=None, price=None):
+    """Execute one logical entry on every enabled exchange, preserving per-venue outcomes."""
+    state, enabled = _enabled_exchange_state()
+    if not enabled:
+        return None
+    target_notional = float(notional if notional is not None else trade.get("notional") or 0)
+    reference_price = float(price if price is not None else trade.get("entry") or 0)
+    if target_notional <= 0 or reference_price <= 0:
+        return {"ok": False, "error": "Invalid position value or entry price"}
+    result = execution_manager.execute_entry(
+        exchange_ids=enabled, mode=state["mode"], symbol=trade["symbol"],
+        side=trade["side"], order_type=trade.get("order_type") or "MARKET",
+        price=reference_price, notional_usd=target_notional,
+        requested_leverage=int(trade.get("leverage") or 1),
+        use_max_leverage=bool(trade.get("use_max_leverage")),
+        margin_mode=trade.get("margin_mode") or "CROSS",
+        stop_loss=float(trade.get("stop_loss") or 0),
+        take_profit=float(trade.get("tp2")) if trade.get("tp2") else None,
+    )
+    trade["exchange_mode"] = state["mode"]
+    trade["exchange_executions"] = result["results"]
+    trade["exchange_max_leverage"] = {key: row.get("max_leverage") for key, row in result["results"].items()}
+    trade["leverage_verified_by_exchange"] = {key: False for key in result["results"]}
+    trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
+    successful = [x for x in result["results"].values() if x.get("status") in ("OPEN", "PENDING")]
+    if not successful:
+        return {"ok": False, "error": "All enabled exchanges rejected this order", "exchange_results": result["results"]}
+    trade["status"] = "OPEN" if any(x.get("status") == "OPEN" for x in successful) else "PENDING"
+    trade["exchange_execution_summary"] = {
+        "success": len(successful), "rejected": len(result["results"]) - len(successful),
+        "mode": state["mode"], "target_notional_usd": round(target_notional, 2),
+    }
+    return {"ok": True, "exchange_results": result["results"]}
+
+
+def _execute_exchange_add(trade, notional, price):
+    state = {"mode": trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]}
+    executions = trade.get("exchange_executions") or {}
+    enabled = [key for key, row in executions.items() if row.get("status") == "OPEN"]
+    if not enabled:
+        return {"ok": False, "error": "No exchange position is currently open for DCA"}
+    result = execution_manager.execute_entry(
+        exchange_ids=enabled, mode=state["mode"], symbol=trade["symbol"],
+        side=trade["side"], order_type="MARKET", price=float(price),
+        notional_usd=float(notional), requested_leverage=int(trade.get("leverage") or 1),
+        use_max_leverage=bool(trade.get("use_max_leverage")),
+        margin_mode=trade.get("margin_mode") or "CROSS",
+        stop_loss=float(trade.get("stop_loss") or 0),
+        take_profit=float(trade.get("tp2")) if trade.get("tp2") else None,
+    )
+    successes = []
+    for exchange_id, row in result["results"].items():
+        parent = executions[exchange_id]
+        parent.setdefault("add_orders", []).append(row)
+        if row.get("status") in ("OPEN", "PENDING"):
+            successes.append(exchange_id)
+    trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
+    return {"ok": bool(successes), "results": result["results"], "error": None if successes else "DCA rejected by all active exchanges"}
+
+
+def _cancel_exchange_pending(trade):
+    executions = trade.get("exchange_executions") or {}
+    mode = trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]
+    failures = {}
+    for exchange_id, row in executions.items():
+        order_rows = list(row.get("entry_orders") or [row]) if isinstance(row.get("entry_orders"), list) else [row]
+        order_rows.extend(row.get("add_orders") or [])
+        for order_row in order_rows:
+            if order_row.get("status") != "PENDING":
+                continue
+            try:
+                order_row.update(execution_manager.cancel_entry_order(
+                    exchange_id=exchange_id, mode=mode, symbol=trade["symbol"], order_id=order_row["order_id"]))
+            except Exception as exc:
+                order_row["cancel_error"] = str(exc)[:240]
+                failures[exchange_id] = order_row["cancel_error"]
+        states = [x.get("status") for x in order_rows]
+        if row.get("entry_orders") is not None:
+            row["status"] = "OPEN" if "OPEN" in states else ("PENDING" if "PENDING" in states else "CANCELED")
+    trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
+    pending_left = any(
+        child.get("status") == "PENDING"
+        for row in executions.values()
+        for child in ((list(row.get("entry_orders") or [row]) if isinstance(row.get("entry_orders"), list) else [row]) + list(row.get("add_orders") or []))
+    )
+    return {"ok": not failures and not pending_left, "failures": failures}
+
+
+def _execute_exchange_reduce(trade, fraction=1.0):
+    executions = trade.get("exchange_executions") or {}
+    mode = trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]
+    cancel_result = _cancel_exchange_pending(trade)
+    if not cancel_result.get("ok"):
+        return {"ok": False, "failures": cancel_result.get("failures"), "error": "Pending entry orders could not all be canceled"}
+    active = [key for key, row in executions.items() if row.get("status") == "OPEN"]
+    if not active:
+        return {"ok": False, "error": "No active exchange orders or positions"}
+    failures = {}
+    for exchange_id in active:
+        row = executions[exchange_id]
+        try:
+            if row.get("status") == "PENDING":
+                result = execution_manager.cancel_entry_order(
+                    exchange_id=exchange_id, mode=mode, symbol=trade["symbol"], order_id=row["order_id"])
+                row.update(result)
+            else:
+                result = execution_manager.execute_reduce(
+                    execution=row, exchange_id=exchange_id, mode=mode,
+                    side=trade["side"], fraction=fraction)
+                previous_estimate = float(row.get("estimated_realized_pnl") or 0)
+                row.update(result)
+                if "stale_protection_orders" in result:
+                    row["stale_protection_order_ids"] = list(result.get("stale_protection_orders") or [])
+                if result.get("estimated_realized_pnl") is not None:
+                    row["estimated_realized_pnl"] = round(previous_estimate + float(result["estimated_realized_pnl"]), 8)
+                if result.get("status") == "CLOSED":
+                    row["status"] = "CLOSED"
+                else:
+                    row["status"] = "OPEN"
+                    row["amount"] = result.get("remaining_amount")
+        except Exception as exc:
+            row["close_error"] = str(exc)[:240]
+            failures[exchange_id] = row["close_error"]
+    trade["estimated_exchange_realized_pnl"] = round(sum(float(x.get("estimated_realized_pnl") or 0) for x in executions.values()), 8)
+    trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
+    remaining = [x for x in executions.values() if x.get("status") in ("OPEN", "PENDING")]
+    return {"ok": not failures and not remaining, "failures": failures, "remaining": len(remaining)}
+
+
+def _sync_exchange_execution_state():
+    """Reconcile pending orders and open positions from each selected venue."""
+    changed = 0
+    for trade in list(_trades.values()):
+        executions = trade.get("exchange_executions") or {}
+        if not executions or trade.get("status") not in ("OPEN", "PENDING"):
+            continue
+        mode = trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]
+        trade_changed = False
+        for exchange_id, row in executions.items():
+            try:
+                order_rows = list(row.get("entry_orders") or [row]) if isinstance(row.get("entry_orders"), list) else [row]
+                order_rows.extend(row.get("add_orders") or [])
+                for order_row in order_rows:
+                    if order_row.get("status") == "PENDING":
+                        order_row.update(execution_manager.fetch_entry_status(
+                            execution=order_row, exchange_id=exchange_id, mode=mode))
+                        trade_changed = True
+                if row.get("entry_orders") is not None:
+                    row["filled_notional"] = round(sum(float(x.get("filled_notional") or 0) for x in order_rows), 8)
+                    child_states = [x.get("status") for x in order_rows]
+                    row["status"] = "OPEN" if "OPEN" in child_states else (
+                        "PENDING" if "PENDING" in child_states else (
+                            "REJECTED" if child_states and all(x == "REJECTED" for x in child_states) else "CANCELED"))
+                else:
+                    row["filled_notional"] = round(sum(float(x.get("filled_notional") or 0) for x in order_rows), 8)
+                if row.get("status") == "OPEN":
+                    pos = execution_manager.fetch_position_state(
+                        execution=row, exchange_id=exchange_id, mode=mode, side=trade["side"])
+                    row["position_checked_at"] = datetime.now(timezone.utc).isoformat()
+                    if pos.get("found"):
+                        row["missing_position_checks"] = 0
+                        row["actual_position_amount"] = pos.get("contracts")
+                        row["actual_entry_price"] = pos.get("entry_price")
+                        row["actual_mark_price"] = pos.get("mark_price")
+                        row["actual_leverage"] = pos.get("leverage")
+                        row["actual_liquidation_price"] = pos.get("liquidation_price")
+                        row["actual_unrealized_pnl"] = pos.get("unrealized_pnl")
+                        row["actual_stop_loss"] = pos.get("stop_loss")
+                        row["actual_take_profit"] = pos.get("take_profit")
+                        row["leverage_verified"] = bool(pos.get("leverage") is not None and int(float(pos.get("leverage"))) == int(row.get("leverage") or 0))
+                        expected_sl = float(row.get("stop_loss") or 0)
+                        expected_tp = float(row.get("take_profit") or 0)
+                        actual_sl = float(pos.get("stop_loss") or 0)
+                        actual_tp = float(pos.get("take_profit") or 0)
+                        row["protection_verified"] = bool(actual_sl > 0 and abs(actual_sl - expected_sl) / expected_sl < 0.002 if expected_sl > 0 else False) and (expected_tp <= 0 or (actual_tp > 0 and abs(actual_tp - expected_tp) / expected_tp < 0.002))
+                        trade.setdefault("leverage_verified_by_exchange", {})[exchange_id] = row["leverage_verified"]
+                        trade.setdefault("protection_verified_by_exchange", {})[exchange_id] = row["protection_verified"]
+                    else:
+                        row["missing_position_checks"] = int(row.get("missing_position_checks") or 0) + 1
+                        if row["missing_position_checks"] >= 2:
+                            row["status"] = "CLOSED"
+                            row["close_reason"] = "POSITION_NO_LONGER_PRESENT_ON_EXCHANGE"
+                            row["closed_at"] = datetime.now(timezone.utc).isoformat()
+                    trade_changed = True
+            except Exception as exc:
+                row["last_sync_error"] = str(exc)[:200]
+                trade_changed = True
+        states = [x.get("status") for x in executions.values()]
+        if "OPEN" in states:
+            trade["status"] = "OPEN"
+        elif "PENDING" in states:
+            trade["status"] = "PENDING"
+        elif states and all(x in ("CLOSED", "CANCELED", "REJECTED") for x in states):
+            was_filled = any(
+                child.get("filled_amount")
+                for row in executions.values()
+                for child in (row.get("entry_orders") if isinstance(row.get("entry_orders"), list) else [row])
+            )
+            trade["status"] = "CLOSED" if was_filled else "CANCELED"
+            if trade["status"] == "CLOSED" and not trade.get("closed_at"):
+                _freeze_trade_market_context(trade)
+                trade["closed_at"] = datetime.now(timezone.utc).isoformat()
+                trade["close_price"] = float(trade.get("current_price") or trade.get("entry") or 0)
+                trade["hit"] = trade.get("hit") or "EXCHANGE_POSITION_CLOSED"
+                trade["unrealized_pnl"] = 0.0
+        if trade_changed:
+            changed += 1
+            trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
+            db.save_trade(trade)
+    return changed
+
+
+def exchange_order_sync_loop():
+    while _monitor_running:
+        try:
+            _sync_exchange_execution_state()
+        except Exception as exc:
+            print(f"[exchange-sync] reconciliation error: {exc}")
+        time_mod.sleep(20)
+
+
 @app.get("/api/exchanges")
 def api_exchanges(refresh: bool = False):
     state = _get_exchange_ui_state()
@@ -115,7 +339,7 @@ def api_exchanges(refresh: bool = False):
     if state_changed:
         _save_exchange_ui_state(state)
     return {"ok": True, "mode": state["mode"], "exchanges": items,
-            "note": "Connection status checks private account access only; exchange order execution is not enabled yet."}
+            "note": "Enabled exchanges receive orders independently. Each order is preflighted against that exchange's balance, market limits, leverage tiers and native stop protection."}
 
 
 @app.post("/api/exchanges/settings")
@@ -157,6 +381,28 @@ def test_exchange_connection(exchange_id: str):
     return {"ok": result.get("status") == "CONNECTED", "mode": state["mode"], **result}
 
 
+@app.post("/api/exchanges/preflight")
+def api_exchange_preflight(body: Dict[str, Any]):
+    state, enabled = _enabled_exchange_state()
+    if not enabled:
+        return JSONResponse({"ok": False, "error": "No exchanges are enabled"}, status_code=409)
+    try:
+        symbol = _market_symbol_key(body.get("symbol") or "")
+        result = execution_manager.preflight_entry(
+            exchange_ids=enabled, mode=state["mode"], symbol=symbol,
+            side=str(body.get("side") or "LONG").upper(),
+            price=float(body.get("price") or body.get("entry") or 0),
+            notional_usd=float(body.get("position_value_usd") or body.get("amount_usd") or 0),
+            requested_leverage=int(body.get("leverage") or 1),
+            use_max_leverage=bool(body.get("use_max_leverage")),
+            margin_mode=str(body.get("margin_mode") or "CROSS").upper(),
+            stop_loss=float(body.get("stop_loss") or 0),
+            take_profit=float(body.get("tp2")) if body.get("tp2") else None,
+        )
+        return {"ok": result["ready_count"] > 0, **result}
+    except (TypeError, ValueError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
 
 @app.middleware("http")
 async def order_request_timing(request, call_next):
@@ -195,7 +441,18 @@ _open_trade_rotation = 0
 
 
 def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
-    """Freeze all currently cached market context and rolling 24h change at close."""
+    """Freeze indicator and market context snapshots at the exact local close event."""
+    snapshot_at = datetime.now(timezone.utc).isoformat()
+    trade["closed_indicator_snapshot"] = {
+        "signal_adx": trade.get("signal_adx"),
+        "signal_rsi": trade.get("signal_rsi"),
+        "timeframe_trends": {tf: (trade.get("timeframe_trends") or {}).get(tf, "N/A") for tf in ("15m", "1h", "4h", "1d")},
+        "bias_1d": trade.get("bias_1d") or "N/A",
+        "bias_4h": trade.get("bias_4h") or "N/A",
+        "indicator_updated_at": trade.get("indicator_updated_at"),
+    }
+    trade["closed_indicator_snapshot_at"] = snapshot_at
+    trade["indicator_frozen"] = True
     symbol = _market_symbol_key(str(trade.get("symbol") or ""))
     snapshot = dict(_market_structure_cache.get(symbol) or trade.get("market_structure") or {})
     snapshot.update(_daily_market_context_cache.get(symbol) or {})
@@ -226,6 +483,15 @@ def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
     if change is not None:
         trade["daily_change_pct"] = round(float(change), 2)
     trade["closed_market_snapshot_at"] = datetime.now(timezone.utc).isoformat()
+    trade["closed_indicator_snapshot"] = {
+        "signal_adx": trade.get("signal_adx"),
+        "signal_rsi": trade.get("signal_rsi"),
+        "timeframe_trends": dict(trade.get("timeframe_trends") or {}),
+        "bias_1d": trade.get("bias_1d") or "N/A",
+        "bias_4h": trade.get("bias_4h") or "N/A",
+        "indicator_updated_at": trade.get("indicator_updated_at"),
+    }
+    trade["closed_indicator_snapshot_at"] = trade["closed_market_snapshot_at"]
 
 
 def _nearest_support_resistance(df, price):
@@ -323,6 +589,30 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
         db.save_trade(position)
 
 
+def trade_indicator_loop():
+    """Refresh all open-position indicators independently of scanner signal rotation."""
+    client = None
+    cursor = 0
+    while _monitor_running:
+        try:
+            grouped = {}
+            for position in list(_trades.values()):
+                if position.get("status") == "OPEN" and position.get("symbol"):
+                    key = _market_symbol_key(position["symbol"])
+                    grouped.setdefault(key, []).append(position)
+            symbols = sorted(grouped)
+            if symbols:
+                if client is None:
+                    client = BinanceClient(futures=True)
+                symbol = symbols[cursor % len(symbols)]
+                cursor += 1
+                _refresh_open_trade_indicators(client, symbol, grouped[symbol])
+            time_mod.sleep(12)
+        except Exception as exc:
+            print(f"[trade-indicators] background refresh failed: {exc}")
+            time_mod.sleep(20)
+
+
 _bot_config = {"enabled": False, "symbols": "", "min_score": 75, "min_quality": "A", "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8, "exit_on_opposite": True, "trade_style": "day", "cooldown_minutes": 30, "max_symbol_trades_day": 3, "max_daily_loss_pct": 2.0, "min_rr": 1.5, "direction": "both", "advanced_enabled": False, "advanced_sl_pct": 0.0, "advanced_tp1_pct": 0.0, "advanced_tp2_pct": 0.0, "advanced_limit_offset_pct": 0.0, "advanced_profit_lock": False, "advanced_profit_activation_pct": 0.8, "advanced_profit_callback_pct": 0.5, "dca_range_min_pct": 0.0, "dca_range_max_pct": 0.0}
 
 def _utc_daily_change_pct(df, current_price=None):
@@ -354,7 +644,7 @@ def _symbol_leverage_cap(symbol: str) -> int:
     """Use a verified symbol tier; keep a conservative 20x cap when unknown."""
     value = _scan_max_leverage.get(str(symbol).upper().replace("/", "").split(":")[0])
     try:
-        return max(1, min(int(value), 150)) if value is not None else 20
+        return max(1, int(value)) if value is not None else 20
     except (TypeError, ValueError):
         return 20
 
@@ -403,7 +693,8 @@ class TradeCreate(BaseModel):
     tp2: Optional[float] = None
     order_type: str = "MARKET"
     limit_price: Optional[float] = None
-    leverage: int = Field(default=20, ge=1, le=150)
+    leverage: int = Field(default=20, ge=1)
+    use_max_leverage: bool = False
     risk_pct: Optional[float] = None
     margin_usd: Optional[float] = None
     amount_usd: Optional[float] = None  # total notional
@@ -623,7 +914,14 @@ def _run_paper_auto_bot(signals):
                 add_notional = base_notional * (multiplier ** adds)
                 lev0 = max(1, int(position.get("leverage") or 1))
                 add_margin = add_notional / lev0
-                if add_margin > max(0.0, float(_account.get("balance") or 0)): continue
+                if not position.get("exchange_executions") and add_margin > max(0.0, float(_account.get("balance") or 0)): continue
+                if position.get("exchange_executions"):
+                    execution_result = _execute_exchange_add(position, add_notional, mark)
+                    if not execution_result.get("ok"):
+                        position["last_dca_rejection"] = execution_result.get("error")
+                        position["last_dca_rejection_at"] = now.isoformat()
+                        db.save_trade(position)
+                        continue
                 old_qty = float(position.get("qty") or 0)
                 add_qty = add_notional / mark
                 new_qty = old_qty + add_qty
@@ -631,13 +929,13 @@ def _run_paper_auto_bot(signals):
                 position["entry"] = round((entry0 * old_qty + mark * add_qty) / new_qty, 8)
                 position["qty"] = round(new_qty, 8)
                 avg_entry = float(position["entry"])
-                if float(position.get("sl_pct_setting") or 0) > 0:
+                if float(position.get("sl_pct_setting") or 0) > 0 and not position.get("exchange_executions"):
                     p = float(position["sl_pct_setting"]) / 100.0
                     position["stop_loss"] = avg_entry * (1-p if position.get("side") == "LONG" else 1+p)
-                if float(position.get("tp1_pct_setting") or 0) > 0:
+                if float(position.get("tp1_pct_setting") or 0) > 0 and not position.get("exchange_executions"):
                     p = float(position["tp1_pct_setting"]) / 100.0
                     position["tp1"] = avg_entry * (1+p if position.get("side") == "LONG" else 1-p)
-                if float(position.get("tp2_pct_setting") or 0) > 0:
+                if float(position.get("tp2_pct_setting") or 0) > 0 and not position.get("exchange_executions"):
                     p = float(position["tp2_pct_setting"]) / 100.0
                     position["tp2"] = avg_entry * (1+p if position.get("side") == "LONG" else 1-p)
                 position["notional"] = round(float(position.get("notional") or 0) + add_notional, 2)
@@ -706,6 +1004,7 @@ def _run_paper_auto_bot(signals):
                 symbol=sym, side=side, entry=limit_px or entry, stop_loss=sl, tp1=tp, tp2=tp2,
                 order_type="LIMIT" if limit_px else "MARKET", limit_price=limit_px,
                 leverage=min(_symbol_leverage_cap(sym), int(sig.get("max_leverage") or 20)),
+                use_max_leverage=True,
                 quantity=quantity,
                 amount_usd=None if strategy == "hybrid" else float(cfg.get("amount_usd") or 50),
                 risk_pct=None, advanced_enabled=advanced,
@@ -727,8 +1026,8 @@ def _run_paper_auto_bot(signals):
                         trade["entry_source"] = "BOT"
                         trade["auto_dca_base_usd"] = float(cfg.get("amount_usd") or 50)
                         rate = float(cfg.get("trailing_pct") or 0)
-                        if rate >= 0.1: trade["callback_rate"] = min(rate, 5.0)
-                        if advanced and cfg.get("advanced_profit_lock"):
+                        if rate >= 0.1 and not trade.get("exchange_executions"): trade["callback_rate"] = min(rate, 5.0)
+                        if advanced and cfg.get("advanced_profit_lock") and not trade.get("exchange_executions"):
                             trade["callback_rate"] = float(cfg.get("advanced_profit_callback_pct") or 0.5)
                             trade["profit_lock_enabled"] = True
                             trade["profit_activation_pct"] = float(cfg.get("advanced_profit_activation_pct") or 0.8)
@@ -741,9 +1040,16 @@ def _run_paper_auto_bot(signals):
                 if trade.get("status") != "OPEN" or not trade.get("auto_trade") or not sig or sig.get("side") == trade.get("side") or int(sig.get("score") or 0) < int(cfg.get("min_score") or 75): continue
                 price = float(_cache.get("prices", {}).get(trade.get("symbol")) or trade.get("current_price") or trade.get("entry") or 0); qty = float(trade.get("qty") or 0); entry = float(trade.get("entry") or 0)
                 pnl = (price-entry)*qty if trade.get("side") == "LONG" else (entry-price)*qty
-                _account["balance"] = round(float(_account.get("balance") or 0)+pnl, 2); _account["realized_pnl"] = round(float(_account.get("realized_pnl") or 0)+pnl, 2)
+                if trade.get("exchange_executions"):
+                    exchange_close = _execute_exchange_reduce(trade, fraction=1.0)
+                    db.save_trade(trade)
+                    if not exchange_close.get("ok"):
+                        trade["last_exit_error"] = exchange_close.get("failures") or "Exchange close not confirmed"
+                        continue
+                else:
+                    _account["balance"] = round(float(_account.get("balance") or 0)+pnl, 2); _account["realized_pnl"] = round(float(_account.get("realized_pnl") or 0)+pnl, 2)
                 _freeze_trade_market_context(trade)
-                trade.update({"status":"CLOSED", "hit":"AUTO_SIGNAL_EXIT", "close_price":price, "realized_pnl":round(float(trade.get("realized_pnl") or 0)+pnl,4), "unrealized_pnl":0.0, "closed_at":datetime.now(timezone.utc).isoformat(), "needs_alert":True}); db.save_trade(trade)
+                trade.update({"status":"CLOSED", "hit":"AUTO_SIGNAL_EXIT", "close_price":price, "realized_pnl":round(float(trade.get("estimated_exchange_realized_pnl") or 0) if trade.get("exchange_executions") else float(trade.get("realized_pnl") or 0)+pnl,4), "pnl_source":"exchange_price_estimate_excludes_fees_and_funding" if trade.get("exchange_executions") else "paper_simulation", "unrealized_pnl":0.0, "closed_at":datetime.now(timezone.utc).isoformat(), "needs_alert":True}); db.save_trade(trade)
         _calc_equity(); db.save_account(_account)
     except Exception as exc: print("[auto-bot] safe cycle error:", exc)
 
@@ -1098,6 +1404,9 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
         if trade_symbol != symbol:
             continue
         if t.get("status") == "PENDING":
+            # Exchange-backed pending orders are promoted only by exchange-order reconciliation.
+            if t.get("exchange_executions"):
+                continue
             limit_px=float(t.get("limit_price") or t.get("entry") or 0)
             pending_side=str(t.get("side", "")).upper()
             crossed=(price <= limit_px) if pending_side == "LONG" else (price >= limit_px)
@@ -1162,7 +1471,10 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             base = float(t.get("auto_dca_base_usd") or t.get("notional") or 0)
             add_notional = base * (max(1.0, min(float(t.get("dca_multiplier") or 1.5), 3.0)) ** adds)
             add_margin = add_notional / max(1, int(t.get("leverage") or 1))
-            if adverse and in_range and add_notional > 0 and add_margin <= max(0.0, float(_account.get("balance") or 0)):
+            if adverse and in_range and add_notional > 0 and (
+                _execute_exchange_add(t, add_notional, price).get("ok")
+                if t.get("exchange_executions") else add_margin <= max(0.0, float(_account.get("balance") or 0))
+            ):
                 add_qty = add_notional / price; old_qty = float(t.get("qty") or 0); new_qty = old_qty + add_qty
                 old_entry = float(t.get("entry") or entry)
                 if new_qty > 0:
@@ -1170,11 +1482,11 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                     t["notional"] = round(float(t.get("notional") or 0)+add_notional, 2); t["margin"] = round(float(t.get("margin") or 0)+add_margin, 2)
                     t["dca_count"] = adds+1; t.setdefault("dca_history", []).append({"price":price,"qty":round(add_qty,8),"notional":round(add_notional,2),"margin":round(add_margin,2),"created_at":datetime.now(timezone.utc).isoformat(),"auto":True})
                     entry = float(t["entry"]); qty = float(t["qty"])
-                    if float(t.get("sl_pct_setting") or 0)>0:
+                    if float(t.get("sl_pct_setting") or 0)>0 and not t.get("exchange_executions"):
                         p=float(t["sl_pct_setting"])/100; t["stop_loss"]=entry*(1-p if side=="LONG" else 1+p)
-                    if float(t.get("tp1_pct_setting") or 0)>0:
+                    if float(t.get("tp1_pct_setting") or 0)>0 and not t.get("exchange_executions"):
                         p=float(t["tp1_pct_setting"])/100; t["tp1"]=entry*(1+p if side=="LONG" else 1-p)
-                    if float(t.get("tp2_pct_setting") or 0)>0:
+                    if float(t.get("tp2_pct_setting") or 0)>0 and not t.get("exchange_executions"):
                         p=float(t["tp2_pct_setting"])/100; t["tp2"]=entry*(1+p if side=="LONG" else 1-p)
                     print(f"[trade-dca] {t.get('symbol')} add {adds+1} @ {price}")
         callback = float(t.get("callback_rate") or t.get("trailing_pct") or 0)
@@ -1221,13 +1533,23 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             )
 
         if trigger == "TP1":
+            if t.get("exchange_executions"):
+                exchange_close = _execute_exchange_reduce(t, fraction=0.5)
+                if not exchange_close.get("ok"):
+                    t["exchange_exit_error"] = exchange_close.get("failures") or "TP1 reduction not confirmed"
+                    t["unrealized_pnl"] = round(pnl, 4)
+                    db.save_trade(t)
+                    continue
             close_pct = max(1.0, min(float(t.get("tp1_close_pct") or 50.0), 99.0))
             close_qty = qty * close_pct / 100.0
             realized_partial = (price - entry) * close_qty if side == "LONG" else (entry - price) * close_qty
             remaining_qty = max(0.0, qty - close_qty)
-            _account["balance"] = round(float(_account.get("balance", 0)) + realized_partial, 2)
-            _account["realized_pnl"] = round(float(_account.get("realized_pnl", 0)) + realized_partial, 2)
-            t["realized_pnl"] = round(float(t.get("realized_pnl") or 0) + realized_partial, 4)
+            if t.get("exchange_executions"):
+                t["estimated_exchange_partial_pnl"] = round(float(t.get("estimated_exchange_realized_pnl") or 0), 4)
+            else:
+                _account["balance"] = round(float(_account.get("balance", 0)) + realized_partial, 2)
+                _account["realized_pnl"] = round(float(_account.get("realized_pnl", 0)) + realized_partial, 2)
+                t["realized_pnl"] = round(float(t.get("realized_pnl") or 0) + realized_partial, 4)
             t["qty"] = round(remaining_qty, 8)
             t["margin"] = round(float(t.get("margin") or 0) * (remaining_qty / qty), 2)
             t["notional"] = round(entry * remaining_qty, 2)
@@ -1236,9 +1558,20 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             pnl = (price - entry) * remaining_qty if side == "LONG" else (entry - price) * remaining_qty
             t["unrealized_pnl"] = round(pnl, 4)
         elif trigger in ("SL", "TP2"):
-            _account["balance"] = round(float(_account.get("balance", 0)) + pnl, 2)
-            _account["realized_pnl"] = round(float(_account.get("realized_pnl", 0)) + pnl, 2)
-            t["realized_pnl"] = round(float(t.get("realized_pnl") or 0) + pnl, 4)
+            if t.get("exchange_executions"):
+                exchange_close = _execute_exchange_reduce(t, fraction=1.0)
+                if not exchange_close.get("ok"):
+                    t["exchange_exit_error"] = exchange_close.get("failures") or "Exchange exit not confirmed"
+                    t["unrealized_pnl"] = round(pnl, 4)
+                    db.save_trade(t)
+                    continue
+                t["estimated_exchange_exit_pnl"] = round(float(t.get("estimated_exchange_realized_pnl") or 0), 4)
+                t["realized_pnl"] = t["estimated_exchange_exit_pnl"]
+                t["pnl_source"] = "exchange_price_estimate_excludes_fees_and_funding"
+            else:
+                _account["balance"] = round(float(_account.get("balance", 0)) + pnl, 2)
+                _account["realized_pnl"] = round(float(_account.get("realized_pnl", 0)) + pnl, 2)
+                t["realized_pnl"] = round(float(t.get("realized_pnl") or 0) + pnl, 4)
             _freeze_trade_market_context(t)
             t.update({
                 "status": "CLOSED", "hit": trigger, "unrealized_pnl": 0.0,
@@ -1432,6 +1765,8 @@ def startup():
     threading.Thread(target=auto_scan_loop, daemon=True).start()
     threading.Thread(target=price_monitor_loop, daemon=True).start()
     threading.Thread(target=daily_open_cache_loop, daemon=True).start()
+    threading.Thread(target=trade_indicator_loop, daemon=True).start()
+    threading.Thread(target=exchange_order_sync_loop, daemon=True).start()
 
 
 @app.on_event("shutdown")
@@ -1678,7 +2013,10 @@ async def adjust_account_funds(body: FundsAdjustment):
 
 @app.get("/api/position-mode")
 async def api_position_mode():
-    return {"mode": "HEDGE", "engine": "SIMULATED", "allows_opposite_positions": True}
+    state, enabled = _enabled_exchange_state()
+    return {"mode": "HEDGE", "engine": "MULTI_EXCHANGE" if enabled else "SIMULATED",
+            "exchange_mode": state["mode"], "enabled_exchanges": enabled,
+            "allows_opposite_positions": True}
 
 
 @app.delete("/api/trades/history")
@@ -1869,17 +2207,35 @@ def create_trade(body: TradeCreate):
     if entry_price <= 0: return JSONResponse({"ok": False, "error": "invalid entry price"}, status_code=400)
     # No Binance client/network I/O in the order-submit path.
     # The modal/scanner refreshes market prices in the background.
+    _, active_exchanges = _enabled_exchange_state()
     max_lev = _scan_max_leverage.get(sym)
-    leverage_cap = max(1, min(int(max_lev), 150)) if max_lev is not None else 20
-    requested_leverage = int(body.leverage or min(20, leverage_cap))
-    if requested_leverage > leverage_cap:
-        return JSONResponse({"ok": False, "error": f"{sym} leverage is capped at {leverage_cap}x. Exact higher tiers are unavailable; refresh symbol analysis first."}, status_code=400)
-    lev = max(1, min(requested_leverage, leverage_cap, 150))
+    requested_leverage = int(body.leverage or 20)
+    if active_exchanges:
+        # Each venue independently verifies its own notional-specific contract tier.
+        leverage_cap = None
+        lev = max(1, requested_leverage)
+    else:
+        leverage_cap = max(1, min(int(max_lev), 150)) if max_lev is not None else 20
+        if requested_leverage > leverage_cap:
+            return JSONResponse({"ok": False, "error": f"{sym} leverage is capped at {leverage_cap}x by available scanner metadata."}, status_code=400)
+        lev = max(1, min(requested_leverage, leverage_cap, 150))
     margin_mode = (body.margin_mode or "CROSS").upper()
     if margin_mode not in ("CROSS", "ISOLATED"):
         margin_mode = "CROSS"
 
-    existing_trade = next((t for t in _trades.values() if t.get("status") == "OPEN" and t["symbol"] == sym and t["side"] == side), None)
+    # Exchange-backed positions are kept as distinct logical records; never merge
+    # an exchange order into a paper or another exchange's local position.
+    stale_protection_trade = next((t for t in _trades.values()
+        if t.get("symbol") == sym and t.get("side") == side
+        and any(row.get("stale_protection_order_ids") for row in (t.get("exchange_executions") or {}).values())), None) if active_exchanges else None
+    if stale_protection_trade:
+        return JSONResponse({"ok": False, "error": "A previous exchange position has unconfirmed stale protection orders. Cancel/reconcile those venue orders before opening a new position on this symbol and side."}, status_code=409)
+    existing_exchange_trade = next((t for t in _trades.values()
+        if t.get("status") in ("OPEN", "PENDING") and t.get("symbol") == sym
+        and t.get("side") == side and t.get("exchange_executions")), None) if active_exchanges else None
+    if existing_exchange_trade:
+        return JSONResponse({"ok": False, "error": "An exchange-backed position already exists for this symbol and side. Use Add Trade / DCA on that position so exchange quantity and close actions stay synchronized."}, status_code=409)
+    existing_trade = None if active_exchanges else next((t for t in _trades.values() if t.get("status") == "OPEN" and t["symbol"] == sym and t["side"] == side), None)
 
     sl_dist = abs(entry_price - body.stop_loss)
     if sl_dist <= 0:
@@ -1903,7 +2259,7 @@ def create_trade(body: TradeCreate):
         margin = notional / lev
         risk_usd = qty * sl_dist
     elif body.margin_usd and body.margin_usd > 0:
-        margin = min(float(body.margin_usd), _account["balance"] * 0.99)
+        margin = float(body.margin_usd) if active_exchanges else min(float(body.margin_usd), _account["balance"] * 0.99)
         notional = margin * lev
         qty = notional / entry_price
         risk_usd = qty * sl_dist
@@ -1914,8 +2270,8 @@ def create_trade(body: TradeCreate):
         notional = qty * entry_price
         margin = notional / lev
 
-    if margin > _account["balance"] * 0.99:
-        return JSONResponse({"ok": False, "error": "insufficient balance"}, status_code=400)
+    if not active_exchanges and margin > _account["balance"] * 0.99:
+        return JSONResponse({"ok": False, "error": "insufficient paper-account balance"}, status_code=400)
 
     # optional scale metadata
     scale_mode = body.scale_mode if body.scale_mode in ("flat", "ascending") else None
@@ -1931,13 +2287,13 @@ def create_trade(body: TradeCreate):
     trade = {
         "id": tid, "symbol": sym, "side": side, "position_mode": "HEDGE", "order_type": order_type, "order_price": entry_price if order_type == "LIMIT" else None, "limit_price": entry_price if order_type == "LIMIT" else None,
         "entry": entry_price, "stop_loss": body.stop_loss, "tp1": body.tp1, "tp2": body.tp2,
-        "leverage": lev, "max_leverage": max_lev, "leverage_verified": max_lev is not None, "margin_mode": margin_mode,
+        "leverage": lev, "use_max_leverage": bool(body.use_max_leverage), "max_leverage": (None if active_exchanges else max_lev), "leverage_verified": (False if active_exchanges else max_lev is not None), "margin_mode": margin_mode,
         "trade_style": (str(body.trade_style).lower() if str(body.trade_style or "").lower() in ("scalp", "day", "swing") else "day"),
         "signal_adx": body.signal_adx, "signal_rsi": body.signal_rsi,
         "timeframe_trends": {tf: (body.timeframe_trends or {}).get(tf, "N/A") for tf in ("15m", "1h", "4h", "1d")}, "bias_1d": body.bias_1d or "N/A", "bias_4h": body.bias_4h or "N/A",
         "qty": round(qty, 6), "margin": round(margin, 2), "notional": round(notional, 2),
         "risk_usd": round(risk_usd, 2), "liquidity": liq,
-        "trailing_pct": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled else None), "callback_rate": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled else None), "trailing_activation_price": None,
+        "trailing_pct": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled and not active_exchanges else None), "callback_rate": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled and not active_exchanges else None), "trailing_activation_price": None,
         "trailing_active": False, "peak_price": entry_price, "trough_price": entry_price,
         "advanced_enabled": bool(body.advanced_enabled),
         "dca_reference_entry": entry_price,
@@ -1951,7 +2307,7 @@ def create_trade(body: TradeCreate):
         "sl_pct_setting": min(50.0, float(body.sl_pct or 0)) if body.advanced_enabled else 0,
         "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0, float(body.tp1_pct or 0)) if body.advanced_enabled else 0,
         "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0, float(body.tp2_pct or 0)) if body.advanced_enabled else 0,
-        "profit_lock_enabled": bool(body.advanced_enabled and body.profit_lock_enabled),
+        "profit_lock_enabled": bool(body.advanced_enabled and body.profit_lock_enabled and not active_exchanges),
         "profit_activation_pct": max(0.1, min(float(body.profit_activation_pct or 0.8), 50.0)),
         "profit_callback_pct": max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)),
         "scale_mode": scale_mode, "scale_orders": scale_orders,
@@ -1985,6 +2341,89 @@ def create_trade(body: TradeCreate):
             weights = [(i + 1) / total_weight for i in range(scale_orders)]
         if any((side == "LONG" and body.stop_loss >= p) or (side == "SHORT" and body.stop_loss <= p) for p in child_prices):
             return JSONResponse({"ok": False, "error": "Stop Loss conflicts with a scaled entry price"}, status_code=400)
+        if active_exchanges:
+            grouped = {}
+            child_summaries = []
+            total_qty = 0.0
+            weighted_value = 0.0
+            total_margin = 0.0
+            for i, weight in enumerate(weights):
+                child_price = child_prices[i]
+                child_notional = notional * weight
+                child_qty = round(child_notional / child_price, 6)
+                if child_qty <= 0:
+                    continue
+                child = dict(trade)
+                child.update({
+                    "id": str(uuid.uuid4())[:8], "entry": round(child_price, 8),
+                    "order_price": round(child_price, 8), "limit_price": round(child_price, 8),
+                    "qty": child_qty, "margin": round(child_notional / lev, 2),
+                    "notional": round(child_notional, 2),
+                    "risk_usd": round(child_qty * abs(child_price - body.stop_loss), 2),
+                    "current_price": None, "status": "PENDING",
+                    "scale_order_index": i + 1, "scale_orders": scale_orders,
+                    "dca_history": [], "pending_created_at": datetime.now(timezone.utc).isoformat(),
+                })
+                execution = _execute_exchange_entry(child, notional=child_notional, price=child_price)
+                child_summaries.append({"index": i + 1, "price": child_price, "notional": child_notional,
+                                        "exchange_results": child.get("exchange_executions") or {}})
+                total_qty += child_qty
+                weighted_value += child_qty * child_price
+                total_margin += child_notional / lev
+                for exchange_id, order_row in (child.get("exchange_executions") or {}).items():
+                    group = grouped.setdefault(exchange_id, {
+                        "exchange": exchange_id, "mode": _get_exchange_ui_state()["mode"],
+                        "symbol": order_row.get("symbol"), "status": "REJECTED",
+                        "entry_orders": [], "order_id": None, "leverage": order_row.get("leverage"),
+                        "max_leverage": order_row.get("max_leverage"), "stop_loss": order_row.get("stop_loss"),
+                        "take_profit": order_row.get("take_profit"), "requested_notional": 0.0,
+                        "actual_notional": 0.0, "filled_notional": 0.0, "amount": 0.0, "margin_required": 0.0,
+                    })
+                    group["entry_orders"].append(order_row)
+                    group["requested_notional"] += float(order_row.get("requested_notional") or 0)
+                    if order_row.get("status") in ("OPEN", "PENDING"):
+                        group["actual_notional"] += float(order_row.get("actual_notional") or 0)
+                        group["filled_notional"] += float(order_row.get("filled_notional") or 0)
+                        group["amount"] += float(order_row.get("amount") or 0)
+                        group["margin_required"] += float(order_row.get("margin_required") or 0)
+                        if not group.get("order_id"):
+                            group["order_id"] = order_row.get("order_id")
+            successful_exchange_rows = 0
+            for exchange_id, group in grouped.items():
+                child_rows = group["entry_orders"]
+                statuses = [x.get("status") for x in child_rows]
+                group["status"] = "OPEN" if "OPEN" in statuses else ("PENDING" if "PENDING" in statuses else "REJECTED")
+                group["rejected_orders"] = sum(1 for x in child_rows if x.get("status") == "REJECTED")
+                group["requested_notional"] = round(group["requested_notional"], 8)
+                group["actual_notional"] = round(group["actual_notional"], 8)
+                group["filled_notional"] = round(group["filled_notional"], 8)
+                group["amount"] = round(group["amount"], 12)
+                group["margin_required"] = round(group["margin_required"], 8)
+                if group["status"] in ("OPEN", "PENDING"):
+                    successful_exchange_rows += 1
+            if not successful_exchange_rows:
+                return JSONResponse({"ok": False, "error": "All scaled child orders were rejected by enabled exchanges",
+                                     "exchange_results": grouped, "children": child_summaries}, status_code=409)
+            trade["entry"] = round(weighted_value / total_qty, 8) if total_qty > 0 else entry_price
+            trade["qty"] = round(total_qty, 8)
+            trade["notional"] = round(notional, 2)
+            trade["margin"] = round(total_margin, 2)
+            trade["exchange_mode"] = _get_exchange_ui_state()["mode"]
+            trade["exchange_executions"] = grouped
+            trade["exchange_max_leverage"] = {key: row.get("max_leverage") for key, row in grouped.items()}
+            trade["leverage_verified_by_exchange"] = {key: False for key in grouped}
+            trade["scale_child_orders"] = child_summaries
+            trade["status"] = "OPEN" if any(x.get("status") == "OPEN" for x in grouped.values()) else "PENDING"
+            trade["exchange_execution_summary"] = {
+                "success": successful_exchange_rows, "rejected": len(grouped) - successful_exchange_rows,
+                "mode": trade["exchange_mode"], "target_notional_usd": round(notional, 2),
+            }
+            _trades[tid] = trade
+            _calc_equity()
+            db.save_trades_and_account([trade], _account)
+            return {"ok": True, "trade": trade, "pending": trade["status"] == "PENDING",
+                    "scaled": True, "account": _account}
+
         created = []
         for i, weight in enumerate(weights):
             child_price = child_prices[i]
@@ -2005,13 +2444,30 @@ def create_trade(body: TradeCreate):
                 "scale_order_index": i + 1, "scale_orders": scale_orders,
                 "dca_history": [], "pending_created_at": datetime.now(timezone.utc).isoformat(),
             })
+            if active_exchanges:
+                execution = _execute_exchange_entry(child, notional=child_notional, price=child_price)
+                if not execution or not execution.get("ok"):
+                    child["status"] = "REJECTED"
+                    child["exchange_execution_error"] = (execution or {}).get("error", "No exchange execution result")
+                    child["exchange_executions"] = (execution or {}).get("exchange_results", {})
+                    child["rejected_at"] = datetime.now(timezone.utc).isoformat()
+                    db.save_trade(child)
+                    continue
             _trades[child_id] = child
             created.append(child)
+        if not created:
+            return JSONResponse({"ok": False, "error": "All scaled entry orders were rejected by enabled exchanges"}, status_code=409)
         _calc_equity()
         db.save_trades_and_account(created, _account)
         return {"ok": True, "trades": created, "pending": True, "scaled": True, "account": _account}
+    if active_exchanges:
+        execution = _execute_exchange_entry(trade, notional=notional, price=entry_price)
+        if not execution or not execution.get("ok"):
+            return JSONResponse({"ok": False, "error": (execution or {}).get("error", "Exchange execution failed"),
+                                 "exchange_results": (execution or {}).get("exchange_results", {})}, status_code=409)
+
     if order_type == "LIMIT":
-        trade["status"] = "PENDING"
+        trade["status"] = "PENDING" if not active_exchanges else trade.get("status", "PENDING")
         trade["pending_created_at"] = datetime.now(timezone.utc).isoformat()
         trade["dca_history"] = []
         _trades[tid] = trade
@@ -2075,7 +2531,22 @@ async def cancel_all_pending_trades():
     canceled_at = datetime.now(timezone.utc).isoformat()
     canceled = []
     for trade in list(_trades.values()):
-        if trade.get("status") == "PENDING":
+        has_pending_exchange = any(
+            child.get("status") == "PENDING"
+            for row in (trade.get("exchange_executions") or {}).values()
+            for child in ((list(row.get("entry_orders") or [row]) if isinstance(row.get("entry_orders"), list) else [row]) + list(row.get("add_orders") or []))
+        )
+        if trade.get("status") == "PENDING" or has_pending_exchange:
+            if trade.get("exchange_executions"):
+                result = _cancel_exchange_pending(trade)
+                if not result.get("ok"):
+                    db.save_trade(trade)
+                    continue
+                if any(x.get("status") == "OPEN" for x in (trade.get("exchange_executions") or {}).values()):
+                    trade["status"] = "OPEN"
+                    db.save_trade(trade)
+                    canceled.append(trade["id"])
+                    continue
             trade.update({"status": "CANCELED", "canceled_at": canceled_at})
             db.save_trade(trade)
             canceled.append(trade["id"])
@@ -2084,10 +2555,26 @@ async def cancel_all_pending_trades():
 
 @app.delete("/api/trades/{tid}")
 async def cancel_pending_trade(tid: str):
-    if tid not in _trades or _trades[tid].get("status") != "PENDING":
+    if tid not in _trades:
         return JSONResponse({"ok": False, "error": "pending order not found"}, status_code=404)
     t = _trades[tid]
-    t.update({"status": "CANCELED", "canceled_at": datetime.now(timezone.utc).isoformat()})
+    has_pending_exchange = any(
+        child.get("status") == "PENDING"
+        for row in (t.get("exchange_executions") or {}).values()
+        for child in ((list(row.get("entry_orders") or [row]) if isinstance(row.get("entry_orders"), list) else [row]) + list(row.get("add_orders") or []))
+    )
+    if t.get("status") != "PENDING" and not has_pending_exchange:
+        return JSONResponse({"ok": False, "error": "pending order not found"}, status_code=404)
+    if t.get("exchange_executions"):
+        result = _cancel_exchange_pending(t)
+        db.save_trade(t)
+        if not result.get("ok"):
+            return JSONResponse({"ok": False, "error": "One or more exchange pending orders could not be canceled",
+                                 "exchange_failures": result.get("failures"), "trade": t}, status_code=409)
+    if any(x.get("status") == "OPEN" for x in (t.get("exchange_executions") or {}).values()):
+        t["status"] = "OPEN"
+    else:
+        t.update({"status": "CANCELED", "canceled_at": datetime.now(timezone.utc).isoformat()})
     db.save_trade(t)
     return {"ok": True, "trade": t}
 
@@ -2107,6 +2594,14 @@ async def dca_trade(tid: str, body: DcaBody):
         add_qty = (float(body.margin_usd) * lev) / price
     else:
         return JSONResponse({"ok": False, "error": "need amount/margin/qty"}, status_code=400)
+
+    if t.get("exchange_executions"):
+        add_notional = add_qty * float(price)
+        execution_result = _execute_exchange_add(t, add_notional, price)
+        db.save_trade(t)
+        if not execution_result.get("ok"):
+            return JSONResponse({"ok": False, "error": execution_result.get("error"),
+                                 "exchange_results": execution_result.get("results", {})}, status_code=409)
 
     old_qty = t["qty"]
     new_qty = old_qty + add_qty
@@ -2142,6 +2637,49 @@ async def update_trade(tid: str, body: TradeUpdate):
         return JSONResponse({"ok": False, "error": "Take Profit 1 must be above LONG / below SHORT average entry"}, status_code=400)
     if "tp2" in body.model_fields_set and body.tp2 is not None and entry > 0 and ((side == "LONG" and float(body.tp2) <= entry) or (side == "SHORT" and float(body.tp2) >= entry)):
         return JSONResponse({"ok": False, "error": "Take Profit 2 must be above LONG / below SHORT average entry"}, status_code=400)
+    if t.get("exchange_executions"):
+        if body.trailing_pct is not None or body.callback_rate is not None or body.trailing_activation_price is not None or body.profit_lock_enabled is not None or body.profit_activation_pct is not None or body.profit_callback_pct is not None:
+            return JSONResponse({"ok": False, "error": "Native trailing-stop orders are not exposed by these CCXT exchange adapters; no local-only trailing change was made."}, status_code=409)
+        old_sl = float(t.get("stop_loss") or 0)
+        new_sl = float(body.stop_loss) if body.stop_loss is not None else old_sl
+        change_sl = body.stop_loss is not None and abs(new_sl - old_sl) > 1e-12
+        if change_sl:
+            tighter = new_sl > old_sl if side == "LONG" else (old_sl == 0 or new_sl < old_sl)
+            if not tighter:
+                return JSONResponse({"ok": False, "error": "Exchange-backed Stop Loss can only be tightened; loosening is blocked while the old native trigger remains active."}, status_code=409)
+        old_tp2 = float(t.get("tp2") or 0)
+        new_tp2 = float(body.tp2) if "tp2" in body.model_fields_set and body.tp2 is not None else old_tp2
+        change_tp2 = "tp2" in body.model_fields_set and body.tp2 is not None and abs(new_tp2 - old_tp2) > 1e-12
+        if "tp2" in body.model_fields_set and body.tp2 is None and old_tp2 > 0:
+            return JSONResponse({"ok": False, "error": "Removing an exchange-native TP2 is blocked until the existing trigger can be canceled safely."}, status_code=409)
+        if change_tp2 and old_tp2 > 0:
+            tighter_tp = new_tp2 < old_tp2 if side == "LONG" else new_tp2 > old_tp2
+            if not tighter_tp:
+                return JSONResponse({"ok": False, "error": "Exchange-backed TP2 can only be moved closer until the old native trigger can be safely replaced."}, status_code=409)
+        failures = {}
+        for exchange_id, execution in (t.get("exchange_executions") or {}).items():
+            if execution.get("status") != "OPEN":
+                continue
+            try:
+                if change_sl:
+                    execution.update(execution_manager.update_position_stop(
+                        execution=execution, exchange_id=exchange_id,
+                        mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
+                        side=side, stop_loss=new_sl))
+                if change_tp2:
+                    execution.update(execution_manager.update_position_take_profit(
+                        execution=execution, exchange_id=exchange_id,
+                        mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
+                        side=side, take_profit=new_tp2))
+            except Exception as exc:
+                failures[exchange_id] = str(exc)[:200]
+                execution["protection_update_error"] = failures[exchange_id]
+        t["exchange_protection_update_failures"] = failures
+        t["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
+        if failures:
+            db.save_trade(t)
+            return JSONResponse({"ok": False, "error": "Protection update did not succeed on every active exchange",
+                                 "exchange_failures": failures, "trade": t}, status_code=409)
     if body.stop_loss is not None:
         t["stop_loss"] = body.stop_loss
     if body.tp1 is not None:
@@ -2182,6 +2720,23 @@ async def close_trade(tid: str):
     t = _trades[tid]
     if t.get("status") != "OPEN":
         return {"ok": True, "trade": t}
+    if t.get("exchange_executions"):
+        execution_result = _execute_exchange_reduce(t, fraction=1.0)
+        db.save_trade(t)
+        if not execution_result.get("ok"):
+            return JSONResponse({"ok": False, "error": "One or more exchange positions could not be closed; trade remains partially open",
+                                 "exchange_failures": execution_result.get("failures"), "trade": t}, status_code=409)
+        _freeze_trade_market_context(t)
+        t.update({"status": "CLOSED", "needs_alert": False,
+                  "closed_at": datetime.now(timezone.utc).isoformat(),
+                  "close_price": float(t.get("current_price") or t.get("entry") or 0),
+                  "hit": t.get("hit") or "MANUAL",
+                  "realized_pnl": round(float(t.get("estimated_exchange_realized_pnl") or 0), 4),
+                  "pnl_source": "exchange_price_estimate_excludes_fees_and_funding",
+                  "unrealized_pnl": 0.0, "exchange_close_confirmed": True})
+        db.save_trade(t)
+        _calc_equity()
+        return {"ok": True, "trade": t, "account": _account, "stats": _stats()}
     symbol_key = str(t.get("symbol") or "").upper().replace("/", "").replace(":USDT", "")
     daily_snapshot = _daily_open_cache.get(symbol_key) or {}
     if daily_snapshot.get("change") is not None:
@@ -2201,6 +2756,31 @@ async def close_trade(tid: str):
     _calc_equity()
     db.save_account(_account)
     return {"ok": True, "trade": t, "account": _account, "stats": _stats()}
+
+
+@app.post("/api/trades/{tid}/reconcile-protection")
+def reconcile_closed_trade_protection(tid: str):
+    trade = _trades.get(tid)
+    if not trade or trade.get("status") != "CLOSED" or not trade.get("exchange_executions"):
+        return JSONResponse({"ok": False, "error": "Closed exchange trade not found"}, status_code=404)
+    failures = {}
+    mode = trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]
+    for exchange_id, row in (trade.get("exchange_executions") or {}).items():
+        if not row.get("stop_order_id") and not row.get("take_profit_order_id") and not row.get("stale_protection_order_ids"):
+            continue
+        try:
+            row.update(execution_manager.cancel_protection_orders(
+                execution=row, exchange_id=exchange_id, mode=mode))
+        except Exception as exc:
+            failures[exchange_id] = str(exc)[:200]
+    trade["protection_reconciled_at"] = datetime.now(timezone.utc).isoformat()
+    db.save_trade(trade)
+    stale = {key: row.get("stale_protection_order_ids") for key, row in (trade.get("exchange_executions") or {}).items()
+             if row.get("stale_protection_order_ids")}
+    if failures or stale:
+        return JSONResponse({"ok": False, "error": "Some conditional protection orders remain; check the listed exchanges",
+                             "failures": failures, "stale": stale, "trade": trade}, status_code=409)
+    return {"ok": True, "trade": trade, "message": "Tracked protection orders reconciled"}
 
 
 @app.get("/scan")
@@ -2463,7 +3043,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <div class="exchange-warning" id="exchangeModeWarning">Demo mode uses separate Demo/Testnet API credentials. Switching modes disables all exchange toggles.</div>
     <div class="exchange-grid" id="exchangeGrid"><div class="empty">Loading exchange status…</div></div>
     <div class="exchange-foot"><button class="btn dim" onclick="loadExchanges(true)">Refresh statuses</button><span id="exchangeUpdated" class="hint"></span></div>
-    <div class="exchange-warning">This first stage verifies API access and displays account balance. It does not send real exchange orders; My Trades and Auto Trade remain paper-only.</div>
+    <div class="exchange-warning">Enabled exchanges receive Manual and Auto Trade orders independently. Demo and Live credentials are isolated. Orders are rejected per exchange when balance, market limits, leverage or native stop protection checks fail. Verify Demo mode before enabling Live.</div>
   </div>
 </section>
 
@@ -2479,7 +3059,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     </div>
     <div class="row2">
       <div><label>Order Type</label><select id="m_order_type" onchange="toggleOrderType()"><option value="MARKET">Market</option><option value="LIMIT">Limit</option><option value="SCALED_FLAT">Scaled · Equal Split</option><option value="SCALED_ASCENDING">Scaled · Ascending</option></select></div>
-      <div><label>Leverage</label><input type="number" id="m_lev" value="20" min="1" max="150" oninput="updateOrderPreview()"></div>
+      <div><label>Leverage</label><input type="number" id="m_lev" value="20" min="1" step="1" oninput="updateOrderPreview()"></div>
+<div style="grid-column:1/-1"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="m_use_max_leverage" checked onchange="updateOrderPreview()"> Use each enabled exchange's maximum leverage (higher liquidation risk)</label></div>
     </div>
     <div class="row2">
       <div><label id="m_entry_label">Entry</label><input type="number" id="m_entry" step="any" oninput="updateOrderPreview()"></div>
@@ -2585,6 +3166,33 @@ async function testExchange(id){
 function fmt(n){return Number(n).toLocaleString(undefined,{maximumFractionDigits:2});}
 function fmtPrice(n,precision){const v=Number(n);if(!Number.isFinite(v))return '—';const p=precision!=null&&Number.isInteger(Number(precision))?Math.max(0,Math.min(Number(precision),12)):8;return p===0?v.toFixed(0):v.toFixed(p).replace(/0+$/,'').replace(/\.$/,'');}
 function fmtSymbolPrice(symbol,n,precision){return fmtPrice(n,precision);}
+function trendBadge(value){
+ const v=String(value||'N/A').toUpperCase(),map={UP:['↑ UP','var(--gn)'],DOWN:['↓ DOWN','var(--rd)'],SIDE:['→ SIDE','var(--gd)']};
+ const item=map[v]||['— N/A','var(--mut)'];
+ return '<b style="color:'+item[1]+'">'+item[0]+'</b>';
+}
+function tradeIndicatorHTML(t){
+ const snap=t.closed_indicator_snapshot||t, trends=snap.timeframe_trends||t.timeframe_trends||{};
+ const adx=Number(snap.signal_adx??t.signal_adx),rsi=Number(snap.signal_rsi??t.signal_rsi);
+ const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':'var(--gd)'):'var(--mut)';
+ const rsiColor=Number.isFinite(rsi)?((rsi>=70||rsi<=30)?'var(--rd)':((rsi>=45&&rsi<=55)?'var(--gd)':'var(--gn)')):'var(--mut)';
+ const frozen=t.status==='CLOSED'?' · Frozen at close '+(t.closed_indicator_snapshot_at?new Date(t.closed_indicator_snapshot_at).toLocaleString():'—')+'; data as of '+(snap.indicator_updated_at?new Date(snap.indicator_updated_at).toLocaleString():'last available refresh'):'';
+ return '<div class="sub">ADX <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> · RSI <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> · 15M '+trendBadge(trends['15m'])+' · 1H '+trendBadge(trends['1h'])+' · 4H '+trendBadge(trends['4h'])+' · 1D '+trendBadge(trends['1d'])+' · HTF '+trendBadge(snap.bias_1d||t.bias_1d)+' / '+trendBadge(snap.bias_4h||t.bias_4h)+frozen+'</div>';
+}
+function exchangeHasPendingOrders(t){
+ return Object.values(t.exchange_executions||{}).some(x=>{
+  const rows=(Array.isArray(x.entry_orders)?x.entry_orders:[x]).concat(x.add_orders||[]);
+  return rows.some(r=>r.status==='PENDING');
+ });
+}
+function exchangeExecutionHTML(t){
+ const rows=t.exchange_executions||{};
+ const entries=Object.entries(rows);
+ if(!entries.length)return '';
+ const summary=entries.map(([name,x])=>name.toUpperCase()+': <b>'+String(x.status||'UNKNOWN')+'</b>'+(x.actual_notional?' · Order $'+fmt(x.actual_notional):'')+(x.filled_notional?' · Filled $'+fmt(x.filled_notional):'')+(x.margin_required?' · Margin $'+fmt(x.margin_required):'')+(x.max_leverage?' · Max '+x.max_leverage+'x':'')+(x.actual_position_amount?' · Position '+fmt(x.actual_position_amount)+' contracts':'')+(x.actual_liquidation_price?' · Liq '+fmt(x.actual_liquidation_price):'')+(x.actual_unrealized_pnl!==undefined&&x.actual_unrealized_pnl!==null?' · uPnL '+fmt(x.actual_unrealized_pnl):'')+(x.actual_stop_loss?' · SL '+fmt(x.actual_stop_loss):'')+(x.actual_take_profit?' · TP2 '+fmt(x.actual_take_profit):'')+(x.leverage?' · Set '+x.leverage+'x':'')+(x.leverage_verified?' · leverage ✓':'')+(x.protection_verified?' · SL/TP ✓':(x.status==='OPEN'?' · SL/TP unverified':''))+(x.rejected_orders?' · '+x.rejected_orders+' rejected child orders':'')+(x.stale_protection_order_ids&&x.stale_protection_order_ids.length?' · ⚠ '+x.stale_protection_order_ids.length+' stale protection orders':'')+(x.reason?' · '+String(x.reason).slice(0,90):'')).join(' | ');
+ const stale=entries.some(([name,x])=>x.stale_protection_order_ids&&x.stale_protection_order_ids.length);
+ return '<div class="sub" style="border:1px solid var(--line);border-radius:8px;padding:7px;margin:7px 0">'+String(t.exchange_mode||'').toUpperCase()+' exchange execution · '+summary+'<div style="margin-top:5px;opacity:.8">Stop Loss and TP2 are submitted as native venue protection; verification is shown above. Tighter amendments are sent to the venue. TP1 and profit-lock/trailing triggers are app-managed and require this app to stay online; native trailing-stop amendments are not available in this adapter yet. Main-card PnL and quantity are reference estimates; venue values above are authoritative.</div>'+(stale&&t.status==='CLOSED'?'<button class="btn dim" style="margin-top:6px" onclick="reconcileProtection(\''+t.id+'\')">Reconcile Protection Orders</button>':'')+'</div>';
+}
 function durationShort(start,end,seconds){let s=Number.isFinite(Number(seconds))&&seconds!=null?Math.max(0,Math.floor(Number(seconds))):null;if(s===null){const a=Date.parse(start||''),b=Date.parse(end||'');if(!Number.isFinite(a)||!Number.isFinite(b)||b<a)return '—';s=Math.floor((b-a)/1000);}const d=Math.floor(s/86400);s%=86400;const h=Math.floor(s/3600);s%=3600;const m=Math.floor(s/60);s%=60;return [[d,'D'],[h,'H'],[m,'M'],[s,'S']].filter(x=>x[0]>0).map(x=>x[0]+x[1]).join(' ')||'0S';}
 function marketStructureHTML(m,p){
  if(!m)return '';
@@ -2635,7 +3243,7 @@ function toggleOrderType(){const selected=m_order_type.value;const lim=selected!
 function updateOrderPreview(){
  const endSpan='<'+'/span>',endDiv='<'+'/div>',endB='<'+'/b>';
  let px=+(m_entry.value||m_mkt.value||0);
- const lev=+m_lev.value||1,mode=m_mode.value;
+ const lev=+m_lev.value||1,mode=m_mode.value,useMax=!!m_use_max_leverage.checked;
  const rangeLow=+m_scale_low.value||0,rangeHigh=+m_scale_high.value||0;
  if(m_scale.value&&rangeLow>0&&rangeHigh>rangeLow)px=(rangeLow+rangeHigh)/2;
  document.getElementById('scaledOrderFields').style.display=m_scale.value?'block':'none';
@@ -2646,7 +3254,7 @@ function updateOrderPreview(){
  else if(mode==='qty')notional=(+m_qty.value||0)*px;
  else if(mode==='risk'){const bal=+(sBal.textContent||'').replace(/[^0-9.]/g,'')||10000;const risk=(+m_risk.value||1)/100*bal,dist=Math.abs(px-(+m_sl.value||px));notional=dist>0?risk/dist*px:0;}
  const qty=px>0?notional/px:0,margin=lev>0?notional/lev:0;
- order_preview.textContent='Value '+fmt(notional)+' USDT · Margin '+fmt(margin)+' USDT · Qty '+qty.toFixed(6);
+ order_preview.textContent=useMax?('Target value '+fmt(notional)+' USDT · Margin calculated per exchange max tier · Qty '+qty.toFixed(6)):('Value '+fmt(notional)+' USDT · Margin '+fmt(margin)+' USDT · Qty '+qty.toFixed(6));
  const n=parseInt(m_scale_n.value||'',10),sm=m_scale.value,sp=document.getElementById('scale_preview');
  if(sm&&Number.isInteger(n)&&n>=2&&n<=50&&notional>0&&px>0){
    const market=+(m_mkt.value||0),rows=[];let totalQty=0;
@@ -2676,6 +3284,7 @@ function updateOrderPreview(){
  window._liqPreviewTimer=setTimeout(async()=>{
    try{
      if(!(notional>0&&px>0&&+m_sl.value>0)){liq_preview.textContent='Add amount + SL for liquidation estimate.';return;}
+     if(useMax){liq_preview.textContent='Exchange max leverage selected. Venue-specific liquidation price will appear after position sync.';return;}
      const pb={symbol:m_symbol.value,side:m_side.value,order_type:actualOrderType(),entry:px,limit_price:actualOrderType()==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value||0,leverage:lev,margin_mode:m_mm.value};
      if(mode==='amount')pb.amount_usd=+m_amount.value||0;
      else if(mode==='margin')pb.margin_usd=+m_margin.value||0;
@@ -2787,7 +3396,7 @@ function openModal(s){
   m_entry.value=s.market_price||s.entry; m_mkt.value=s.market_price||s.entry;
   m_sl.value=s.stop_loss; m_tp1.value=s.tp1; m_tp2.value=s.tp2||'';
   m_scale_low.value='';m_scale_high.value='';document.getElementById('scaleRangeFields').style.display='none';document.getElementById('addAdvanced').open=false;['m_adv_dca','m_profit_lock'].forEach(id=>document.getElementById(id).checked=false);['m_dca_gap','m_dca_max','m_dca_mult','m_limit_offset','m_dca_low','m_dca_high','m_sl_pct','m_tp1_pct','m_tp2_pct'].forEach(id=>document.getElementById(id).value='');m_profit_activation.value='0.8';m_profit_callback.value='0.5';
-  const ml=s.max_leverage||20; m_lev.value=ml; m_lev.max=ml; m_mode.value='amount'; m_amount.value=''; m_margin.value=''; m_qty.value=''; m_scale.value=''; m_scale_n.value=''; toggleOrderType(); syncSizeMode();
+  const ml=s.max_leverage||20; m_lev.value=ml; m_lev.removeAttribute('max'); m_use_max_leverage.checked=true; m_mode.value='amount'; m_amount.value=''; m_margin.value=''; m_qty.value=''; m_scale.value=''; m_scale_n.value=''; toggleOrderType(); syncSizeMode();
   modalBg.style.display='flex'; updateOrderPreview();
 }
 function closeModal(){modalBg.style.display='none';window._dcaParentTradeId=null;}
@@ -2809,7 +3418,7 @@ async function submitTrade(){
   if(offset>0&&typ!=='LIMIT'){toast('Choose Limit order to use Limit Entry Offset');return;}
   if(offset>0&&m_scale.value){toast('Limit offset cannot be combined with scaled entry');return;}
   const signalMeta=window._selectedSignal||{};
-  const body={symbol:m_symbol.value,side:m_side.value,trade_style:window._selectedTradeStrategy||'day',signal_adx:signalMeta.adx??null,signal_rsi:signalMeta.rsi??null,timeframe_trends:signalMeta.timeframe_trends||{},bias_1d:signalMeta.bias_1d||null,bias_4h:signalMeta.bias_4h||null,order_type:typ,entry:px,limit_price:typ==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value,tp2:+m_tp2.value||null,leverage:+m_lev.value||20,margin_mode:m_mm.value,scale_mode:m_scale.value||null,scale_orders:+m_scale_n.value||0,scale_lower_price:rangeLow||null,scale_upper_price:rangeHigh||null,advanced_enabled:adv,dca_enabled:adv&&m_adv_dca.checked,dca_gap_pct:+m_dca_gap.value||1.5,dca_max_orders:+m_dca_max.value||3,dca_multiplier:+m_dca_mult.value||1.5,dca_lower_price:+m_dca_low.value||null,dca_upper_price:+m_dca_high.value||null,limit_offset_pct:offset,sl_pct:adv?(+m_sl_pct.value||null):null,tp1_pct:adv?(+m_tp1_pct.value||null):null,tp2_pct:adv?(+m_tp2_pct.value||null):null,profit_lock_enabled:adv&&m_profit_lock.checked,profit_activation_pct:+m_profit_activation.value||0.8,profit_callback_pct:+m_profit_callback.value||0.5};
+  const body={symbol:m_symbol.value,side:m_side.value,trade_style:window._selectedTradeStrategy||'day',signal_adx:signalMeta.adx??null,signal_rsi:signalMeta.rsi??null,timeframe_trends:signalMeta.timeframe_trends||{},bias_1d:signalMeta.bias_1d||null,bias_4h:signalMeta.bias_4h||null,order_type:typ,entry:px,limit_price:typ==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value,tp2:+m_tp2.value||null,leverage:+m_lev.value||20,use_max_leverage:!!m_use_max_leverage.checked,margin_mode:m_mm.value,scale_mode:m_scale.value||null,scale_orders:+m_scale_n.value||0,scale_lower_price:rangeLow||null,scale_upper_price:rangeHigh||null,advanced_enabled:adv,dca_enabled:adv&&m_adv_dca.checked,dca_gap_pct:+m_dca_gap.value||1.5,dca_max_orders:+m_dca_max.value||3,dca_multiplier:+m_dca_mult.value||1.5,dca_lower_price:+m_dca_low.value||null,dca_upper_price:+m_dca_high.value||null,limit_offset_pct:offset,sl_pct:adv?(+m_sl_pct.value||null):null,tp1_pct:adv?(+m_tp1_pct.value||null):null,tp2_pct:adv?(+m_tp2_pct.value||null):null,profit_lock_enabled:adv&&m_profit_lock.checked,profit_activation_pct:+m_profit_activation.value||0.8,profit_callback_pct:+m_profit_callback.value||0.5};
   if(mode==='amount')body.amount_usd=+m_amount.value;
   if(mode==='margin')body.margin_usd=+m_margin.value;
   if(mode==='risk')body.risk_pct=+m_risk.value||1;
@@ -2819,11 +3428,20 @@ async function submitTrade(){
   if(body.scale_mode&&(!(rangeLow>0&&rangeHigh>rangeLow))){toast('Set a valid Lower Range and Upper Range');return;}
   if(body.scale_mode&&((m_side.value==='LONG'&&rangeHigh>=(+m_mkt.value||0))||(m_side.value==='SHORT'&&rangeLow<=(+m_mkt.value||0)))){toast('LONG range must be below market; SHORT range must be above market');return;}
   if(body.scale_mode&&body.scale_orders>=2&&!confirm('Place '+body.scale_orders+' separate pending orders?'))return;
+  const dcaParent=window._dcaParentTradeId||null;
+  if(dcaParent&&mode==='risk'){toast('For exchange-safe DCA, choose Position Value, Margin or Quantity sizing.');return;}
+  const requestBody=dcaParent?{
+    price:px,
+    amount_usd:mode==='amount'?+m_amount.value:null,
+    margin_usd:mode==='margin'?+m_margin.value:null,
+    quantity:mode==='qty'?+m_qty.value:null
+  }:body;
   submitBtn.disabled=true;submitBtn.textContent='Placing…';
   try{
-    const response=await fetch('/api/trades',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const requestUrl=dcaParent?('/api/trades/'+encodeURIComponent(dcaParent)+'/dca'):'/api/trades';
+    const response=await fetch(requestUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody)});
     const d=await response.json();
-    if(response.ok&&d.ok){closeModal();toast(d.pending?'Limit order placed':(d.auto_dca?'Auto DCA added':(d.duplicate?'Position updated':'Trade opened')));speak(m_symbol.value.replace('USDT','')+' opened');if(d.account)setAcc(d.account);pinManual=false;showTab('trades');await loadTrades();loadSignals();}
+    if(response.ok&&d.ok){closeModal();toast(dcaParent?'DCA added':(d.pending?'Limit order placed':(d.auto_dca?'Auto DCA added':(d.duplicate?'Position updated':'Trade opened'))));speak(m_symbol.value.replace('USDT','')+(dcaParent?' DCA added':' opened'));if(d.account)setAcc(d.account);pinManual=false;showTab('trades');await loadTrades();loadSignals();}
     else{const detail=Array.isArray(d.detail)?d.detail.map(x=>x.msg||x.loc?.join('.')).join(', '):d.detail;toast(d.error||detail||('Order failed · HTTP '+response.status),5000);}
   }catch(e){console.error('submitTrade',e);toast('Order request failed: '+(e.message||'network error'),5000);}
   finally{submitBtn.disabled=false;submitBtn.textContent='Open Trade';}
@@ -2907,35 +3525,35 @@ async function loadTrades(){
   const pending=(d.trades||[]).filter(t=>t.status==='PENDING');
   const closed=(d.trades||[]).filter(t=>t.status==='CLOSED');
   let h='';
-  if(pending.length){h+='<details id="pendingOrdersDetails" class="trade-section" '+(pendingExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Pending Orders ('+pending.length+') <button class="btn bad" style="float:right" onclick="cancelAllPending(event)">Cancel All</button></summary>';h+=pending.map(t=>`<div class="list-row"><span><b class="side ${t.side==='LONG'?'L':'S'}">${t.side}</b> ${t.symbol} · LIMIT ${fmtSymbolPrice(t.symbol,t.limit_price,t.price_precision)} · ${fmt(t.notional)} · Qty ${t.qty} · ${t.leverage}x</span><button class="btn dim" onclick="cancelPending('${t.id}')">Cancel</button></div>`).join('');h+='</details>';}
+  if(pending.length){h+='<details id="pendingOrdersDetails" class="trade-section" '+(pendingExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Pending Orders ('+pending.length+') <button class="btn bad" style="float:right" onclick="cancelAllPending(event)">Cancel All</button></summary>';h+=pending.map(t=>`<div class="list-row"><div><span><b class="side ${t.side==='LONG'?'L':'S'}">${t.side}</b> ${t.symbol} · LIMIT ${fmtSymbolPrice(t.symbol,t.limit_price,t.price_precision)} · Target $ ${fmt(t.notional)} · Qty ${t.qty} · ${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span>${exchangeExecutionHTML(t)}</div><button class="btn dim" onclick="cancelPending('${t.id}')">Cancel</button></div>`).join('');h+='</details>';}
   window._tradeCache=Object.fromEntries((d.trades||[]).map(t=>[String(t.id),t]));
   if(open.length){h+='<details id="openTradesDetails" class="trade-section" '+(openExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Running Trades ('+open.length+')</summary>';h+=open.map(t=>{
     const L=t.side==='LONG';const up=(t.unrealized_pnl||0)>=0;
     const trail=t.callback_rate?(t.callback_rate+'%'):((t.trailing_pct||0)?(t.trailing_pct+'%'):'—');
     return `<article data-trade-id="${t.id}" class="card ${L?'L':'S'}${t.hit?' hit':''}">
       <div class="head"><div><span class="side ${L?'L':'S'}">${t.side}</span><span class="sym">${t.symbol}</span>
-        <span class="tag">${t.leverage}x</span><span class="tag">${t.margin_mode||'CROSS'}</span><span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span>
+        <span class="tag">${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span><span class="tag">${t.margin_mode||'CROSS'}</span><span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span>
         <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'% 24H'}</span>
         ${t.auto_trade?'<span class="tag" style="background:#164e3b;color:#6ee7b7">BOT</span>':''}
         ${t.hit?`<span class="tag" style="background:#fbbf24;color:#111">${t.hit}</span>`:''}
         ${(t.dca_count||0)?`<span class="tag">DCA ${t.dca_count}</span>`:''}</div>
         <div class="score" style="color:${up?'var(--gn)':'var(--rd)'}">${up?'+':''}$${fmt(t.unrealized_pnl||0)}</div></div>
 ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8px;margin:8px 0;border-radius:8px">⚠ '+t.analysis_alert+'</div>':''}
-      ${t.trailing_recommendation?'<div class="hint" style="border:1px solid #22d3ee;padding:8px;margin:8px 0;border-radius:8px">Suggested trailing: activate at +'+t.trailing_recommendation.activation_profit_pct+'% profit · callback '+t.trailing_recommendation.callback_pct+'% <button class="btn dim" onclick="applySuggestedTrail(\''+t.id+'\','+t.trailing_recommendation.activation_profit_pct+','+t.trailing_recommendation.callback_pct+')">Apply</button></div>':''}
+      ${t.trailing_recommendation&&!t.exchange_executions?'<div class="hint" style="border:1px solid #22d3ee;padding:8px;margin:8px 0;border-radius:8px">Suggested trailing: activate at +'+t.trailing_recommendation.activation_profit_pct+'% profit · callback '+t.trailing_recommendation.callback_pct+'% <button class="btn dim" onclick="applySuggestedTrail(\''+t.id+'\','+t.trailing_recommendation.activation_profit_pct+','+t.trailing_recommendation.callback_pct+')">Apply</button></div>':''}
       ${marketSummaryHTML(t)}
-      <div class="sub">ADX ${t.signal_adx??"—"} · RSI ${t.signal_rsi??"—"} · 15M ${(t.timeframe_trends||{})["15m"]||"—"} · 1H ${(t.timeframe_trends||{})["1h"]||"—"} · 4H ${(t.timeframe_trends||{})["4h"]||"—"} · 1D ${(t.timeframe_trends||{})["1d"]||"—"} · HTF ${t.bias_1d||"—"}/${t.bias_4h||"—"}</div>
+      ${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}
       <div class="vals">
         <div><em>Average Entry</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div>
         <div><em>Mark Price</em><strong>${t.current_price==null?'—':fmtSymbolPrice(t.symbol,t.current_price,t.price_precision)}</strong></div>
-        <div><em>Position Value</em><strong>${fmt((t.current_price||t.entry)*(t.qty||0))}</strong></div>
-<div><em>Liquidation Price</em><strong>${t.liquidation_price?(t.liquidation_risk==="LOW"?"✓ Safe · ":"⚠ ")+fmtSymbolPrice(t.symbol,t.liquidation_price,t.price_precision):"—"}</strong></div>
+        <div><em>Target Position Value</em><strong>${fmt(t.notional||((t.current_price||t.entry)*(t.qty||0)))}</strong></div>
+<div><em>${t.exchange_executions?'Reference Liq':'Liquidation Price'}</em><strong>${t.liquidation_price?(t.liquidation_risk==="LOW"?"✓ Safe · ":"⚠ ")+fmtSymbolPrice(t.symbol,t.liquidation_price,t.price_precision):"—"}</strong></div>
         <div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div>
         <div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div>
         <div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div>
-                <div><em>Margin</em><strong>${fmt(t.margin)}</strong></div>
-        <div><em>Qty</em><strong>${t.qty}</strong></div>
-        <div><em>Trade Amount</em><strong>${fmt(t.notional||((Number(t.entry)||0)*(Number(t.qty)||0)))}</strong></div>
-        <div><em>PnL%</em><strong class="${up?'up':'dn'}">${(Number(t.margin)>0?((Number(t.unrealized_pnl)||0)/Number(t.margin))*100:(Number(t.pnl_pct)||0)).toFixed(2)}%</strong></div>
+                <div><em>${t.exchange_executions?'Reference Margin':'Margin'}</em><strong>${fmt(t.margin)}</strong></div>
+        <div><em>${t.exchange_executions?'Reference Qty':'Qty'}</em><strong>${t.qty}</strong></div>
+        <div><em>${t.exchange_executions?'Reference Risk':'Trade Amount'}</em><strong>${fmt(t.exchange_executions?t.risk_usd:(t.notional||((Number(t.entry)||0)*(Number(t.qty)||0))))}</strong></div>
+        <div><em>${t.exchange_executions?'Reference PnL%':'PnL%'}</em><strong class="${up?'up':'dn'}">${(Number(t.margin)>0?((Number(t.unrealized_pnl)||0)/Number(t.margin))*100:(Number(t.pnl_pct)||0)).toFixed(2)}%</strong></div>
         <div><em>Liq. Distance</em><strong>${t.liquidation_distance_pct==null?"—":fmt(t.liquidation_distance_pct)+"%"}</strong></div>
 
         <div><em>Trail</em><strong>${trail}${t.trailing_active?" · ACTIVE":""}</strong></div>
@@ -2945,7 +3563,8 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
       <div class="actions">
         <button class="btn good" onclick="addDcaTrade('${t.id}')">Add Trade / DCA</button>
         <button class="btn bad" onclick="closeTrade('${t.id}')">Close</button>
-        <button class="btn dim" onclick="trailPrompt('${t.id}',${t.callback_rate||t.trailing_pct||0},${t.trailing_activation_price||0})">Trailing Stop</button>
+        ${exchangeHasPendingOrders(t)?`<button class="btn dim" onclick="cancelPending('${t.id}')">Cancel Pending Remainder</button>`:''}
+        ${t.exchange_executions?'':'<button class="btn dim" onclick="trailPrompt(\''+t.id+'\','+(t.callback_rate||t.trailing_pct||0)+','+(t.trailing_activation_price||0)+')">Trailing Stop</button>'}
         <button class="btn dim" onclick="editLevels('${t.id}',${t.stop_loss},${t.tp1},${t.tp2||0})">SL/TP</button>
         <button class="btn dim" onclick="shareTrade('${t.id}')">Share</button>
         <button class="btn dim" onclick="toggleChart('ct_${t.id}','${t.symbol}')">Chart</button>
@@ -2956,7 +3575,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
     const openedStamp=t.opened_at||t.filled_at||t.created_at;const openedAt=openedStamp?new Date(openedStamp).toLocaleString():'—';
     const closedAt=t.closed_at?new Date(t.closed_at).toLocaleString():'—';
     const tradeAmount=Array.isArray(t.dca_history)&&t.dca_history.length?t.dca_history.reduce((sum,x)=>sum+(Number(x.notional)||0),0):(Number(t.notional)||((Number(t.entry)||0)*(Number(t.qty)||0)));
-    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${t.auto_trade?'<span class="tag">BOT</span>':''} · ${t.hit||"CLOSED"}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnl>=0?'+':''}${fmt(pnl)}</b></div><div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
+    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${t.auto_trade?'<span class="tag">BOT</span>':''} · ${t.hit||"CLOSED"}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnl>=0?'+':''}${fmt(pnl)}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
   }).join('');h+='</details>';}
   patchTradeList(h||'<div class="empty">No trades</div>');
   for(const oldNode of openCharts){const fresh=document.getElementById(oldNode.id);if(fresh)fresh.replaceWith(oldNode);}
@@ -2979,7 +3598,8 @@ function addDcaTrade(id){
   mTitle.textContent='Add Trade / DCA · '+t.symbol;
   m_mm.value=t.margin_mode||'CROSS';
   m_lev.value=Number(t.leverage)||20;
-  m_lev.max=Math.max(Number(t.max_leverage)||20,Number(t.leverage)||20);
+  m_lev.removeAttribute('max');
+  m_use_max_leverage.checked=!!t.use_max_leverage;
   m_sl.value=t.stop_loss||'';
   m_tp1.value=t.tp1||'';
   m_tp2.value=t.tp2||'';
@@ -3001,23 +3621,24 @@ function drawShareCard(t){
  rr(82,192,w-164,132,20,'#101d31');txt(t.symbol||'—',112,250,42,'#f2f6ff','800');
  const side=String(t.side||'').toUpperCase();rr(112,270,side==='LONG'?130:140,34,10,side==='LONG'?'#123b35':'#421c2b');txt(side,132,295,19,side==='LONG'?'#16c784':'#f6465d','800');
  const status=closed?'CLOSED':'RUNNING';txt(status,w-245,295,17,closed?'#a8b4c8':'#22d3ee','800');
-  const qty=Number(t.qty)||0;const leverage=Number(t.leverage)||1;const notional=Number(t.notional)||((Number(t.entry)||0)*qty);const margin=Number(t.margin)||(notional/leverage);const pnlPct=margin>0?(pnl/margin)*100:0;const rows=[['ENTRY PRICE',fmtSymbolPrice(t.symbol,t.entry,t.price_precision)],[closed?'CLOSE PRICE':'MARK PRICE',fmtSymbolPrice(t.symbol,exit,t.price_precision)],['TRADE AMOUNT','$'+fmt(notional)],['QUANTITY',fmt(qty)],['LEVERAGE',leverage+'x'],['MARGIN','$'+fmt(margin)+' USDT']];
-  txt(closed?'REALIZED PNL':'TOTAL PNL',112,390,18,'#8798b5','700');txt((positive?'+':'-')+'$'+fmt(Math.abs(pnl)),112,475,66,positive?green:red,'800');
-  ctx.textAlign='right';txt('PNL %',788,390,18,'#8798b5','700');txt((pnl>=0?'+':'')+fmt(pnlPct)+'%',788,475,42,positive?green:red,'800');ctx.textAlign='left';
+  const qty=Number(t.qty)||0;const leverage=Number(t.leverage)||1;const notional=Number(t.notional)||((Number(t.entry)||0)*qty);const margin=Number(t.margin)||(notional/leverage);const pnlPct=margin>0?(pnl/margin)*100:0;const rows=[['ENTRY PRICE',fmtSymbolPrice(t.symbol,t.entry,t.price_precision)],[closed?'CLOSE PRICE':'MARK PRICE',fmtSymbolPrice(t.symbol,exit,t.price_precision)],[t.exchange_executions?'TARGET POSITION VALUE':'TRADE AMOUNT','$'+fmt(notional)],[t.exchange_executions?'REFERENCE QTY':'QUANTITY',fmt(qty)],['LEVERAGE',t.exchange_executions&&t.use_max_leverage?'MAX / VENUE':leverage+'x'],['MARGIN',t.exchange_executions?'PER EXCHANGE':'$'+fmt(margin)+' USDT']];
+  txt(t.exchange_executions?'ESTIMATED EXCHANGE PNL':(closed?'REALIZED PNL':'TOTAL PNL'),112,390,18,'#8798b5','700');txt((positive?'+':'-')+'$'+fmt(Math.abs(pnl)),112,475,66,positive?green:red,'800');
+  ctx.textAlign='right';txt(t.exchange_executions?'EST. PNL %':'PNL %',788,390,18,'#8798b5','700');txt((pnl>=0?'+':'')+fmt(pnlPct)+'%',788,475,42,positive?green:red,'800');ctx.textAlign='left';
     for(let i=0;i<rows.length;i++){const col=i%2,row=Math.floor(i/2),x=112+col*340,yy=565+row*94;txt(rows[i][0],x,yy,15,'#8191ad','700');txt(rows[i][1],x,yy+42,24,'#edf3ff','700');}
  const openedStamp=t.created_at?new Date(t.created_at).toLocaleString():'—'; const closedStamp=t.closed_at?new Date(t.closed_at).toLocaleString():'—'; const stamp=closed?('Opened '+openedStamp+' · Closed '+closedStamp):('Opened '+openedStamp);
  ctx.strokeStyle='#25334a';ctx.beginPath();ctx.moveTo(112,925);ctx.lineTo(w-112,925);ctx.stroke();
- txt((t.hit||status)+'  ·  '+(t.margin_mode||'CROSS'),112,975,18,'#b6c4dc','600');txt(stamp||'Paper Trading',112,1018,15,'#8191ad');txt('SIMULATED PAPER TRADE · NOT AN EXCHANGE EXECUTION',112,1050,12,'#5d6e8c','600');
+ txt((t.hit||status)+'  ·  '+(t.margin_mode||'CROSS'),112,975,18,'#b6c4dc','600');txt(stamp||'Paper Trading',112,1018,15,'#8191ad');txt(t.exchange_executions?'EXCHANGE EXECUTION · ESTIMATED PNL':'SIMULATED PAPER TRADE · NOT AN EXCHANGE EXECUTION',112,1050,12,'#5d6e8c','600');
 }
 function shareFileName(){const t=window._sharingTrade||{};return (t.symbol||'trade')+'-'+(t.status||'trade').toLowerCase()+'.png';}
-function shareSummary(){const t=window._sharingTrade||{},closed=t.status==='CLOSED',pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0)),exit=closed?(Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);return (t.symbol||'Trade')+' '+(t.side||'')+' · '+(closed?'Closed':'Running')+' · Entry '+fmtPrice(t.entry)+' · '+(closed?'Close ':'Mark ')+fmtPrice(exit)+' · PnL '+(pnl>=0?'+':'-')+'$'+fmt(Math.abs(pnl))+' · Paper trade';}
+function shareSummary(){const t=window._sharingTrade||{},closed=t.status==='CLOSED',pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0)),exit=closed?(Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);return (t.symbol||'Trade')+' '+(t.side||'')+' · '+(closed?'Closed':'Running')+' · Entry '+fmtPrice(t.entry)+' · '+(closed?'Close ':'Mark ')+fmtPrice(exit)+' · PnL '+(pnl>=0?'+':'-')+'$'+fmt(Math.abs(pnl))+(t.exchange_executions?' · Exchange estimate':' · Paper trade');}
 function shareCardBlob(){return new Promise(resolve=>shareCanvas.toBlob(resolve,'image/png'));}
 async function saveShareCard(){const blob=await shareCardBlob();if(!blob){toast('Could not create image');return;}const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=shareFileName();a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
 
 
 async function cancelPending(id){if(!confirm('Cancel pending limit order?'))return;const d=await(await fetch('/api/trades/'+id,{method:'DELETE'})).json();if(d.ok){toast('Limit order canceled');loadTrades();}else toast(d.error||'Cancel failed');}
+async function reconcileProtection(id){if(!confirm('Reconcile/cancel tracked protection orders on the closed exchange position?'))return;const r=await fetch('/api/trades/'+id+'/reconcile-protection',{method:'POST'});const d=await r.json();toast(d.ok?'Protection orders reconciled':(d.error||'Reconciliation failed'));loadTrades();}
 async function cancelAllPending(event){if(event){event.preventDefault();event.stopPropagation();}if(!confirm('Cancel ALL pending orders? Running positions will not be affected.'))return;try{const r=await fetch('/api/trades/pending',{method:'DELETE'}),d=await r.json();if(r.ok&&d.ok){toast(d.canceled+' pending orders canceled');loadTrades();}else toast(d.error||'Bulk cancel failed');}catch(e){toast('Bulk cancel failed: '+(e.message||'network error'));}}
-async function closeTrade(id){if(!confirm('Close trade?'))return;const d=await(await fetch('/api/trades/'+id+'/close',{method:'POST'})).json();if(d.ok){toast('Closed');speak('Trade closed');setAcc(d.account);alertBar.style.display='none';loadTrades();loadSignals();}}
+async function closeTrade(id){if(!confirm('Close trade?'))return;const d=await(await fetch('/api/trades/'+id+'/close',{method:'POST'})).json();if(d.ok){toast('Closed');speak('Trade closed');setAcc(d.account);alertBar.style.display='none';loadTrades();loadSignals();}else toast(d.error||'Exchange close failed');}
 async function applySuggestedTrail(id,activationPct,callbackPct){const t=(window._tradeCache||{})[String(id)]||{};const entry=Number(t.entry)||0;if(!(entry>0))return;const act=entry*(String(t.side).toUpperCase()==='LONG'?1+activationPct/100:1-activationPct/100);try{const r=await fetch('/api/trades/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({callback_rate:callbackPct,trailing_activation_price:act,profit_lock_enabled:true,profit_activation_pct:activationPct,profit_callback_pct:callbackPct})}),d=await r.json();if(r.ok&&d.ok){toast('Suggested trailing protection applied');loadTrades();}else toast(d.error||'Could not apply trailing');}catch(e){toast('Could not apply trailing');}}
 function trailPrompt(id,cur,activation){manageTradeId.value=id;manageTitle.textContent='Trailing Stop';manageLevelsFields.style.display='none';manageTrailFields.style.display='block';manageTrailActivation.value=activation||'';manageTrailRate.value=cur||1;manageBg.style.display='flex';}
 function closeManage(){manageBg.style.display='none';}

@@ -1,0 +1,606 @@
+"""Per-exchange USDT perpetual execution with isolated failures and strict preflight.
+
+No secrets are returned or persisted. Every exchange is handled independently.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _symbol_for_market(client: Any, raw_symbol: str) -> tuple[str, dict]:
+    base = str(raw_symbol or "").upper().replace("/", "").replace(":USDT", "")
+    if base.endswith("USDT"):
+        base = base[:-4]
+    candidates = [
+        m for m in client.markets.values()
+        if m.get("swap") and m.get("quote") == "USDT" and m.get("settle") == "USDT"
+        and str(m.get("base") or "").upper() == base and m.get("active") is not False
+    ]
+    if not candidates:
+        raise ValueError(f"No active USDT perpetual market for {raw_symbol}")
+    market = candidates[0]
+    return market["symbol"], market
+
+
+def _max_tier_leverage(client: Any, symbol: str, market: dict, notional_usd: float | None = None) -> float:
+    tiers_fn = getattr(client, "fetch_leverage_tiers", None)
+    if callable(tiers_fn):
+        try:
+            tiers = tiers_fn([symbol])
+            rows = tiers.get(symbol) if isinstance(tiers, dict) else None
+            if rows:
+                parsed = []
+                for tier in rows:
+                    if not isinstance(tier, dict):
+                        continue
+                    leverage = float(tier.get("maxLeverage") or 0)
+                    if leverage <= 0:
+                        continue
+                    minimum = float(tier.get("minNotional") or 0)
+                    maximum_raw = tier.get("maxNotional")
+                    maximum = float(maximum_raw) if maximum_raw not in (None, "") else float("inf")
+                    parsed.append((minimum, maximum, leverage))
+                if notional_usd is not None:
+                    matching = [lev for minimum, maximum, lev in parsed
+                                if minimum <= float(notional_usd) <= maximum]
+                    if matching:
+                        return max(matching)
+                    if parsed:
+                        raise RuntimeError("NOTIONAL_OUTSIDE_EXCHANGE_LEVERAGE_TIERS")
+                elif parsed:
+                    return max(x[2] for x in parsed)
+        except RuntimeError as exc:
+            if str(exc) == "NOTIONAL_OUTSIDE_EXCHANGE_LEVERAGE_TIERS":
+                raise
+        except Exception:
+            # Some CCXT adapters do not implement leverage-tier endpoints; use
+            # the exchange's contract metadata instead, never a global default.
+            pass
+    info = market.get("info") or {}
+    for key in ("maxLever", "maxLeverage", "max_leverage"):
+        try:
+            value = float(info.get(key) or 0)
+            if value > 0:
+                return value
+        except (TypeError, ValueError):
+            pass
+    limits = market.get("limits") or {}
+    try:
+        value = float(((limits.get("leverage") or {}).get("max")) or 0)
+        if value > 0:
+            return value
+    except (TypeError, ValueError):
+        pass
+    raise RuntimeError("LEVERAGE_TIERS_UNAVAILABLE")
+
+
+def _free_usdt(client: Any, exchange_id: str) -> float:
+    balance = client.fetch_balance({"productType": "USDT-FUTURES"}) if exchange_id == "bitget" else client.fetch_balance()
+    free = (balance.get("free") or {}).get("USDT")
+    if free is None:
+        raise RuntimeError("USDT_FREE_BALANCE_UNAVAILABLE")
+    return float(free or 0)
+
+
+def _position_params(exchange_id: str, side: str, margin_mode: str) -> dict:
+    if exchange_id == "bybit":
+        return {"positionIdx": 1 if side == "LONG" else 2}
+    if exchange_id == "binance":
+        return {"positionSide": side}
+    if exchange_id == "bitget":
+        return {
+            "marginMode": "isolated" if margin_mode == "ISOLATED" else "cross",
+            "holdSide": side.lower(),
+            "tradeSide": "open",
+        }
+    return {}
+
+
+def execute_entry(
+    *,
+    exchange_ids: list[str],
+    mode: str,
+    symbol: str,
+    side: str,
+    order_type: str,
+    price: float,
+    notional_usd: float,
+    requested_leverage: int,
+    margin_mode: str,
+    stop_loss: float,
+    take_profit: float | None,
+    use_max_leverage: bool = False,
+    client_factory: Callable[[str, str], Any] | None = None,
+) -> dict:
+    """Broadcast one target notional to enabled exchanges; no silent downsizing."""
+    if mode not in ("demo", "live"):
+        raise ValueError("Invalid exchange mode")
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    results = {}
+    for exchange_id in exchange_ids:
+        row = {
+            "exchange": exchange_id, "mode": mode, "status": "REJECTED",
+            "reason": None, "order_id": None, "symbol": None,
+            "requested_notional": round(float(notional_usd), 8),
+            "actual_notional": None, "amount": None, "leverage": None,
+            "margin_required": None, "stop_loss": float(stop_loss),
+            "take_profit": float(take_profit) if take_profit is not None else None,
+            "created_at": _now(),
+        }
+        client = None
+        try:
+            client = client_factory(exchange_id, mode)
+            client.load_markets()
+            market_symbol, market = _symbol_for_market(client, symbol)
+            row["symbol"] = market_symbol
+            max_leverage = _max_tier_leverage(client, market_symbol, market, float(notional_usd))
+            leverage = int(max_leverage) if use_max_leverage else int(requested_leverage)
+            row["max_leverage"] = max_leverage
+            row["use_max_leverage"] = bool(use_max_leverage)
+            if leverage < 1 or leverage > max_leverage:
+                raise RuntimeError(f"LEVERAGE_EXCEEDS_EXCHANGE_TIER (max {max_leverage:g}x)")
+            if not callable(getattr(client, "set_leverage", None)):
+                raise RuntimeError("SET_LEVERAGE_UNSUPPORTED")
+            if not callable(getattr(client, "feature_value", None)):
+                raise RuntimeError("ORDER_FEATURE_DISCOVERY_UNAVAILABLE")
+            sl_supported = client.feature_value(market_symbol, "createOrder", "stopLoss")
+            tp_supported = client.feature_value(market_symbol, "createOrder", "takeProfit")
+            if not sl_supported or (take_profit is not None and not tp_supported):
+                raise RuntimeError("NATIVE_ATTACHED_PROTECTION_UNSUPPORTED")
+            free = _free_usdt(client, exchange_id)
+            margin_required = float(notional_usd) / leverage
+            fee_reserve = float(notional_usd) * 0.001
+            required = margin_required + fee_reserve
+            row.update({"leverage": leverage, "margin_required": round(margin_required, 8), "available_usdt": round(free, 8)})
+            if free + 1e-9 < required:
+                raise RuntimeError(f"INSUFFICIENT_EXCHANGE_BALANCE (need {required:.4f} USDT; available {free:.4f} USDT)")
+            contract_size = float(market.get("contractSize") or 1)
+            raw_amount = (float(notional_usd) / float(price)) / contract_size
+            amount = float(client.amount_to_precision(market_symbol, raw_amount))
+            if amount <= 0:
+                raise RuntimeError("ORDER_AMOUNT_ROUNDED_TO_ZERO")
+            limits = market.get("limits") or {}
+            amount_limits = limits.get("amount") or {}
+            cost_limits = limits.get("cost") or {}
+            min_amount, max_amount = amount_limits.get("min"), amount_limits.get("max")
+            min_cost, max_cost = cost_limits.get("min"), cost_limits.get("max")
+            if min_amount is not None and amount < float(min_amount):
+                raise RuntimeError(f"BELOW_MINIMUM_AMOUNT ({min_amount})")
+            if max_amount is not None and amount > float(max_amount):
+                raise RuntimeError(f"ABOVE_MAXIMUM_AMOUNT ({max_amount})")
+            actual_notional = amount * contract_size * float(price)
+            if min_cost is not None and actual_notional < float(min_cost):
+                raise RuntimeError(f"BELOW_MINIMUM_NOTIONAL ({min_cost} USDT)")
+            if max_cost is not None and actual_notional > float(max_cost):
+                raise RuntimeError(f"ABOVE_MAXIMUM_NOTIONAL ({max_cost} USDT)")
+            try:
+                client.set_margin_mode("isolated" if margin_mode == "ISOLATED" else "cross", market_symbol)
+            except Exception as exc:
+                msg = str(exc).lower()
+                if not any(x in msg for x in ("no need to change", "same margin mode", "margin mode is the same")):
+                    raise
+            try:
+                client.set_position_mode(True, market_symbol)
+            except Exception as exc:
+                msg = str(exc).lower()
+                if not any(x in msg for x in ("not modified", "no need to change", "same position mode", "already")):
+                    raise RuntimeError(f"POSITION_MODE_SET_FAILED: {str(exc)[:160]}")
+            leverage_params = {"holdSide": side.lower()} if exchange_id == "bitget" and margin_mode == "ISOLATED" else {}
+            client.set_leverage(leverage, market_symbol, leverage_params)
+            params = _position_params(exchange_id, side, margin_mode)
+            params["stopLoss"] = {"triggerPrice": client.price_to_precision(market_symbol, float(stop_loss))}
+            if take_profit is not None:
+                params["takeProfit"] = {"triggerPrice": client.price_to_precision(market_symbol, float(take_profit))}
+            order_side = "buy" if side == "LONG" else "sell"
+            kind = "market" if order_type == "MARKET" else "limit"
+            order_price = None if kind == "market" else client.price_to_precision(market_symbol, float(price))
+            order = client.create_order(market_symbol, kind, order_side, amount, order_price, params)
+            order_id = str(order.get("id") or "")
+            if not order_id:
+                raise RuntimeError("EXCHANGE_RETURNED_NO_ORDER_ID")
+            status = str(order.get("status") or "").lower()
+            filled = float(order.get("filled") or 0)
+            if kind == "market" and status not in ("closed", "filled") and filled <= 0:
+                # Confirm once from the venue before treating the order as failed.
+                fetched = client.fetch_order(order_id, market_symbol)
+                status = str(fetched.get("status") or "").lower()
+                filled = float(fetched.get("filled") or 0)
+                order = fetched
+            average_price = order.get("average") or order.get("price") or price
+            filled_notional = filled * contract_size * float(average_price) if filled > 0 else 0.0
+            row.update({
+                "order_id": order_id, "amount": amount,
+                "actual_notional": round(actual_notional, 8),
+                "filled_amount": round(filled, 12),
+                "filled_notional": round(filled_notional, 8),
+                "average_price": average_price,
+                "status": "OPEN" if status in ("closed", "filled") else "PENDING",
+                "exchange_status": status or "unknown",
+                "updated_at": _now(),
+            })
+        except Exception as exc:
+            row["status"] = "REJECTED"
+            row["reason"] = str(exc)[:240]
+            row["updated_at"] = _now()
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+        results[exchange_id] = row
+    return {"mode": mode, "results": results, "success_count": sum(1 for x in results.values() if x["status"] in ("OPEN", "PENDING"))}
+
+
+def _cancel_order_if_open(client: Any, order_id: str, symbol: str) -> bool:
+    try:
+        client.cancel_order(order_id, symbol)
+        return True
+    except Exception:
+        try:
+            order = client.fetch_order(order_id, symbol)
+            status = str(order.get("status") or "").lower()
+            if status in ("closed", "filled", "canceled", "cancelled", "expired", "rejected"):
+                return True
+        except Exception:
+            pass
+        return False
+
+
+def cancel_entry_order(*, exchange_id: str, mode: str, symbol: str, order_id: str, client_factory=None) -> dict:
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    client = client_factory(exchange_id, mode)
+    try:
+        client.load_markets()
+        market_symbol, market = _symbol_for_market(client, symbol)
+        cancel_result = {}
+        try:
+            cancel_result = client.cancel_order(order_id, market_symbol) or {}
+        except Exception:
+            # The order may have filled just before the cancel request.
+            pass
+        try:
+            order = client.fetch_order(order_id, market_symbol)
+        except Exception:
+            if str(cancel_result.get("status") or "").lower() in ("canceled", "cancelled"):
+                return {"status": "CANCELED", "order_id": order_id, "exchange_status": cancel_result.get("status")}
+            raise
+        exchange_status = str(order.get("status") or cancel_result.get("status") or "").lower()
+        filled = float(order.get("filled") or 0)
+        average = order.get("average") or order.get("price")
+        contract_size = float(market.get("contractSize") or 1)
+        filled_notional = filled * contract_size * float(average) if filled > 0 and average else 0.0
+        if filled > 0 or exchange_status in ("closed", "filled"):
+            mapped = "OPEN"
+        elif exchange_status in ("canceled", "cancelled", "expired", "rejected"):
+            mapped = "CANCELED"
+        else:
+            mapped = "PENDING"
+        return {"status": mapped, "order_id": order_id, "exchange_status": exchange_status,
+                "filled_amount": filled, "filled_notional": round(filled_notional, 8),
+                "average_price": average, "updated_at": _now()}
+    finally:
+        try: client.close()
+        except Exception: pass
+
+def execute_reduce(
+    *,
+    execution: dict,
+    exchange_id: str,
+    mode: str,
+    side: str,
+    fraction: float = 1.0,
+    client_factory=None,
+) -> dict:
+    """Reduce or close the exchange's actual hedge-side position, never the paper qty."""
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    client = client_factory(exchange_id, mode)
+    try:
+        client.load_markets()
+        market_symbol, market = _symbol_for_market(client, execution.get("symbol") or execution.get("requested_symbol") or "")
+        positions = client.fetch_positions([market_symbol])
+        wanted = str(side).upper()
+        position = next((p for p in positions or [] if str(p.get("symbol")) == market_symbol and str(p.get("side") or "").upper() == wanted and float(p.get("contracts") or 0) > 0), None)
+        if not position:
+            raise RuntimeError("EXCHANGE_POSITION_NOT_FOUND")
+        contracts = float(position.get("contracts") or 0)
+        amount = float(client.amount_to_precision(market_symbol, contracts * max(0.0, min(float(fraction), 1.0))))
+        if amount <= 0:
+            raise RuntimeError("CLOSE_AMOUNT_ROUNDED_TO_ZERO")
+        params = _position_params(exchange_id, wanted, "CROSS")
+        if exchange_id == "bitget":
+            params["tradeSide"] = "close"
+        elif exchange_id == "bybit":
+            params["reduceOnly"] = True
+        # Binance hedge mode rejects reduceOnly; positionSide makes this close-side unambiguous.
+        order = client.create_order(market_symbol, "market", "sell" if wanted == "LONG" else "buy", amount, None, params)
+        order_id = str(order.get("id") or "")
+        if not order_id:
+            raise RuntimeError("EXCHANGE_RETURNED_NO_CLOSE_ORDER_ID")
+        status = str(order.get("status") or "").lower()
+        filled = float(order.get("filled") or 0)
+        if status not in ("closed", "filled") and filled <= 0:
+            order = client.fetch_order(order_id, market_symbol)
+            status = str(order.get("status") or "").lower()
+            filled = float(order.get("filled") or 0)
+        if filled <= 0 and status not in ("closed", "filled"):
+            raise RuntimeError("CLOSE_ORDER_NOT_CONFIRMED")
+        remaining_positions = client.fetch_positions([market_symbol])
+        remaining_position = next((p for p in remaining_positions or []
+                                   if str(p.get("symbol")) == market_symbol
+                                   and str(p.get("side") or "").upper() == wanted
+                                   and float(p.get("contracts") or 0) > 0), None)
+        remaining_amount = float(remaining_position.get("contracts") or 0) if remaining_position else 0.0
+        close_confirmed = remaining_amount <= max(1e-12, contracts * 1e-8)
+        closed_amount = max(0.0, contracts - remaining_amount)
+        close_price = order.get("average") or order.get("price")
+        entry_price = position.get("entryPrice") or position.get("average") or position.get("entryPrice")
+        estimated_pnl = None
+        if close_price is not None and entry_price is not None:
+            base_closed = closed_amount * float(market.get("contractSize") or 1)
+            estimated_pnl = ((float(close_price) - float(entry_price)) if wanted == "LONG"
+                             else (float(entry_price) - float(close_price))) * base_closed
+        stale_protection_orders = list(execution.get("stale_protection_order_ids") or [])
+        if close_confirmed:
+            protection_ids = [execution.get("stop_order_id"), execution.get("take_profit_order_id")]
+            protection_ids.extend(stale_protection_orders)
+            stale_protection_orders = []
+            for protection_id in protection_ids:
+                if protection_id and not _cancel_order_if_open(client, str(protection_id), market_symbol):
+                    stale_protection_orders.append(str(protection_id))
+        return {"status": "CLOSED" if close_confirmed else "PARTIALLY_CLOSED",
+                "close_order_id": order_id, "closed_amount": closed_amount,
+                "remaining_amount": remaining_amount, "average_price": close_price,
+                "estimated_realized_pnl": round(estimated_pnl, 8) if estimated_pnl is not None else None,
+                "stale_protection_orders": stale_protection_orders,
+                "exchange_status": status, "updated_at": _now()}
+    finally:
+        try: client.close()
+        except Exception: pass
+
+
+def update_position_stop(
+    *, execution: dict, exchange_id: str, mode: str, side: str,
+    stop_loss: float, client_factory=None,
+) -> dict:
+    """Create a verified reduce-only stop trigger; never mutate local SL alone."""
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    client = client_factory(exchange_id, mode)
+    try:
+        client.load_markets()
+        market_symbol, market = _symbol_for_market(client, execution.get("symbol") or execution.get("requested_symbol") or "")
+        positions = client.fetch_positions([market_symbol])
+        wanted = str(side).upper()
+        position = next((p for p in positions or [] if str(p.get("symbol")) == market_symbol and str(p.get("side") or "").upper() == wanted and float(p.get("contracts") or 0) > 0), None)
+        if not position:
+            raise RuntimeError("EXCHANGE_POSITION_NOT_FOUND")
+        if not callable(getattr(client, "feature_value", None)) or not client.feature_value(market_symbol, "createOrder", "stopLossPrice"):
+            raise RuntimeError("EXCHANGE_STOP_UPDATE_UNSUPPORTED")
+        amount = float(client.amount_to_precision(market_symbol, float(position.get("contracts") or 0)))
+        params = _position_params(exchange_id, wanted, "CROSS")
+        params["stopLossPrice"] = client.price_to_precision(market_symbol, float(stop_loss))
+        if exchange_id == "bitget":
+            params["tradeSide"] = "close"
+        elif exchange_id == "bybit":
+            params["reduceOnly"] = True
+        previous_id = execution.get("stop_order_id")
+        order = client.create_order(market_symbol, "market", "sell" if wanted == "LONG" else "buy", amount, None, params)
+        order_id = str(order.get("id") or "")
+        if not order_id:
+            raise RuntimeError("EXCHANGE_RETURNED_NO_STOP_ORDER_ID")
+        stale = list(execution.get("stale_protection_order_ids") or [])
+        if previous_id and not _cancel_order_if_open(client, str(previous_id), market_symbol):
+            stale.append(str(previous_id))
+        return {"stop_order_id": order_id, "stale_protection_order_ids": stale,
+                "stop_loss": float(stop_loss), "updated_at": _now()}
+    finally:
+        try: client.close()
+        except Exception: pass
+
+def fetch_entry_status(*, execution: dict, exchange_id: str, mode: str, client_factory=None) -> dict:
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    client = client_factory(exchange_id, mode)
+    try:
+        client.load_markets()
+        symbol = execution.get("symbol") or execution.get("requested_symbol") or ""
+        market_symbol, _ = _symbol_for_market(client, symbol)
+        order = client.fetch_order(execution["order_id"], market_symbol)
+        status = str(order.get("status") or "").lower()
+        filled = float(order.get("filled") or 0)
+        market = client.market(market_symbol)
+        contract_size = float(market.get("contractSize") or 1)
+        average_price = order.get("average") or order.get("price")
+        remainder_canceled = False
+        if filled > 0 and status in ("open", "new"):
+            # Preserve the confirmed partial position; cancel any unfilled remainder.
+            client.cancel_order(execution["order_id"], market_symbol)
+            remainder_canceled = True
+        mapped = "OPEN" if filled > 0 or status in ("closed", "filled") else (
+            "CANCELED" if status in ("canceled", "cancelled", "expired", "rejected") else "PENDING")
+        filled_notional = filled * contract_size * float(average_price) if filled > 0 and average_price else 0.0
+        return {"status": mapped, "exchange_status": status, "filled_amount": filled,
+                "filled_notional": round(filled_notional, 8), "average_price": average_price,
+                "unfilled_remainder_canceled": remainder_canceled, "updated_at": _now()}
+    finally:
+        try: client.close()
+        except Exception: pass
+
+
+def fetch_position_state(*, execution: dict, exchange_id: str, mode: str, side: str, client_factory=None) -> dict:
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    client = client_factory(exchange_id, mode)
+    try:
+        client.load_markets()
+        market_symbol, _ = _symbol_for_market(client, execution.get("symbol") or execution.get("requested_symbol") or "")
+        positions = client.fetch_positions([market_symbol])
+        wanted = str(side).upper()
+        match = next((p for p in positions or [] if str(p.get("symbol")) == market_symbol
+                      and str(p.get("side") or "").upper() == wanted
+                      and float(p.get("contracts") or 0) > 0), None)
+        info = (match.get("info") or {}) if match else {}
+        return {"found": bool(match), "contracts": float(match.get("contracts") or 0) if match else 0.0,
+                "entry_price": match.get("entryPrice") if match else None,
+                "mark_price": match.get("markPrice") if match else None,
+                "leverage": match.get("leverage") if match else None,
+                "liquidation_price": match.get("liquidationPrice") if match else None,
+                "unrealized_pnl": match.get("unrealizedPnl") if match else None,
+                "stop_loss": (match.get("stopLossPrice") or match.get("stopLoss") or info.get("stopLossPrice") or info.get("stopLoss") or info.get("stopLossTriggerPrice")) if match else None,
+                "take_profit": (match.get("takeProfitPrice") or match.get("takeProfit") or info.get("takeProfitPrice") or info.get("takeProfit") or info.get("stopSurplusPrice")) if match else None}
+    finally:
+        try: client.close()
+        except Exception: pass
+
+def update_position_take_profit(
+    *, execution: dict, exchange_id: str, mode: str, side: str,
+    take_profit: float, client_factory=None,
+) -> dict:
+    """Create a reduce-only take-profit trigger for the current actual position."""
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    client = client_factory(exchange_id, mode)
+    try:
+        client.load_markets()
+        market_symbol, _ = _symbol_for_market(client, execution.get("symbol") or execution.get("requested_symbol") or "")
+        positions = client.fetch_positions([market_symbol])
+        wanted = str(side).upper()
+        position = next((p for p in positions or [] if str(p.get("symbol")) == market_symbol
+                         and str(p.get("side") or "").upper() == wanted
+                         and float(p.get("contracts") or 0) > 0), None)
+        if not position:
+            raise RuntimeError("EXCHANGE_POSITION_NOT_FOUND")
+        if not callable(getattr(client, "feature_value", None)) or not client.feature_value(market_symbol, "createOrder", "takeProfitPrice"):
+            raise RuntimeError("EXCHANGE_TAKE_PROFIT_UPDATE_UNSUPPORTED")
+        amount = float(client.amount_to_precision(market_symbol, float(position.get("contracts") or 0)))
+        params = _position_params(exchange_id, wanted, "CROSS")
+        params["takeProfitPrice"] = client.price_to_precision(market_symbol, float(take_profit))
+        if exchange_id == "bitget":
+            params["tradeSide"] = "close"
+        elif exchange_id == "bybit":
+            params["reduceOnly"] = True
+        previous_id = execution.get("take_profit_order_id")
+        order = client.create_order(market_symbol, "market", "sell" if wanted == "LONG" else "buy", amount, None, params)
+        order_id = str(order.get("id") or "")
+        if not order_id:
+            raise RuntimeError("EXCHANGE_RETURNED_NO_TP_ORDER_ID")
+        stale = list(execution.get("stale_protection_order_ids") or [])
+        if previous_id and not _cancel_order_if_open(client, str(previous_id), market_symbol):
+            stale.append(str(previous_id))
+        return {"take_profit_order_id": order_id, "stale_protection_order_ids": stale,
+                "take_profit": float(take_profit), "updated_at": _now()}
+    finally:
+        try: client.close()
+        except Exception: pass
+
+def preflight_entry(
+    *, exchange_ids: list[str], mode: str, symbol: str, side: str,
+    price: float, notional_usd: float, requested_leverage: int,
+    use_max_leverage: bool = False,
+    margin_mode: str = "CROSS", stop_loss: float | None = None,
+    take_profit: float | None = None, client_factory=None,
+) -> dict:
+    """Read-only exchange readiness check. Does not set leverage or submit/cancel orders."""
+    if mode not in ("demo", "live"):
+        raise ValueError("Invalid exchange mode")
+    if float(price) <= 0 or float(notional_usd) <= 0 or int(requested_leverage) < 1:
+        raise ValueError("Invalid preflight price, notional or leverage")
+    normalized_side = str(side).upper()
+    if normalized_side not in ("LONG", "SHORT") or stop_loss is None or float(stop_loss) <= 0:
+        raise ValueError("A valid LONG/SHORT side and Stop Loss are required")
+    if (normalized_side == "LONG" and float(stop_loss) >= float(price)) or (normalized_side == "SHORT" and float(stop_loss) <= float(price)):
+        raise ValueError("Stop Loss must be on the protective side of the reference price")
+    if take_profit is not None and ((normalized_side == "LONG" and float(take_profit) <= float(price)) or (normalized_side == "SHORT" and float(take_profit) >= float(price))):
+        raise ValueError("TP2 must be on the profitable side of the reference price")
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    results = {}
+    for exchange_id in exchange_ids:
+        row = {"exchange": exchange_id, "mode": mode, "status": "REJECTED",
+               "requested_notional": round(float(notional_usd), 8)}
+        client = None
+        try:
+            client = client_factory(exchange_id, mode)
+            client.load_markets()
+            market_symbol, market = _symbol_for_market(client, symbol)
+            max_leverage = _max_tier_leverage(client, market_symbol, market, float(notional_usd))
+            leverage = int(max_leverage) if use_max_leverage else int(requested_leverage)
+            row.update({"symbol": market_symbol, "max_leverage": max_leverage,
+                        "requested_leverage": int(requested_leverage),
+                        "leverage": leverage, "use_max_leverage": bool(use_max_leverage)})
+            if leverage < 1 or leverage > max_leverage:
+                raise RuntimeError(f"LEVERAGE_EXCEEDS_EXCHANGE_TIER (max {max_leverage:g}x)")
+            if not callable(getattr(client, "feature_value", None)) or not client.feature_value(market_symbol, "createOrder", "stopLoss"):
+                raise RuntimeError("NATIVE_ATTACHED_STOP_LOSS_UNSUPPORTED")
+            if take_profit is not None and not client.feature_value(market_symbol, "createOrder", "takeProfit"):
+                raise RuntimeError("NATIVE_ATTACHED_TAKE_PROFIT_UNSUPPORTED")
+            free = _free_usdt(client, exchange_id)
+            required = float(notional_usd) / leverage + float(notional_usd) * 0.001
+            row.update({"available_usdt": round(free, 8), "margin_required": round(float(notional_usd) / leverage, 8),
+                        "required_with_fee_reserve": round(required, 8)})
+            if free + 1e-9 < required:
+                raise RuntimeError(f"INSUFFICIENT_EXCHANGE_BALANCE (need {required:.4f} USDT; available {free:.4f} USDT)")
+            contract_size = float(market.get("contractSize") or 1)
+            amount = float(client.amount_to_precision(market_symbol, (float(notional_usd) / float(price)) / contract_size))
+            limits = market.get("limits") or {}
+            amount_limits = limits.get("amount") or {}
+            cost_limits = limits.get("cost") or {}
+            min_amount, max_amount = amount_limits.get("min"), amount_limits.get("max")
+            min_cost, max_cost = cost_limits.get("min"), cost_limits.get("max")
+            actual_notional = amount * contract_size * float(price)
+            if amount <= 0 or (min_amount is not None and amount < float(min_amount)):
+                raise RuntimeError(f"BELOW_MINIMUM_AMOUNT ({min_amount})")
+            if max_amount is not None and amount > float(max_amount):
+                raise RuntimeError(f"ABOVE_MAXIMUM_AMOUNT ({max_amount})")
+            if min_cost is not None and actual_notional < float(min_cost):
+                raise RuntimeError(f"BELOW_MINIMUM_NOTIONAL ({min_cost} USDT)")
+            if max_cost is not None and actual_notional > float(max_cost):
+                raise RuntimeError(f"ABOVE_MAXIMUM_NOTIONAL ({max_cost} USDT)")
+            row.update({"status": "READY", "amount": amount, "order_notional": round(actual_notional, 8),
+                        "contract_size": contract_size, "protection": "NATIVE_STOP" + ("_AND_TP2" if take_profit is not None else "")})
+        except Exception as exc:
+            row["reason"] = str(exc)[:240]
+        finally:
+            if client is not None:
+                try: client.close()
+                except Exception: pass
+        results[exchange_id] = row
+    return {"mode": mode, "results": results,
+            "ready_count": sum(1 for x in results.values() if x["status"] == "READY")}
+
+def cancel_protection_orders(*, execution: dict, exchange_id: str, mode: str, client_factory=None) -> dict:
+    """Cancel tracked conditional protection orders for an already-closed position."""
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    client = client_factory(exchange_id, mode)
+    try:
+        client.load_markets()
+        market_symbol, _ = _symbol_for_market(client, execution.get("symbol") or "")
+        ids = [execution.get("stop_order_id"), execution.get("take_profit_order_id")]
+        ids.extend(execution.get("stale_protection_order_ids") or [])
+        stale = []
+        for order_id in dict.fromkeys(str(x) for x in ids if x):
+            if not _cancel_order_if_open(client, order_id, market_symbol):
+                stale.append(order_id)
+        return {"stale_protection_order_ids": stale, "updated_at": _now()}
+    finally:
+        try: client.close()
+        except Exception: pass

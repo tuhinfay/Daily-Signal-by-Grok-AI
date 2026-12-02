@@ -1,0 +1,306 @@
+from scanner.execution_manager import execute_entry, execute_reduce, cancel_entry_order, fetch_entry_status, fetch_position_state
+
+
+class FakeExchange:
+    def __init__(self, free=1000, max_leverage=50, contract_size=1, protection=True):
+        self.markets = {}
+        self.free = free
+        self.max_leverage = max_leverage
+        self.contract_size = contract_size
+        self.protection = protection
+        self.leverage_set = None
+        self.order_status = "open"
+        self.fail_cancel = False
+        self.cancelled = []
+        self.created = []
+        self.closed = False
+        self.positions = [{"symbol": "BTC/USDT:USDT", "side": "LONG", "contracts": 1.25,
+                           "entryPrice": 100, "markPrice": 101, "leverage": 10}]
+
+    def load_markets(self):
+        self.markets = {
+            "BTC/USDT:USDT": {
+                "symbol": "BTC/USDT:USDT", "base": "BTC", "quote": "USDT",
+                "settle": "USDT", "swap": True, "active": True,
+                "contractSize": self.contract_size,
+                "precision": {"amount": 3},
+                "limits": {"amount": {"min": 0.001}, "cost": {"min": 5}},
+                "info": {},
+            }
+        }
+        return self.markets
+
+    def market(self, symbol):
+        return self.markets[symbol]
+
+    def fetch_leverage_tiers(self, symbols):
+        return {symbols[0]: getattr(self, "tiers", [{"maxLeverage": self.max_leverage}])}
+
+    def feature_value(self, symbol, section, feature):
+        if feature in ("stopLoss", "stopLossPrice", "takeProfit", "takeProfitPrice"):
+            return self.protection
+        return None
+
+    def fetch_balance(self, params=None):
+        return {"free": {"USDT": self.free}}
+
+    def set_margin_mode(self, *args):
+        return {}
+
+    def set_position_mode(self, *args):
+        return {}
+
+    def set_leverage(self, leverage, *args):
+        self.leverage_set = leverage
+        return {}
+
+    def amount_to_precision(self, symbol, amount):
+        return f"{amount:.3f}"
+
+    def price_to_precision(self, symbol, price):
+        return f"{price:.2f}"
+
+    def create_order(self, symbol, kind, side, amount, price, params):
+        self.created.append((symbol, kind, side, amount, price, params))
+        if params.get("reduceOnly") or params.get("tradeSide") == "close":
+            for pos in self.positions:
+                if pos["symbol"] == symbol:
+                    pos["contracts"] = max(0, pos["contracts"] - amount)
+        return {"id": "demo-order-1", "status": "closed" if kind == "market" else "open",
+                "filled": amount if kind == "market" else 0, "average": price or 100}
+
+    def fetch_positions(self, symbols=None):
+        return self.positions
+
+    def fetch_order(self, order_id, symbol):
+        return {"id": order_id, "status": self.order_status, "filled": 0, "average": None}
+
+    def cancel_order(self, order_id, symbol):
+        if self.fail_cancel:
+            raise RuntimeError("cancel unavailable")
+        self.cancelled.append(order_id)
+        self.order_status = "canceled"
+        return {"id": order_id, "status": "canceled"}
+
+    def close(self):
+        self.closed = True
+
+
+def _run(clients, **overrides):
+    args = {
+        "exchange_ids": list(clients), "mode": "demo", "symbol": "BTCUSDT",
+        "side": "LONG", "order_type": "MARKET", "price": 100,
+        "notional_usd": 100, "requested_leverage": 10,
+        "margin_mode": "ISOLATED", "stop_loss": 95, "take_profit": 110,
+        "client_factory": lambda ex, mode: clients[ex],
+    }
+    args.update(overrides)
+    return execute_entry(**args)
+
+
+def test_broadcast_keeps_success_when_one_exchange_has_insufficient_balance():
+    ok = FakeExchange(free=100)
+    poor = FakeExchange(free=1)
+    result = _run({"bitget": ok, "bybit": poor})
+    assert result["success_count"] == 1
+    assert result["results"]["bitget"]["status"] == "OPEN"
+    assert result["results"]["bybit"]["status"] == "REJECTED"
+    assert "INSUFFICIENT_EXCHANGE_BALANCE" in result["results"]["bybit"]["reason"]
+    assert ok.created and not poor.created
+
+
+def test_requested_notional_is_not_silently_reduced():
+    client = FakeExchange(free=1)
+    result = _run({"bitget": client}, notional_usd=250)
+    row = result["results"]["bitget"]
+    assert row["status"] == "REJECTED"
+    assert row["requested_notional"] == 250
+    assert not client.created
+
+
+def test_exchange_leverage_tier_is_checked_before_order():
+    client = FakeExchange(max_leverage=5)
+    result = _run({"bitget": client}, requested_leverage=10)
+    assert result["results"]["bitget"]["status"] == "REJECTED"
+    assert "LEVERAGE_EXCEEDS_EXCHANGE_TIER" in result["results"]["bitget"]["reason"]
+    assert not client.created
+
+
+def test_missing_native_stop_protection_blocks_entry():
+    client = FakeExchange(protection=False)
+    result = _run({"bitget": client})
+    assert result["results"]["bitget"]["status"] == "REJECTED"
+    assert result["results"]["bitget"]["reason"] == "NATIVE_ATTACHED_PROTECTION_UNSUPPORTED"
+    assert not client.created
+
+
+def test_contract_size_and_amount_precision_are_exchange_specific():
+    client = FakeExchange(contract_size=0.01)
+    result = _run({"bitget": client})
+    row = result["results"]["bitget"]
+    assert row["status"] == "OPEN"
+    # $100 at $100 = 1 BTC, divided by 0.01 BTC per contract = 100 contracts.
+    assert client.created[0][3] == 100.0
+    assert row["requested_notional"] == 100
+
+from scanner.execution_manager import execute_reduce, cancel_entry_order, fetch_entry_status, fetch_position_state
+
+
+def test_reduce_closes_actual_exchange_contracts_not_local_target_qty():
+    client = FakeExchange()
+    result = execute_reduce(
+        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="bybit",
+        mode="demo", side="LONG", fraction=0.5,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["status"] == "PARTIALLY_CLOSED"
+    assert result["closed_amount"] == 0.625
+    assert result["remaining_amount"] == 0.625
+    assert client.created[0][2] == "sell"
+    assert client.created[0][5]["reduceOnly"] is True
+
+
+def test_pending_order_cancellation_uses_venue_order_id():
+    client = FakeExchange()
+    result = cancel_entry_order(
+        exchange_id="bitget", mode="demo", symbol="BTCUSDT",
+        order_id="demo-order-1", client_factory=lambda ex, mode: client,
+    )
+    assert result["status"] == "CANCELED"
+
+
+def test_pending_order_status_does_not_assume_local_price_fill():
+    client = FakeExchange()
+    result = fetch_entry_status(
+        execution={"symbol": "BTC/USDT:USDT", "order_id": "demo-order-1"},
+        exchange_id="bitget", mode="demo", client_factory=lambda ex, mode: client,
+    )
+    assert result["status"] == "PENDING"
+
+
+def test_position_state_reports_exchange_leverage_and_contracts():
+    client = FakeExchange()
+    result = fetch_position_state(
+        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="bitget",
+        mode="demo", side="LONG", client_factory=lambda ex, mode: client,
+    )
+    assert result["found"] is True
+    assert result["contracts"] == 1.25
+    assert result["leverage"] == 10
+
+from scanner.execution_manager import _max_tier_leverage, update_position_stop, update_position_take_profit, preflight_entry
+
+
+def test_exchange_metadata_fallback_when_ccxt_has_no_leverage_tier_endpoint():
+    class NoTierExchange(FakeExchange):
+        def fetch_leverage_tiers(self, symbols):
+            raise NotImplementedError("exchange adapter has no leverage tiers endpoint")
+    client = NoTierExchange()
+    client.load_markets()
+    market = client.market("BTC/USDT:USDT")
+    market["info"]["maxLeverage"] = "125"
+    assert _max_tier_leverage(client, "BTC/USDT:USDT", market) == 125
+
+
+def test_full_close_is_confirmed_from_remaining_exchange_position():
+    client = FakeExchange()
+    result = execute_reduce(
+        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="bybit",
+        mode="demo", side="LONG", fraction=1.0,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["status"] == "CLOSED"
+    assert result["remaining_amount"] == 0
+
+def test_exchange_stop_loss_tightening_uses_reduce_side_trigger():
+    client = FakeExchange()
+    result = update_position_stop(
+        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="bybit",
+        mode="demo", side="LONG", stop_loss=98,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["stop_loss"] == 98
+    assert client.created[0][2] == "sell"
+    assert float(client.created[0][5]["stopLossPrice"]) == 98
+    assert client.created[0][5]["reduceOnly"] is True
+
+
+def test_exchange_tp2_tightening_uses_native_trigger():
+    client = FakeExchange()
+    result = update_position_take_profit(
+        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="bybit",
+        mode="demo", side="LONG", take_profit=105,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["take_profit"] == 105
+    assert client.created[0][2] == "sell"
+    assert float(client.created[0][5]["takeProfitPrice"]) == 105
+    assert client.created[0][5]["reduceOnly"] is True
+
+def test_read_only_preflight_never_submits_orders():
+    client = FakeExchange(free=100)
+    result = preflight_entry(
+        exchange_ids=["bitget"], mode="demo", symbol="BTCUSDT", side="LONG",
+        price=100, notional_usd=100, requested_leverage=10,
+        margin_mode="ISOLATED", stop_loss=95, take_profit=110,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["ready_count"] == 1
+    assert result["results"]["bitget"]["status"] == "READY"
+    assert client.created == []
+
+def test_max_leverage_mode_uses_each_exchange_contract_tier():
+    client = FakeExchange(max_leverage=50, free=10)
+    result = _run({"bitget": client}, use_max_leverage=True, notional_usd=100)
+    row = result["results"]["bitget"]
+    assert row["status"] == "OPEN"
+    assert row["leverage"] == 50
+    assert client.leverage_set == 50
+    assert row["margin_required"] == 2
+
+
+def test_read_only_preflight_uses_exchange_max_leverage_without_order():
+    client = FakeExchange(max_leverage=50, free=10)
+    result = preflight_entry(
+        exchange_ids=["bitget"], mode="demo", symbol="BTCUSDT", side="LONG",
+        price=100, notional_usd=100, requested_leverage=10, use_max_leverage=True,
+        margin_mode="ISOLATED", stop_loss=95, take_profit=110,
+        client_factory=lambda ex, mode: client,
+    )
+    row = result["results"]["bitget"]
+    assert row["status"] == "READY"
+    assert row["leverage"] == 50
+    assert row["margin_required"] == 2
+    assert client.created == []
+
+def test_max_leverage_is_selected_from_notional_specific_tier():
+    client = FakeExchange()
+    client.load_markets()
+    client.tiers = [
+        {"minNotional": 0, "maxNotional": 1000, "maxLeverage": 100},
+        {"minNotional": 1000.01, "maxNotional": 100000, "maxLeverage": 20},
+    ]
+    assert _max_tier_leverage(client, "BTC/USDT:USDT", client.market("BTC/USDT:USDT"), 5000) == 20
+
+def test_full_close_cancels_tracked_native_protection_orders():
+    client = FakeExchange()
+    result = execute_reduce(
+        execution={"symbol": "BTC/USDT:USDT", "stop_order_id": "stop-1", "take_profit_order_id": "tp-1"},
+        exchange_id="bybit", mode="demo", side="LONG", fraction=1,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["status"] == "CLOSED"
+    assert client.cancelled == ["stop-1", "tp-1"]
+    assert result["stale_protection_orders"] == []
+
+
+def test_full_close_reports_protection_orders_that_could_not_be_canceled():
+    client = FakeExchange()
+    client.fail_cancel = True
+    result = execute_reduce(
+        execution={"symbol": "BTC/USDT:USDT", "stop_order_id": "stop-1"},
+        exchange_id="bybit", mode="demo", side="LONG", fraction=1,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["status"] == "CLOSED"
+    assert result["stale_protection_orders"] == ["stop-1"]
