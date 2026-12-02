@@ -157,7 +157,7 @@ My Trades contains two distinct execution types:
 
 A local trade record can be **OPEN**, **PENDING**, **CLOSED** or **CANCELED**. Each venue execution row can separately be **REJECTED**. If all enabled venues reject an entry, the app does not create a local open trade; the Auto Trade runtime records the rejection reason. For exchange-backed trades, PENDING means the venue limit order is waiting; the background sync checks venue order status. The card shows per-exchange results and rejection reasons when available.
 
-The dashboard can show Entry Price, Current/Close Price, Quantity, target Position Value, per-exchange fill/margin/leverage/liquidation, unrealized/realized PnL, SL/TP, Opened, Closed and Time. Main-card PnL/quantity may be reference estimates; venue values are authoritative.
+The dashboard can show Entry Price, Current/Close Price, Quantity, Position Value, per-exchange fill/margin/leverage/liquidation, unrealized/realized PnL, SL/TP, Opened, Closed and Time. Main-card PnL/quantity may be reference estimates; venue values are authoritative.
 
 **Time** on a closed trade means the elapsed duration between opening and closing. It is not the clock time of day.
 
@@ -1041,7 +1041,7 @@ Additional limitations:
 ### Configure exchange credentials
 
 1. Stop the app before editing credentials.
-2. Copy .env.example to .env only if .env does not already exist.
+2. Create the private .env file from the template: copy .env.example to .env only if .env does not already exist. Keep the real .env local to the VPS; never upload it to GitHub.
 3. Add credentials for only the exchange and mode you intend to use.
 4. Restart the app so the backend reloads .env.
 5. Open **Exchanges**, choose Demo, press **Test API**, confirm CONNECTED and manually turn ON the venue.
@@ -1053,7 +1053,7 @@ Variable names:
 | Bybit | BYBIT_API_KEY, BYBIT_SECRET_KEY | BYBIT_DEMO_API_KEY, BYBIT_DEMO_SECRET_KEY |
 | Binance USD-M Futures | BINANCE_API_KEY, BINANCE_SECRET_KEY | BINANCE_DEMO_API_KEY, BINANCE_DEMO_SECRET_KEY |
 
-Demo and Live credentials must be separate. Bybit Demo Trading is not the same as Bybit Testnet. Binance Demo variables refer to the USD-M Futures Testnet environment. Retired Bitget variables left in a local .env are ignored; this update does not modify .env.
+Demo and Live credentials must be separate. Bybit Demo Trading is not the same as Bybit Testnet. Binance Demo variables refer to the USD-M Futures Testnet environment. Retired Bitget variables left in a local .env are ignored; remove them manually from the local .env only if you have verified the file and intend to clean it. The GitHub .env.example contains no Bitget variables.
 
 Use the minimum permissions required:
 - Read permission for account/balance and position visibility.
@@ -1089,3 +1089,112 @@ Never copy .env or a live database into a public repository or ZIP.
 - Bybit all-liquidation WebSocket: https://bybit-exchange.github.io/docs/v5/websocket/public/all-liquidation
 - Binance USD-M Futures API: https://developers.binance.com/docs/derivatives/usds-margined-futures/general-info
 - CoinGlass liquidation WebSocket plans: https://docs.coinglass.com/reference/ws-liquidation-order
+
+
+---
+
+## 18. Current release notes and exact configuration (3 December 2026)
+
+This section records the current feature-branch behaviour so a fresh install or future maintainer can configure the same release consistently.
+
+### Current exchange configuration
+
+- Supported exchange execution venues: **Bybit and Binance USD-M Futures**. Bitget is retired and is not offered in the exchange registry/UI.
+- Account mode defaults to **Demo**.
+- Bybit and Binance are both **OFF by default**. A user must test the relevant API connection and manually enable a venue before it can receive orders.
+- Switching between Demo and Main / Live turns all exchange toggles OFF again. Re-enable only the intended venue after checking the selected mode.
+- With all venues OFF, manual and automatic trades remain local paper/simulation trades. No exchange order is sent.
+- Bybit Demo uses Bybit Demo Trading credentials. Binance Demo uses USD-M Futures Testnet credentials. Live credentials are separate.
+- Existing Bitget keys in a private local .env are not used by the current exchange registry. The sample configuration no longer contains Bitget entries.
+
+### Login defaults
+
+For a fresh local setup, the application currently uses:
+- Username: `admin`
+- Initial fallback password: `4980`
+
+The backend reads `APP_USERNAME` and `APP_PASSWORD` from the process environment / local .env. If `APP_PASSWORD` is set in that environment, it overrides the fallback. Change the initial password to a strong, unique value before exposing the dashboard beyond a trusted private network. Do not put a real password in a tracked file.
+
+Example private local .env entries:
+
+~~~dotenv
+APP_USERNAME=admin
+APP_PASSWORD=replace-this-with-a-strong-private-password
+
+BYBIT_API_KEY=
+BYBIT_SECRET_KEY=
+BYBIT_DEMO_API_KEY=
+BYBIT_DEMO_SECRET_KEY=
+
+BINANCE_API_KEY=
+BINANCE_SECRET_KEY=
+BINANCE_DEMO_API_KEY=
+BINANCE_DEMO_SECRET_KEY=
+~~~
+
+The values above are placeholders except for the documented fresh-install fallback. Put actual API credentials only in your private local .env or hosting-provider secret settings. Never paste credentials into README, .env.example, GitHub issues, screenshots or chat.
+
+### .env versus .env.example — important
+
+- **.env.example belongs in GitHub:** it is a safe template with blank credential fields and documented variable names.
+- **.env belongs only on the VPS / local machine:** it contains private login and exchange credentials.
+- The repository .gitignore excludes `.env` and `.env.*`, with an explicit exception for `.env.example`. This prevents accidentally committing local secrets.
+- Do not rename the tracked template to `.env` in GitHub and do not commit a real `.env`. A GitHub-hosted `.env` would expose secrets to anyone with repository access and potentially to the public.
+- On a new VPS, copy the template to a local `.env` once, then fill it privately. On an existing VPS, **do not overwrite an existing .env**; preserve its credentials and change only the specific variables you intentionally need to update.
+- After creating or editing the private .env, restart the application so the backend reloads the values.
+
+Windows copy command (run inside the project folder, and only when .env does not already exist):
+
+~~~bat
+if not exist .env copy .env.example .env
+notepad .env
+~~~
+
+Linux copy command (run inside the project folder, and only when .env does not already exist):
+
+~~~bash
+test -f .env || cp .env.example .env
+nano .env
+~~~
+
+### Current liquidation feed implementation
+
+The dashboard's direct exchange liquidation feed combines:
+- Binance USD-M Futures public `!forceOrder@arr` WebSocket.
+- Bybit public linear-perpetual `allLiquidation` WebSocket, subscribing to the 100 highest-turnover USDT perpetual symbols where ticker discovery succeeds, with a small fallback list.
+- The direct Binance + Bybit feed totals are shown separately from Marketlight aggregate data to avoid double counting.
+- Bybit liquidation side mapping follows the Bybit stream convention: `Buy` indicates a liquidated long position; `Sell` indicates a liquidated short position.
+- The collector is forward-only and keeps up to 24 hours of events in memory while connected. It is not a historical archive and cannot recover events from before startup.
+- These public streams do not require private API credentials. CoinGlass real-time liquidation WebSocket is not included because access requires a paid Standard-or-higher plan.
+
+### My Trades presentation
+
+- The My Trades value label is **Position Value** (not “Target Position Value”).
+- The label change is presentation-only; it does not change position sizing, notional calculations, quantities or PnL calculations.
+
+### Validation recorded for this release
+
+The feature branch was validated with:
+- **99 automated tests passing** (4 warnings were FastAPI startup/shutdown event deprecation warnings).
+- Python compile check passing.
+- Dashboard JavaScript syntax validation passing.
+- Git diff whitespace check passing.
+- GitHub Actions “Application syntax checks” run 89 completed successfully for the preceding application-code update.
+- Read-only public WebSocket connectivity checks: Binance force-order stream connected; Bybit linear liquidation subscription acknowledged; Bybit ticker discovery returned symbols.
+
+These checks do not guarantee exchange order acceptance or profitability. No Live order was submitted as part of these validations. A GitHub code update does not deploy or restart an already-running VPS application.
+
+### Safe update checklist for the existing Windows VPS
+
+1. Identify the exact active project folder and branch before changing files.
+2. Stop the application using that installation's stop procedure.
+3. Back up the active database and preserve the existing private .env separately.
+4. Confirm the target branch is `feature/multi-exchange-demo-live`; do not update `main`.
+5. Fetch the latest feature-branch code and update only after confirming the local working tree will not be overwritten. If the folder contains uncommitted work, use a separate clean deployment folder instead of reset/clean/overwrite commands.
+6. Install dependencies with that installation's virtual-environment Python: `.venv\\Scripts\\python.exe -m pip install -r requirements.txt`.
+7. Confirm the private .env and database path are still correct. Never replace an existing .env with the example file.
+8. Start the intended installation and check `/health`, login, the Exchanges page and the selected Demo mode.
+9. Confirm both exchange toggles are OFF before any manual enabling.
+10. Keep the previous project folder and backups until the new installation and its data are verified. Do not delete old folders or worktrees merely because a newer GitHub commit exists.
+
+**Branch policy for this project:** current feature work belongs on `feature/multi-exchange-demo-live`. Do not commit or deploy these changes to `main` unless the repository owner explicitly asks for that.
