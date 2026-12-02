@@ -403,3 +403,26 @@ def test_order_create_success_with_unavailable_fetch_order_is_pending_not_reject
     assert row["order_id"] == "bybit-order-123"
     assert row["reason"].startswith("ORDER_CREATED_STATUS_UNCONFIRMED:")
     assert len(client.created) == 1
+
+
+def test_bybit_order_lookup_falls_back_to_fetch_open_order():
+    class BybitOpenOrderLookup(FakeExchange):
+        def create_order(self, symbol, kind, side, amount, price, params):
+            self.created.append((symbol, kind, side, amount, price, params))
+            return {"id": "bybit-order-open-1", "status": "open", "filled": 0, "average": None}
+
+        def fetch_order(self, order_id, symbol):
+            raise RuntimeError('fetchOrder() can only access an order if it is in last 500 orders')
+
+        def fetch_open_order(self, order_id, symbol):
+            return {"id": order_id, "status": "closed", "filled": 1.0, "average": 100}
+
+    client = BybitOpenOrderLookup()
+    result = _run({"bybit": client})
+    assert result["results"]["bybit"]["status"] == "OPEN"
+    status = fetch_entry_status(
+        execution={"symbol": "BTC/USDT:USDT", "order_id": "bybit-order-open-1"},
+        exchange_id="bybit", mode="demo", client_factory=lambda ex, mode: client,
+    )
+    assert status["status"] == "OPEN"
+    assert status["filled_amount"] == 1.0

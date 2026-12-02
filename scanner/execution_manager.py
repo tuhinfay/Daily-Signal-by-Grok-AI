@@ -171,6 +171,32 @@ def _free_usdt(client: Any, exchange_id: str) -> float:
     return float(free or 0)
 
 
+def _fetch_order(client: Any, order_id: str, symbol: str) -> dict:
+    """Fetch an order by ID, falling back to CCXT's open/closed-order endpoints."""
+    primary_error = None
+    try:
+        order = client.fetch_order(order_id, symbol)
+        if isinstance(order, dict) and (not order.get("id") or str(order.get("id")) == str(order_id)):
+            return order
+    except Exception as exc:
+        primary_error = exc
+
+    for method_name in ("fetch_open_order", "fetch_closed_order"):
+        method = getattr(client, method_name, None)
+        if not callable(method):
+            continue
+        try:
+            order = method(order_id, symbol)
+        except Exception:
+            continue
+        if isinstance(order, dict) and str(order.get("id") or "") == str(order_id):
+            return order
+
+    if primary_error is not None:
+        raise primary_error
+    raise RuntimeError("EXCHANGE_ORDER_NOT_FOUND_BY_ID")
+
+
 def _position_params(exchange_id: str, side: str, margin_mode: str) -> dict:
     if exchange_id == "bybit":
         return {"positionIdx": 1 if side == "LONG" else 2}
@@ -311,7 +337,7 @@ def execute_entry(
                 # that an order was submitted. A failed lookup must never turn
                 # it into REJECTED or trigger an unsafe duplicate retry.
                 try:
-                    fetched = client.fetch_order(order_id, market_symbol)
+                    fetched = _fetch_order(client, order_id, market_symbol)
                     status = str(fetched.get("status") or "").lower()
                     filled = float(fetched.get("filled") or 0)
                     order = fetched
@@ -374,7 +400,7 @@ def cancel_entry_order(*, exchange_id: str, mode: str, symbol: str, order_id: st
             # The order may have filled just before the cancel request.
             pass
         try:
-            order = client.fetch_order(order_id, market_symbol)
+            order = _fetch_order(client, order_id, market_symbol)
         except Exception:
             if str(cancel_result.get("status") or "").lower() in ("canceled", "cancelled"):
                 return {"status": "CANCELED", "order_id": order_id, "exchange_status": cancel_result.get("status")}
@@ -436,7 +462,7 @@ def execute_reduce(
         status = str(order.get("status") or "").lower()
         filled = float(order.get("filled") or 0)
         if status not in ("closed", "filled") and filled <= 0:
-            order = client.fetch_order(order_id, market_symbol)
+            order = _fetch_order(client, order_id, market_symbol)
             status = str(order.get("status") or "").lower()
             filled = float(order.get("filled") or 0)
         if filled <= 0 and status not in ("closed", "filled"):
@@ -524,7 +550,7 @@ def fetch_entry_status(*, execution: dict, exchange_id: str, mode: str, client_f
         client.load_markets()
         symbol = execution.get("symbol") or execution.get("requested_symbol") or ""
         market_symbol, _ = _symbol_for_market(client, symbol)
-        order = client.fetch_order(execution["order_id"], market_symbol)
+        order = _fetch_order(client, execution["order_id"], market_symbol)
         status = str(order.get("status") or "").lower()
         filled = float(order.get("filled") or 0)
         market = client.market(market_symbol)
