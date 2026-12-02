@@ -31,6 +31,7 @@
 15. [API endpoints](#15-api-endpoints)
 16. [Disclaimer](#16-disclaimer)
 17. [Multi-exchange Demo/Live futures execution](#17-multi-exchange-demolive-futures-execution)
+18. [Current release notes and exact configuration](#18-current-release-notes-and-exact-configuration-3-december-2026)
 
 ---
 
