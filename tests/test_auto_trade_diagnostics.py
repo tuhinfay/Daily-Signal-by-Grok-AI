@@ -1,0 +1,86 @@
+import unittest
+from unittest.mock import patch
+
+from fastapi.responses import JSONResponse
+
+import api
+
+
+class AutoTradeDiagnosticsTests(unittest.TestCase):
+    def test_normal_dict_result_is_preserved(self):
+        payload = {"ok": True, "trade": {"id": "abc"}}
+        parsed, status = api._auto_trade_result_payload(payload)
+        self.assertEqual(parsed, payload)
+        self.assertIsNone(status)
+
+    def test_json_response_rejection_is_decoded(self):
+        response = JSONResponse(
+            {"ok": False, "error": "All enabled exchanges rejected this order",
+             "exchange_results": {"bitget": {"status": "REJECTED", "reason": "BELOW_MINIMUM_NOTIONAL"}}},
+            status_code=409,
+        )
+        parsed, status = api._auto_trade_result_payload(response)
+        self.assertEqual(status, 409)
+        self.assertFalse(parsed["ok"])
+        self.assertEqual(parsed["exchange_results"]["bitget"]["reason"], "BELOW_MINIMUM_NOTIONAL")
+
+    def test_engine_reports_selected_demo_exchange(self):
+        with patch.object(api, "_enabled_exchange_state",
+                          return_value=({"mode": "demo", "enabled": {"bitget": True}}, ["bitget"])):
+            info = api._auto_trade_engine_info()
+        self.assertEqual(info["engine"], "MULTI_EXCHANGE_DEMO")
+        self.assertEqual(info["execution_mode"], "EXCHANGE")
+        self.assertEqual(info["enabled_exchanges"], ["bitget"])
+
+    def test_engine_reports_paper_when_no_exchange_enabled(self):
+        with patch.object(api, "_enabled_exchange_state",
+                          return_value=({"mode": "demo", "enabled": {"bitget": False}}, [])):
+            info = api._auto_trade_engine_info()
+        self.assertEqual(info["engine"], "SIMULATED_PAPER_ONLY")
+        self.assertEqual(info["execution_mode"], "PAPER")
+
+    def test_auto_bot_records_jsonresponse_exchange_rejection(self):
+        cfg = {
+            "enabled": True, "symbols": "", "min_score": 75, "min_quality": "A",
+            "amount_usd": 5, "max_open": 2, "trailing_pct": 0, "exit_on_opposite": False,
+            "trade_style": "scalp", "cooldown_minutes": 0, "max_symbol_trades_day": 3,
+            "max_daily_loss_pct": 2, "min_rr": 1.5, "direction": "both",
+            "advanced_enabled": False, "dca_enabled": False,
+        }
+        signal = {
+            "symbol": "BTCUSDT", "side": "LONG", "score": 90, "quality": "A+",
+            "styles": ["scalp"], "rr": 2.0, "market_price": 100.0,
+            "entry": 100.0, "stop_loss": 95.0, "tp1": 110.0, "tp2": 115.0,
+            "max_leverage": 20,
+        }
+        rejection = JSONResponse(
+            {"ok": False, "error": "All enabled exchanges rejected this order",
+             "exchange_results": {"bitget": {"status": "REJECTED", "reason": "BELOW_MINIMUM_NOTIONAL"}}},
+            status_code=409,
+        )
+        with (
+            patch.object(api, "_bot_config", cfg),
+            patch.object(api, "_trades", {}),
+            patch.object(api, "_account", {"balance": 1000, "start_balance": 1000, "realized_pnl": 0, "equity": 1000}),
+            patch.object(api, "_cache", {"prices": {"BTCUSDT": 100.0}}),
+            patch.object(api, "_symbol_leverage_cap", return_value=20),
+            patch.object(api, "_auto_trade_engine_info", return_value={
+                "engine": "MULTI_EXCHANGE_DEMO", "execution_mode": "EXCHANGE",
+                "mode": "demo", "enabled_exchanges": ["bitget"],
+            }),
+            patch.object(api, "create_trade", return_value=rejection),
+            patch.object(api, "_calc_equity", return_value=None),
+            patch.object(api.db, "save_account", return_value=None),
+            patch.object(api, "_store_auto_trade_runtime",
+                         side_effect=lambda data: setattr(api, "_auto_trade_runtime", dict(data))),
+        ):
+            api._run_paper_auto_bot([signal])
+            runtime = api._auto_trade_runtime
+        self.assertEqual(runtime["status"], "REJECTED")
+        self.assertEqual(runtime["attempted"], 1)
+        self.assertEqual(runtime["rejections"][-1]["exchange_results"]["bitget"]["reason"],
+                         "BELOW_MINIMUM_NOTIONAL")
+
+
+if __name__ == "__main__":
+    unittest.main()
