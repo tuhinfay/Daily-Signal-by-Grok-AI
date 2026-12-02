@@ -1140,9 +1140,12 @@ def _run_paper_auto_bot(signals):
             runtime["status"] = "REJECTED"
             if runtime["rejections"]:
                 runtime["last_error"] = runtime["rejections"][-1].get("reason")
+        elif len(opened) >= max_open:
+            runtime["status"] = "MAX_OPEN_REACHED"
+            runtime["last_error"] = f"Auto Trade already has {len(opened)} open positions (limit {max_open})"
         elif runtime["qualified_candidates"] == 0:
             runtime["status"] = "NO_QUALIFIED_SIGNAL"
-            runtime["last_error"] = "No signal passed the Auto Trade strategy, score, quality, direction and R:R filters in this scan"
+            runtime["last_error"] = "No candidate was eligible after signal filters, cooldown, symbol-conflict and position-limit checks"
         else:
             runtime["status"] = "NO_ACTION"
         runtime["last_rejections"] = runtime["rejections"][-5:]
