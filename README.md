@@ -890,7 +890,7 @@ GitHub Actions workflow: .github/workflows/v5-tests.yml. It installs requirement
 1. Open **Exchanges** and confirm the selected mode is the intended **Demo** or **Live** mode.
 2. Confirm at least one venue is **CONNECTED** and its API connection toggle is **ON**. A connected but OFF venue receives no orders.
 3. Open /api/position-mode after logging in; engine should be MULTI_EXCHANGE and enabled_exchanges should list the intended venue. In /api/auto-trade, engine should be MULTI_EXCHANGE_DEMO or MULTI_EXCHANGE_LIVE. SIMULATED means no venue is enabled.
-4. Open /api/auto-trade after logging in. Check config.enabled, engine, execution_mode and runtime. The latest cycle reports NO_QUALIFIED_SIGNAL, REJECTED, PAUSED_DAILY_LOSS or ERROR as applicable.
+4. Open /api/auto-trade after logging in. Check config.enabled, engine, execution_mode and runtime. The latest cycle reports NO_QUALIFIED_SIGNAL, REJECTED, MAX_OPEN_REACHED, PAUSED_DAILY_LOSS or ERROR as applicable.
 5. Check the Auto Trade panel for the last rejection detail. Common causes include a symbol not listed on the selected venue, minimum amount/notional, leverage tier, insufficient available USDT, invalid SL/TP side, unsupported native attached protection, API permission or network errors.
 6. Check that Auto Scan is ON and that a scan has completed recently. Auto Trade runs after a completed scan; an old last_updated timestamp or scanning=true for an unusually long time means the bot may not yet have received a fresh cycle.
 7. Check that the candidate meets strategy, score, quality, direction, watchlist and minimum R:R settings. A high-scoring Binance signal may still be unavailable on another exchange.
