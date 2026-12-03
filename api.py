@@ -1779,6 +1779,30 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                     t["trough_price"] = trough
                     trail_sl = trough * (1 + callback / 100)
                     if trail_sl < float(t.get("stop_loss") or float("inf")): t["stop_loss"] = round(trail_sl, 8)
+                if t.get("exchange_executions"):
+                    for exchange_id, execution in (t.get("exchange_executions") or {}).items():
+                        if execution.get("status") != "OPEN":
+                            continue
+                        already_set = (execution.get("native_trailing")
+                                       and abs(float(execution.get("native_trailing_callback_rate") or 0) - callback) < 1e-9)
+                        last_attempt = execution.get("native_trailing_last_attempt")
+                        retry_ready = True
+                        if last_attempt:
+                            try:
+                                retry_ready = (datetime.now(timezone.utc) - datetime.fromisoformat(last_attempt)).total_seconds() >= 30
+                            except Exception:
+                                retry_ready = True
+                        if already_set or not retry_ready:
+                            continue
+                        execution["native_trailing_last_attempt"] = datetime.now(timezone.utc).isoformat()
+                        try:
+                            execution.update(execution_manager.update_position_trailing(
+                                execution=execution, exchange_id=exchange_id,
+                                mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
+                                side=side, callback_rate=callback, activation_price=activation or entry))
+                            execution.pop("native_trailing_error", None)
+                        except Exception as exc:
+                            execution["native_trailing_error"] = str(exc)[:220]
 
         previous_hit = t.get("hit")
         if side == "LONG":
@@ -1799,14 +1823,14 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             )
 
         if trigger == "TP1":
+            close_pct = max(1.0, min(float(t.get("tp1_close_pct") or 50.0), 99.0))
             if t.get("exchange_executions"):
-                exchange_close = _execute_exchange_reduce(t, fraction=0.5)
+                exchange_close = _execute_exchange_reduce(t, fraction=close_pct / 100.0)
                 if not exchange_close.get("ok"):
                     t["exchange_exit_error"] = exchange_close.get("failures") or "TP1 reduction not confirmed"
                     t["unrealized_pnl"] = round(pnl, 4)
                     db.save_trade(t)
                     continue
-            close_pct = max(1.0, min(float(t.get("tp1_close_pct") or 50.0), 99.0))
             close_qty = qty * close_pct / 100.0
             realized_partial = (price - entry) * close_qty if side == "LONG" else (entry - price) * close_qty
             remaining_qty = max(0.0, qty - close_qty)
@@ -2565,7 +2589,7 @@ def create_trade(body: TradeCreate):
         "timeframe_trends": {tf: (body.timeframe_trends or {}).get(tf, "N/A") for tf in ("15m", "1h", "4h", "1d")}, "bias_1d": body.bias_1d or "N/A", "bias_4h": body.bias_4h or "N/A",
         "qty": round(qty, 6), "margin": round(margin, 2), "notional": round(notional, 2),
         "risk_usd": round(risk_usd, 2), "liquidity": liq,
-        "trailing_pct": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled and not active_exchanges else None), "callback_rate": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled and not active_exchanges else None), "trailing_activation_price": None,
+        "trailing_pct": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled else None), "callback_rate": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled else None), "trailing_activation_price": None,
         "trailing_active": False, "peak_price": entry_price, "trough_price": entry_price,
         "advanced_enabled": bool(body.advanced_enabled),
         "dca_reference_entry": entry_price,
@@ -2579,7 +2603,7 @@ def create_trade(body: TradeCreate):
         "sl_pct_setting": min(50.0, float(body.sl_pct or 0)) if body.advanced_enabled else 0,
         "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0, float(body.tp1_pct or 0)) if body.advanced_enabled else 0,
         "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0, float(body.tp2_pct or 0)) if body.advanced_enabled else 0,
-        "profit_lock_enabled": bool(body.advanced_enabled and body.profit_lock_enabled and not active_exchanges),
+        "profit_lock_enabled": bool(body.advanced_enabled and body.profit_lock_enabled),
         "profit_activation_pct": max(0.1, min(float(body.profit_activation_pct or 0.8), 50.0)),
         "profit_callback_pct": max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)),
         "scale_mode": scale_mode, "scale_orders": scale_orders,
@@ -2910,8 +2934,6 @@ async def update_trade(tid: str, body: TradeUpdate):
     if "tp2" in body.model_fields_set and body.tp2 is not None and entry > 0 and ((side == "LONG" and float(body.tp2) <= entry) or (side == "SHORT" and float(body.tp2) >= entry)):
         return JSONResponse({"ok": False, "error": "Take Profit 2 must be above LONG / below SHORT average entry"}, status_code=400)
     if t.get("exchange_executions"):
-        if body.trailing_pct is not None or body.callback_rate is not None or body.trailing_activation_price is not None or body.profit_lock_enabled is not None or body.profit_activation_pct is not None or body.profit_callback_pct is not None:
-            return JSONResponse({"ok": False, "error": "Native trailing-stop orders are not exposed by these CCXT exchange adapters; no local-only trailing change was made."}, status_code=409)
         old_sl = float(t.get("stop_loss") or 0)
         new_sl = float(body.stop_loss) if body.stop_loss is not None else old_sl
         change_sl = body.stop_loss is not None and abs(new_sl - old_sl) > 1e-12
