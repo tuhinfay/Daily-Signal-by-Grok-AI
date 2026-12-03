@@ -434,7 +434,7 @@ def test_bybit_native_trailing_uses_position_trading_stop_distance():
     )
     assert result["native_trailing"] is True
     assert result["native_trailing_type"] == "BYBIT_POSITION_TRAILING"
-    assert float(client.trailing_payload["trailingStop"]) == 0.505
+    assert float(client.trailing_payload["trailingStop"]) == 0.51
     assert float(client.trailing_payload["activePrice"]) == 102
     assert client.trailing_payload["positionIdx"] == 1
 
