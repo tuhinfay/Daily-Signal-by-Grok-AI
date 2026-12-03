@@ -411,3 +411,58 @@ def test_bybit_order_lookup_falls_back_to_fetch_open_order():
     )
     assert status["status"] == "OPEN"
     assert status["filled_amount"] == 1.0
+
+
+from scanner.execution_manager import update_position_trailing
+
+
+def test_bybit_native_trailing_uses_position_trading_stop_distance():
+    class BybitTrailing(FakeExchange):
+        def __init__(self):
+            super().__init__()
+            self.trailing_payload = None
+
+        def private_post_v5_position_trading_stop(self, params):
+            self.trailing_payload = params
+            return {"retCode": 0, "retMsg": "OK", "result": {}}
+
+    client = BybitTrailing()
+    result = update_position_trailing(
+        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="bybit",
+        mode="demo", side="LONG", callback_rate=0.5, activation_price=102,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["native_trailing"] is True
+    assert result["native_trailing_type"] == "BYBIT_POSITION_TRAILING"
+    assert float(client.trailing_payload["trailingStop"]) == 0.505
+    assert float(client.trailing_payload["activePrice"]) == 102
+    assert client.trailing_payload["positionIdx"] == 1
+
+
+def test_binance_native_trailing_uses_callback_rate_and_hedge_side():
+    client = FakeExchange()
+    result = update_position_trailing(
+        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="binance",
+        mode="demo", side="LONG", callback_rate=0.5, activation_price=102,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["native_trailing"] is True
+    assert result["native_trailing_type"] == "BINANCE_TRAILING_STOP_MARKET"
+    symbol, kind, side, amount, price, params = client.created[-1]
+    assert kind == "trailingStopMarket"
+    assert side == "sell"
+    assert amount == 1.25
+    assert params["callbackRate"] == 0.5
+    assert params["activationPrice"] == "102.00"
+    assert params["positionSide"] == "LONG"
+
+
+def test_full_close_cancels_native_trailing_order_too():
+    client = FakeExchange()
+    result = execute_reduce(
+        execution={"symbol": "BTC/USDT:USDT", "native_trailing_order_id": "trail-1"},
+        exchange_id="binance", mode="demo", side="LONG", fraction=1,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["status"] == "CLOSED"
+    assert client.cancelled == ["trail-1"]
