@@ -480,7 +480,7 @@ def execute_reduce(
                              else (float(entry_price) - float(close_price))) * base_closed
         stale_protection_orders = list(execution.get("stale_protection_order_ids") or [])
         if close_confirmed:
-            protection_ids = [execution.get("stop_order_id"), execution.get("take_profit_order_id")]
+            protection_ids = [execution.get("stop_order_id"), execution.get("take_profit_order_id"), execution.get("native_trailing_order_id")]
             protection_ids.extend(stale_protection_orders)
             stale_protection_orders = []
             for protection_id in protection_ids:
@@ -534,6 +534,80 @@ def update_position_stop(
     finally:
         try: client.close()
         except Exception: pass
+
+def update_position_trailing(
+    *, execution: dict, exchange_id: str, mode: str, side: str,
+    callback_rate: float, activation_price: float | None = None, client_factory=None,
+) -> dict:
+    """Install exchange-native trailing protection for the actual hedge-side position."""
+    rate = float(callback_rate)
+    if not 0.1 <= rate <= 5.0:
+        raise ValueError("TRAILING_CALLBACK_MUST_BE_0.1_TO_5_PERCENT")
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    client = client_factory(exchange_id, mode)
+    try:
+        client.load_markets()
+        market_symbol, market = _symbol_for_market(client, execution.get("symbol") or execution.get("requested_symbol") or "")
+        wanted = str(side).upper()
+        positions = client.fetch_positions([market_symbol])
+        position = next((p for p in positions or [] if str(p.get("symbol")) == market_symbol
+                         and str(p.get("side") or "").upper() == wanted
+                         and float(p.get("contracts") or 0) > 0), None)
+        if not position:
+            raise RuntimeError("EXCHANGE_POSITION_NOT_FOUND")
+        mark = float(position.get("markPrice") or position.get("last") or 0)
+        activation = float(activation_price or 0)
+        if activation <= 0:
+            activation = float(position.get("entryPrice") or mark)
+        if exchange_id == "bybit":
+            # Bybit trailingStop is a price distance, not a percentage.
+            distance = mark * rate / 100.0
+            params = {
+                "category": "linear", "symbol": market.get("id"),
+                "positionIdx": 1 if wanted == "LONG" else 2,
+                "trailingStop": client.price_to_precision(market_symbol, distance),
+                "activePrice": client.price_to_precision(market_symbol, activation),
+            }
+            method = getattr(client, "private_post_v5_position_trading_stop", None) or getattr(client, "privatePostV5PositionTradingStop", None)
+            if not callable(method):
+                raise RuntimeError("BYBIT_NATIVE_TRAILING_ENDPOINT_UNAVAILABLE")
+            response = method(params) or {}
+            result = response.get("result") or {}
+            ret_code = response.get("retCode", 0)
+            if int(ret_code or 0) != 0:
+                raise RuntimeError("BYBIT_TRAILING_UPDATE_FAILED: " + str(response.get("retMsg") or ret_code)[:180])
+            return {"native_trailing": True, "native_trailing_type": "BYBIT_POSITION_TRAILING",
+                    "native_trailing_callback_rate": rate, "native_trailing_activation_price": activation,
+                    "native_trailing_distance": distance, "native_trailing_order_id": None,
+                    "native_trailing_updated_at": _now()}
+        if exchange_id == "binance":
+            amount = float(client.amount_to_precision(market_symbol, float(position.get("contracts") or 0)))
+            if amount <= 0:
+                raise RuntimeError("TRAILING_AMOUNT_ROUNDED_TO_ZERO")
+            params = {"callbackRate": rate, "positionSide": wanted, "workingType": "MARK_PRICE"}
+            if activation > 0:
+                params["activationPrice"] = client.price_to_precision(market_symbol, activation)
+            old_id = execution.get("native_trailing_order_id")
+            order = client.create_order(market_symbol, "trailingStopMarket",
+                                        "sell" if wanted == "LONG" else "buy",
+                                        amount, None, params)
+            order_id = str(order.get("id") or "")
+            if not order_id:
+                raise RuntimeError("BINANCE_TRAILING_ORDER_ID_MISSING")
+            if old_id and not _cancel_order_if_open(client, str(old_id), market_symbol):
+                raise RuntimeError("OLD_BINANCE_TRAILING_ORDER_CANCEL_UNCONFIRMED")
+            return {"native_trailing": True, "native_trailing_type": "BINANCE_TRAILING_STOP_MARKET",
+                    "native_trailing_callback_rate": rate, "native_trailing_activation_price": activation,
+                    "native_trailing_order_id": order_id, "native_trailing_updated_at": _now()}
+        raise RuntimeError("NATIVE_TRAILING_UNSUPPORTED_EXCHANGE")
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
 
 def fetch_entry_status(*, execution: dict, exchange_id: str, mode: str, client_factory=None) -> dict:
     if client_factory is None:
@@ -723,7 +797,7 @@ def cancel_protection_orders(*, execution: dict, exchange_id: str, mode: str, cl
     try:
         client.load_markets()
         market_symbol, _ = _symbol_for_market(client, execution.get("symbol") or "")
-        ids = [execution.get("stop_order_id"), execution.get("take_profit_order_id")]
+        ids = [execution.get("stop_order_id"), execution.get("take_profit_order_id"), execution.get("native_trailing_order_id")]
         ids.extend(execution.get("stale_protection_order_ids") or [])
         stale = []
         for order_id in dict.fromkeys(str(x) for x in ids if x):
