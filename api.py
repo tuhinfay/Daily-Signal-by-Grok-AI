@@ -386,12 +386,25 @@ def exchange_order_sync_loop():
 
 
 @app.get("/api/exchanges")
-def api_exchanges(refresh: bool = False):
+async def api_exchanges(refresh: bool = False):
     state = _get_exchange_ui_state()
     items = {}
     state_changed = False
-    for exchange_id, meta in exchange_manager.public_exchange_config().items():
-        status = exchange_manager.check_connection(exchange_id, state["mode"], force=refresh, include_account_data=bool(state["enabled"].get(exchange_id, False)))
+    exchange_config = exchange_manager.public_exchange_config()
+    # Independent venues are checked concurrently to avoid serial API wait time.
+    import asyncio
+    async def _load_status(exchange_id: str, enabled: bool):
+        return exchange_id, await asyncio.to_thread(
+            exchange_manager.check_connection, exchange_id, state["mode"],
+            force=refresh, include_account_data=enabled
+        )
+    statuses = await asyncio.gather(*[
+        _load_status(exchange_id, bool(state["enabled"].get(exchange_id, False)))
+        for exchange_id in exchange_config
+    ])
+    for exchange_id, status in statuses:
+        meta = exchange_config[exchange_id]
+        is_enabled = bool(state["enabled"].get(exchange_id, False))
         is_enabled = bool(state["enabled"].get(exchange_id, False))
         if is_enabled and status.get("status") != "CONNECTED":
             state["enabled"][exchange_id] = False
@@ -3430,10 +3443,10 @@ async function loadExchanges(force=false){
         const pnlLabel=(pnl>0?'+':'')+fmt(pnl)+' USDT';
         return '<div class="exchange-position"><div class="exchange-position-top"><div class="exchange-position-identity"><b>'+exchangeEscape(p.symbol)+'</b><small>Perpetual</small></div><span class="exchange-side-pill '+(long?'long':'short')+'">'+(long?'LONG':'SHORT')+'</span></div><div class="exchange-position-value"><em>Position Value</em><b>'+value+'</b></div><div class="exchange-position-metrics"><span><em>Entry Price</em><b>'+(p.entry_price!=null?fmt(p.entry_price):'—')+'</b></span><span><em>Quantity</em><b>'+fmt(p.contracts)+'</b></span><span><em>Leverage</em><b>'+(p.leverage!=null?fmt(p.leverage)+'x':'—')+'</b></span></div><div class="exchange-position-pnl"><span><em>Unrealized PnL</em><b style="color:'+pnlColor+'">'+pnlLabel+'</b></span><small style="color:'+pnlColor+'">'+(pnl>0?'PROFIT':pnl<0?'LOSS':'BREAKEVEN')+'</small></div></div>';
       }).join('')||(x.positions_error?'<div class="hint">Unavailable: '+exchangeEscape(x.positions_error)+'</div>':'<div class="hint">No open positions reported</div>');
-      const orders=(x.open_orders||[]).map(o=>'<div class="exchange-data-row"><b>'+exchangeEscape(o.symbol)+' '+exchangeEscape(o.side)+' '+exchangeEscape(o.type)+'</b><span>'+exchangeEscape(o.status)+' · '+fmt(o.filled||0)+' / '+fmt(o.amount||0)+'</span></div>').join('')||(x.orders_error?'<div class="hint">Unavailable: '+exchangeEscape(x.orders_error)+'</div>':'<div class="hint">No open orders reported</div>');
-      const history=(x.recent_orders||[]).slice(0,5).map(o=>'<div class="exchange-data-row"><b>'+exchangeEscape(o.symbol)+' '+exchangeEscape(o.side)+'</b><span>'+exchangeEscape(o.status)+' · '+exchangeEscape(o.type)+'</span></div>').join('')||(x.recent_orders_error?'<div class="hint">History unavailable: '+exchangeEscape(x.recent_orders_error)+'</div>':'');
-      const blockedHtml=(x.agreement_blocked_symbols||[]).map(item=>'<div class="exchange-blocked-row"><span><b>'+exchangeEscape(item.symbol)+'</b><small>Trading Terms required · new orders skipped</small></span><button class="btn dim" onclick="clearAgreementBlock(\''+id+'\',\''+exchangeEscape(item.symbol)+'\')">Clear after accepting terms</button></div>').join('');
-      const blockedPanel=blockedHtml?'<div class="exchange-blocked-panel"><b>Symbol agreement blocks</b>'+blockedHtml+'</div>':'';
+      const orders=(x.open_orders||[]).map(o=>'<div class="exchange-data-row exchange-order-row"><div><b>'+exchangeEscape(o.symbol)+' · '+exchangeEscape(o.side)+' '+exchangeEscape(o.type)+'</b><small>'+exchangeEscape(o.status)+' · '+(o.reduce_only?'Reduce-only · ':'')+(o.price?'Price '+fmt(o.price)+' · ':'')+'Filled '+fmt(o.filled||0)+' / '+fmt(o.amount||0)+'</small></div><b>'+fmt(o.remaining!=null?o.remaining:Math.max(0,Number(o.amount||0)-Number(o.filled||0)))+' left</b></div>').join('')||(x.orders_error?'<div class="hint">Unavailable: '+exchangeEscape(x.orders_error)+'</div>':'<div class="hint">No open orders reported</div>');
+      const history=(x.recent_orders||[]).slice(0,5).map(o=>'<div class="exchange-data-row exchange-order-row"><div><b>'+exchangeEscape(o.symbol)+' · '+exchangeEscape(o.side)+' '+exchangeEscape(o.type)+'</b><small>'+exchangeEscape(o.status)+' · '+(o.price?'Price '+fmt(o.price):'Price —')+'</small></div><b>'+fmt(o.filled||0)+' filled</b></div>').join('')||(x.recent_orders_error?'<div class="hint">History unavailable: '+exchangeEscape(x.recent_orders_error)+'</div>':'');
+      const blockedRows=(x.agreement_blocked_symbols||[]).map(item=>'<div class="exchange-blocked-row"><span><b>'+exchangeEscape(item.symbol)+'</b><small>Trading Terms required · new entries paused</small></span><button class="btn dim" onclick="clearAgreementBlock(\''+id+'\',\''+exchangeEscape(item.symbol)+'\')">Clear block</button></div>').join('');
+      const blockedPanel=blockedRows?'<details class="exchange-data exchange-fold exchange-block-fold" data-fold-key="'+id+':agreement"><summary><span>Symbol agreement blocks</span><b>('+x.agreement_blocked_symbols.length+')</b><i>⌄</i></summary><div class="exchange-fold-body">'+blockedRows+'</div></details>':'';
       const active=x.enabled?'<span style="color:#4ade80;font-weight:800">ON</span>':'<span style="color:var(--muted)">OFF</span>';
       const fold=(section,title,count,content)=>'<details class="exchange-data exchange-fold" data-fold-key="'+id+':'+section+'"'+exchangeFoldOpen(id,section)+'><summary><span>'+title+'</span><b>('+count+')</b><i>⌄</i></summary><div class="exchange-fold-body">'+content+'</div></details>';
       const recent=history||'<div class="hint">No recent orders returned</div>';
