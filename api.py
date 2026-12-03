@@ -405,7 +405,6 @@ async def api_exchanges(refresh: bool = False):
     for exchange_id, status in statuses:
         meta = exchange_config[exchange_id]
         is_enabled = bool(state["enabled"].get(exchange_id, False))
-        is_enabled = bool(state["enabled"].get(exchange_id, False))
         if is_enabled and status.get("status") != "CONNECTED":
             state["enabled"][exchange_id] = False
             is_enabled = False
