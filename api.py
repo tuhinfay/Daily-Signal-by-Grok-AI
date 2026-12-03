@@ -858,18 +858,39 @@ def _calc_equity():
     _account["equity"] = round(_account["balance"] + u, 2)
 
 
+def _closed_trade_pnl(trade: Dict[str, Any]) -> float:
+    """Recorded realized PnL, with price-based fallback for legacy closed trades."""
+    recorded = trade.get("realized_pnl")
+    if recorded is not None:
+        return float(recorded or 0)
+    exchange_recorded = trade.get("estimated_exchange_realized_pnl")
+    if exchange_recorded is not None:
+        return float(exchange_recorded or 0)
+    entry = float(trade.get("entry") or 0)
+    exit_price = float(trade.get("close_price") or trade.get("current_price") or 0)
+    qty = float(trade.get("qty") or trade.get("quantity") or 0)
+    if entry <= 0 or exit_price <= 0 or qty <= 0:
+        return 0.0
+    gross = (exit_price - entry) * qty
+    return gross if str(trade.get("side") or "").upper() == "LONG" else -gross
+
+
 def _stats() -> Dict[str, Any]:
     closed = [t for t in _trades.values() if t.get("status") == "CLOSED" and t.get("hit") != "RESET"]
-    wins = [t for t in closed if (t.get("realized_pnl") or 0) > 0]
-    losses = [t for t in closed if (t.get("realized_pnl") or 0) < 0]
-    total_pnl = sum(t.get("realized_pnl") or 0 for t in closed)
+    pnl_values = [_closed_trade_pnl(t) for t in closed]
+    wins = sum(1 for pnl in pnl_values if pnl > 0)
+    losses = sum(1 for pnl in pnl_values if pnl < 0)
+    breakeven = len(closed) - wins - losses
+    total_pnl = sum(pnl_values)
     open_trades = [t for t in _trades.values() if t.get("status") == "OPEN"]
     unrealized_pnl = sum(float(t.get("unrealized_pnl") or 0) for t in open_trades)
-    wr = (len(wins) / len(closed) * 100) if closed else 0
+    decisive = wins + losses
+    wr = (wins / decisive * 100) if decisive else 0
     return {
         "total_trades": len(closed),
-        "wins": len(wins),
-        "losses": len(losses),
+        "wins": wins,
+        "losses": losses,
+        "breakeven": breakeven,
         "win_rate": round(wr, 1),
         "total_pnl": round(total_pnl, 2),
         "open": len(open_trades),
