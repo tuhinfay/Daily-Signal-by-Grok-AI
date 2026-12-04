@@ -3063,7 +3063,7 @@ async def update_trade(tid: str, body: TradeUpdate):
                         execution=execution, exchange_id=exchange_id,
                         mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
                         side=side, stop_loss=new_sl))
-TP2 native update removal            except Exception as exc:
+            except Exception as exc:
                 failures[exchange_id] = str(exc)[:200]
                 execution["protection_update_error"] = failures[exchange_id]
         t["exchange_protection_update_failures"] = failures
