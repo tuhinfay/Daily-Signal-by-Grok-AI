@@ -763,7 +763,7 @@ def trade_indicator_loop():
             time_mod.sleep(20)
 
 
-_bot_config = {"enabled": False, "symbols": "", "min_score": 75, "min_quality": "A", "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8, "exit_on_opposite": True, "trade_style": "day", "cooldown_minutes": 30, "max_symbol_trades_day": 3, "max_daily_loss_pct": 2.0, "min_rr": 1.5, "direction": "both", "advanced_enabled": False, "advanced_sl_pct": 0.0, "advanced_tp1_pct": 0.0, "advanced_tp2_pct": 0.0, "advanced_limit_offset_pct": 0.0, "advanced_profit_lock": True, "advanced_profit_activation_pct": 0.8, "advanced_profit_callback_pct": 0.3, "dca_range_min_pct": 0.0, "dca_range_max_pct": 0.0}
+_bot_config = {"enabled": False, "symbols": "", "min_score": 75, "min_quality": "A", "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8, "exit_on_opposite": True, "trade_style": "day", "cooldown_minutes": 30, "max_symbol_trades_day": 3, "max_daily_loss_pct": 2.0, "min_rr": 1.5, "direction": "both", "advanced_enabled": False, "advanced_sl_pct": 0.0, "advanced_tp1_pct": 0.0, "advanced_tp2_pct": 0.0, "advanced_limit_offset_pct": 0.0, "advanced_profit_lock": False, "advanced_profit_activation_pct": 0.8, "advanced_profit_callback_pct": 0.3, "dca_range_min_pct": 0.0, "dca_range_max_pct": 0.0}
 _auto_trade_runtime = {}
 _auto_trade_runtime_lock = threading.RLock()
 
@@ -1132,7 +1132,7 @@ def _run_paper_auto_bot(signals):
             max_adds = max(1, min(int(cfg.get("dca_max_orders") or 3), 100))
             multiplier = max(1.0, min(float(cfg.get("dca_multiplier") or 1.0), 2.0))
             for position in list(opened):
-                if not position.get("auto_trade") or position.get("status") != "OPEN": continue
+                if not position.get("auto_trade") or position.get("status") != "OPEN" or position.get("tp1_filled"): continue
                 adds = int(position.get("dca_count") or 0)
                 if adds >= max_adds: continue
                 mark = float(_cache.get("prices", {}).get(position.get("symbol")) or position.get("current_price") or 0)
@@ -1774,7 +1774,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             continue
 
         # Optional per-position DCA: adverse move from latest fill, bounded by count and optional range.
-        if t.get("advanced_dca_enabled") and not t.get("auto_trade") and int(t.get("dca_count") or 0) < int(t.get("dca_max_orders") or 3):
+        if t.get("advanced_dca_enabled") and not t.get("tp1_filled") and not t.get("auto_trade") and int(t.get("dca_count") or 0) < int(t.get("dca_max_orders") or 3):
             adds = int(t.get("dca_count") or 0); hist = t.get("dca_history") or []
             anchor = float(hist[-1].get("price") or entry) if hist else entry
             gap = max(0.001, min(float(t.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
@@ -1940,6 +1940,8 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             t["notional"] = round(entry * remaining_qty, 2)
             t["tp2_filled"] = True
             t["hit"] = "TP2"
+            if t.get("exchange_executions"):
+                _apply_tp1_exchange_profit_lock(t)  # resize the protective stop to the remaining runner
             if t.get("exchange_executions") and t.get("trailing_active"):
                 for exchange_id, execution in (t.get("exchange_executions") or {}).items():
                     if execution.get("status") != "OPEN": continue
@@ -3508,7 +3510,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="row2"><div><label>SL % override</label><input type="number" id="m_sl_pct" min="0" max="50" step="0.1" placeholder="Optional"></div><div><label>TP1 % override</label><input type="number" id="m_tp1_pct" min="0" max="100" step="0.1" placeholder="Optional"></div></div>
       <div class="row2"><div><label>TP2 % override</label><input type="number" id="m_tp2_pct" min="0" max="200" step="0.1" placeholder="Optional"></div><div><label>Profit-lock activation %</label><input type="number" id="m_profit_activation" min="0.1" max="50" step="0.1" value="0.8"></div></div>
       <label>Profit-lock callback %</label><input type="number" id="m_profit_callback" min="0.1" max="5" step="0.1" value="0.3">
-      <label><input type="checkbox" id="m_profit_lock" checked> Enable profit-lock trailing</label>
+      <label><input type="checkbox" id="m_profit_lock"> Enable profit-lock trailing</label>
       <p class="hint">DCA adds exposure. Maximum orders and order size are capped; use conservative values.</p>
     </details>
     <div id="order_preview" class="order-preview">Value 0 USDT · Margin 0 USDT · Qty 0.000000</div><div id="liq_preview" class="liq-preview" aria-live="polite">Add amount + SL for liquidation estimate.</div><div id="scale_preview" class="scale-preview" style="display:none"></div>
