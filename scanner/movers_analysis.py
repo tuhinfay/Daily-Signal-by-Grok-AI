@@ -108,7 +108,7 @@ def analyze_daily_history(rows: Iterable[Iterable[Any]], current_price: float) -
 
     # Conditional 7-day watch plan, separate from Movers ranking and Signals.
     # This is a scenario to monitor, not an automatic entry or a forecast.
-    plan_side, plan_reason = "WAIT", "দিক পরিষ্কার নয়; confirmation-এর অপেক্ষা"
+    plan_side, plan_reason = "WAIT", "Direction is unclear; wait for confirmation"
     plan_entry_low = plan_entry_high = plan_stop = plan_target_1 = plan_target_2 = None
     if atr14 > 0 and change1 is not None and change3 is not None:
         if momentum == "Bullish · strengthening" and (rsi14 or 50) < 68 and (range_position or 50) < 82:
@@ -116,7 +116,7 @@ def analyze_daily_history(rows: Iterable[Iterable[Any]], current_price: float) -
             plan_entry_low, plan_entry_high = price - atr14 * 0.35, price + atr14 * 0.05
             plan_stop = plan_entry_low - atr14 * 1.2
             plan_target_1, plan_target_2 = price + atr14 * 1.5, price + atr14 * 2.5
-            plan_reason = "গতি উপরের দিকে; Entry zone-এ ফিরে এলে confirmation দেখুন"
+            plan_reason = "Momentum is bullish; wait for a confirmed pullback into the entry zone"
         elif momentum == "Bearish · strengthening" and (rsi14 or 50) > 32 and (range_position or 50) > 18:
             plan_side = "SHORT"
             plan_entry_low, plan_entry_high = price - atr14 * 0.05, price + atr14 * 0.35
