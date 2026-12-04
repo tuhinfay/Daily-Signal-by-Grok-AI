@@ -24,6 +24,11 @@ exchange_manager.load_local_env()  # Load local credentials before APP_USERNAME 
 import config
 
 app = FastAPI(title="Daily Signal by Tuhinfay", version="4.0.0")
+
+# Conservative price-move buffer for a post-TP1 stop; actual costs vary by venue and account tier.
+TP1_PROFIT_LOCK_BUFFER_PCT = 0.25
+TP1_CLOSE_PCT = 40.0
+TP2_REMAINING_CLOSE_PCT = 50.0  # 50% of the remaining 60% = 30% of the original position.
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 # Backend-only password authentication with an HttpOnly session cookie.
@@ -290,7 +295,49 @@ def _execute_exchange_reduce(trade, fraction=1.0):
     trade["estimated_exchange_realized_pnl"] = round(sum(float(x.get("estimated_realized_pnl") or 0) for x in executions.values()), 8)
     trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
     remaining = [x for x in executions.values() if x.get("status") in ("OPEN", "PENDING")]
-    return {"ok": not failures and not remaining, "failures": failures, "remaining": len(remaining)}
+    # A partial reduction is successful while the remaining position stays OPEN.
+    reductions_confirmed = all(float(executions[key].get("closed_amount") or 0) > 0 and executions[key].get("status") in ("OPEN", "CLOSED") for key in active)
+    full_exit = float(fraction) >= 0.999999
+    return {"ok": not failures and reductions_confirmed and (not full_exit or not remaining), "failures": failures, "remaining": len(remaining), "partial": not full_exit and reductions_confirmed}
+
+
+def _tp1_profit_lock_price(entry, side, buffer_pct=TP1_PROFIT_LOCK_BUFFER_PCT):
+    """Return a conservative stop beyond entry to help cover round-trip trading costs."""
+    entry = float(entry or 0)
+    buffer = max(0.0, float(buffer_pct or 0)) / 100.0
+    if entry <= 0:
+        raise ValueError("INVALID_ENTRY_FOR_PROFIT_LOCK")
+    return round(entry * (1 + buffer if str(side).upper() == "LONG" else 1 - buffer), 8)
+
+
+def _apply_tp1_exchange_profit_lock(trade):
+    """Install the fee-buffered native SL on every still-open exchange position."""
+    executions = trade.get("exchange_executions") or {}
+    if not executions:
+        return {"ok": True, "paper": True}
+    failures = {}
+    stop_price = _tp1_profit_lock_price(trade.get("entry"), trade.get("side"))
+    mode = trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]
+    for exchange_id, execution in executions.items():
+        if execution.get("status") != "OPEN":
+            continue
+        try:
+            execution.update(execution_manager.update_position_stop(
+                execution=execution, exchange_id=exchange_id, mode=mode,
+                side=trade["side"], stop_loss=stop_price))
+            execution.pop("profit_lock_error", None)
+            execution["profit_lock_stop_verified"] = True
+        except Exception as exc:
+            execution["profit_lock_stop_verified"] = False
+            execution["profit_lock_error"] = str(exc)[:220]
+            failures[exchange_id] = execution["profit_lock_error"]
+    trade["tp1_profit_lock_price"] = stop_price
+    trade["tp1_exchange_stop_verified"] = not failures and all(
+        row.get("status") != "OPEN" or row.get("profit_lock_stop_verified")
+        for row in executions.values()
+    )
+    trade["tp1_profit_lock_errors"] = failures
+    return {"ok": not failures, "stop_loss": stop_price, "failures": failures}
 
 
 def _sync_exchange_execution_state():
@@ -716,7 +763,7 @@ def trade_indicator_loop():
             time_mod.sleep(20)
 
 
-_bot_config = {"enabled": False, "symbols": "", "min_score": 75, "min_quality": "A", "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8, "exit_on_opposite": True, "trade_style": "day", "cooldown_minutes": 30, "max_symbol_trades_day": 3, "max_daily_loss_pct": 2.0, "min_rr": 1.5, "direction": "both", "advanced_enabled": False, "advanced_sl_pct": 0.0, "advanced_tp1_pct": 0.0, "advanced_tp2_pct": 0.0, "advanced_limit_offset_pct": 0.0, "advanced_profit_lock": False, "advanced_profit_activation_pct": 0.8, "advanced_profit_callback_pct": 0.5, "dca_range_min_pct": 0.0, "dca_range_max_pct": 0.0}
+_bot_config = {"enabled": False, "symbols": "", "min_score": 75, "min_quality": "A", "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8, "exit_on_opposite": True, "trade_style": "day", "cooldown_minutes": 30, "max_symbol_trades_day": 3, "max_daily_loss_pct": 2.0, "min_rr": 1.5, "direction": "both", "advanced_enabled": False, "advanced_sl_pct": 0.0, "advanced_tp1_pct": 0.0, "advanced_tp2_pct": 0.0, "advanced_limit_offset_pct": 0.0, "advanced_profit_lock": True, "advanced_profit_activation_pct": 0.8, "advanced_profit_callback_pct": 0.3, "dca_range_min_pct": 0.0, "dca_range_max_pct": 0.0}
 _auto_trade_runtime = {}
 _auto_trade_runtime_lock = threading.RLock()
 
@@ -1083,7 +1130,7 @@ def _run_paper_auto_bot(signals):
         if cfg.get("advanced_enabled") and cfg.get("dca_enabled") and strategy != "hybrid":
             gap = max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
             max_adds = max(1, min(int(cfg.get("dca_max_orders") or 3), 100))
-            multiplier = max(1.0, min(float(cfg.get("dca_multiplier") or 2.0), 3.0))
+            multiplier = max(1.0, min(float(cfg.get("dca_multiplier") or 1.0), 2.0))
             for position in list(opened):
                 if not position.get("auto_trade") or position.get("status") != "OPEN": continue
                 adds = int(position.get("dca_count") or 0)
@@ -1755,9 +1802,20 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                     if float(t.get("tp2_pct_setting") or 0)>0 and not t.get("exchange_executions"):
                         p=float(t["tp2_pct_setting"])/100; t["tp2"]=entry*(1+p if side=="LONG" else 1-p)
                     print(f"[trade-dca] {t.get('symbol')} add {adds+1} @ {price}")
+        if t.get("tp1_filled") and t.get("exchange_executions") and not t.get("tp1_exchange_stop_verified"):
+            last_lock_attempt = t.get("tp1_profit_lock_last_attempt")
+            retry_lock = True
+            if last_lock_attempt:
+                try: retry_lock = (datetime.now(timezone.utc) - datetime.fromisoformat(last_lock_attempt)).total_seconds() >= 30
+                except Exception: retry_lock = True
+            if retry_lock:
+                t["tp1_profit_lock_last_attempt"] = datetime.now(timezone.utc).isoformat()
+                _apply_tp1_exchange_profit_lock(t)
         callback = float(t.get("callback_rate") or t.get("trailing_pct") or 0)
         activation = float(t.get("trailing_activation_price") or 0)
-        if t.get("profit_lock_enabled") and float(t.get("profit_activation_pct") or 0)>0:
+        if t.get("tp1_filled"):
+            activation = float(t.get("trailing_activation_price") or price)
+        elif t.get("profit_lock_enabled") and float(t.get("profit_activation_pct") or 0)>0:
             ap=float(t.get("profit_activation_pct") or 0.8)/100
             activation=entry*(1+ap if side=="LONG" else 1-ap)
         active = bool(t.get("trailing_active"))
@@ -1809,21 +1867,21 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             pnl = (price - entry) * qty
             t["pnl_pct"] = round(((price - entry) / entry) * 100 * lev, 3)
             trigger = "SL" if price <= float(t.get("stop_loss") or 0) else (
-                "TP2" if t.get("tp2") and price >= float(t["tp2"]) else (
-                    "TP1" if t.get("tp1") and price >= float(t["tp1"]) and not t.get("tp1_filled") else None
+                "TP1" if t.get("tp1") and price >= float(t["tp1"]) and not t.get("tp1_filled") else (
+                    "TP2" if t.get("tp2") and price >= float(t["tp2"]) and not t.get("tp2_filled") else None
                 )
             )
         else:
             pnl = (entry - price) * qty
             t["pnl_pct"] = round(((entry - price) / entry) * 100 * lev, 3)
             trigger = "SL" if price >= float(t.get("stop_loss") or float("inf")) else (
-                "TP2" if t.get("tp2") and price <= float(t["tp2"]) else (
-                    "TP1" if t.get("tp1") and price <= float(t["tp1"]) and not t.get("tp1_filled") else None
+                "TP1" if t.get("tp1") and price <= float(t["tp1"]) and not t.get("tp1_filled") else (
+                    "TP2" if t.get("tp2") and price <= float(t["tp2"]) and not t.get("tp2_filled") else None
                 )
             )
 
         if trigger == "TP1":
-            close_pct = max(1.0, min(float(t.get("tp1_close_pct") or 50.0), 99.0))
+            close_pct = max(1.0, min(float(t.get("tp1_close_pct") or TP1_CLOSE_PCT), 99.0))
             if t.get("exchange_executions"):
                 exchange_close = _execute_exchange_reduce(t, fraction=close_pct / 100.0)
                 if not exchange_close.get("ok"):
@@ -1845,9 +1903,57 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             t["notional"] = round(entry * remaining_qty, 2)
             t["tp1_filled"] = True
             t["hit"] = "TP1"
+            t["stop_loss"] = _tp1_profit_lock_price(entry, side)
+            t["tp1_profit_lock_last_attempt"] = datetime.now(timezone.utc).isoformat()
+            if t.get("exchange_executions"):
+                lock_result = _apply_tp1_exchange_profit_lock(t)
+                if not lock_result.get("ok"):
+                    t["exchange_exit_error"] = "TP1 filled, but exchange profit-lock stop needs verification: " + str(lock_result.get("failures") or {})
+            t["callback_rate"] = max(0.1, min(float(t.get("callback_rate") or t.get("trailing_pct") or 0.3), 5.0))
+            t["trailing_pct"] = t["callback_rate"]
+            t["profit_lock_enabled"] = True
+            t["trailing_activation_price"] = price
+            t["trailing_active"] = True
+            t["peak_price"] = price
+            t["trough_price"] = price
             pnl = (price - entry) * remaining_qty if side == "LONG" else (entry - price) * remaining_qty
             t["unrealized_pnl"] = round(pnl, 4)
-        elif trigger in ("SL", "TP2"):
+        elif trigger == "TP2":
+            close_pct = max(1.0, min(float(t.get("tp2_remaining_close_pct") or TP2_REMAINING_CLOSE_PCT), 99.0))
+            if t.get("exchange_executions"):
+                exchange_close = _execute_exchange_reduce(t, fraction=close_pct / 100.0)
+                if not exchange_close.get("ok"):
+                    t["exchange_exit_error"] = exchange_close.get("failures") or "TP2 partial reduction not confirmed"
+                    t["unrealized_pnl"] = round(pnl, 4)
+                    db.save_trade(t)
+                    continue
+                t["estimated_exchange_partial_pnl"] = round(float(t.get("estimated_exchange_realized_pnl") or 0), 4)
+            else:
+                partial_pnl = pnl * close_pct / 100.0
+                _account["balance"] = round(float(_account.get("balance", 0)) + partial_pnl, 2)
+                _account["realized_pnl"] = round(float(_account.get("realized_pnl", 0)) + partial_pnl, 2)
+                t["realized_pnl"] = round(float(t.get("realized_pnl") or 0) + partial_pnl, 4)
+            closed_qty = qty * close_pct / 100.0
+            remaining_qty = max(0.0, qty - closed_qty)
+            t["qty"] = round(remaining_qty, 8)
+            t["margin"] = round(float(t.get("margin") or 0) * (remaining_qty / qty), 2)
+            t["notional"] = round(entry * remaining_qty, 2)
+            t["tp2_filled"] = True
+            t["hit"] = "TP2"
+            if t.get("exchange_executions") and t.get("trailing_active"):
+                for exchange_id, execution in (t.get("exchange_executions") or {}).items():
+                    if execution.get("status") != "OPEN": continue
+                    try:
+                        execution.update(execution_manager.update_position_trailing(
+                            execution=execution, exchange_id=exchange_id,
+                            mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
+                            side=side, callback_rate=float(t.get("callback_rate") or 0.3),
+                            activation_price=float(t.get("trailing_activation_price") or price)))
+                    except Exception as exc:
+                        execution["native_trailing_error"] = str(exc)[:220]
+            remaining_pnl = (price - entry) * remaining_qty if side == "LONG" else (entry - price) * remaining_qty
+            t["unrealized_pnl"] = round(remaining_pnl, 4)
+        elif trigger == "SL":
             if t.get("exchange_executions"):
                 exchange_close = _execute_exchange_reduce(t, fraction=1.0)
                 if not exchange_close.get("ok"):
@@ -2142,7 +2248,7 @@ async def get_auto_trade():
 @app.post("/api/auto-trade")
 async def set_auto_trade(body: Dict[str, Any]):
     try:
-        _bot_config.update({"advanced_enabled": bool(body.get("advanced_enabled", False)), "advanced_sl_pct": max(0.0,min(float(body.get("advanced_sl_pct",0)),50.0)), "advanced_tp1_pct": max(0.0,min(float(body.get("advanced_tp1_pct",0)),100.0)), "advanced_tp2_pct": max(0.0,min(float(body.get("advanced_tp2_pct",0)),200.0)), "advanced_limit_offset_pct": max(0.0,min(float(body.get("advanced_limit_offset_pct",0)),20.0)), "advanced_profit_lock": bool(body.get("advanced_profit_lock",False)), "advanced_profit_activation_pct": max(0.1,min(float(body.get("advanced_profit_activation_pct",0.8)),50.0)), "advanced_profit_callback_pct": max(0.1,min(float(body.get("advanced_profit_callback_pct",0.5)),5.0)), "dca_range_min_pct": max(0.0,min(float(body.get("dca_range_min_pct",0)),50.0)), "dca_range_max_pct": max(0.0,min(float(body.get("dca_range_max_pct",0)),100.0)), "enabled": bool(body.get("enabled", False)), "symbols": str(body.get("symbols") or "").upper().replace(" ", "")[:500], "min_score": max(60,min(int(body.get("min_score",75)),100)), "min_quality": str(body.get("min_quality") or "A").upper(), "amount_usd": max(5.0,min(float(body.get("amount_usd",50)),1000000.0)), "max_open": max(1,min(int(body.get("max_open",2)),100)), "trailing_pct": max(0.0,min(float(body.get("trailing_pct",0.8)),5.0)), "exit_on_opposite": bool(body.get("exit_on_opposite",True)), "trade_style": str(body.get("trade_style") or "day").lower(), "cooldown_minutes": max(0,min(int(body.get("cooldown_minutes",30)),1440)), "max_symbol_trades_day": max(1,min(int(body.get("max_symbol_trades_day",3)),30)), "max_daily_loss_pct": max(0.0,min(float(body.get("max_daily_loss_pct",2.0)),20.0)), "min_rr": max(1.0,min(float(body.get("min_rr",1.5)),10.0)), "direction": str(body.get("direction") or "both").lower(), "dca_enabled": bool(body.get("dca_enabled", False)), "dca_gap_pct": max(0.1,min(float(body.get("dca_gap_pct",1.5)),20.0)), "dca_max_orders": max(1,min(int(body.get("dca_max_orders",3)),100)), "dca_multiplier": max(1.0,min(float(body.get("dca_multiplier",2.0)),3.0))})
+        _bot_config.update({"advanced_enabled": bool(body.get("advanced_enabled", False)), "advanced_sl_pct": max(0.0,min(float(body.get("advanced_sl_pct",0)),50.0)), "advanced_tp1_pct": max(0.0,min(float(body.get("advanced_tp1_pct",0)),100.0)), "advanced_tp2_pct": max(0.0,min(float(body.get("advanced_tp2_pct",0)),200.0)), "advanced_limit_offset_pct": max(0.0,min(float(body.get("advanced_limit_offset_pct",0)),20.0)), "advanced_profit_lock": bool(body.get("advanced_profit_lock",False)), "advanced_profit_activation_pct": max(0.1,min(float(body.get("advanced_profit_activation_pct",0.8)),50.0)), "advanced_profit_callback_pct": max(0.1,min(float(body.get("advanced_profit_callback_pct",0.5)),5.0)), "dca_range_min_pct": max(0.0,min(float(body.get("dca_range_min_pct",0)),50.0)), "dca_range_max_pct": max(0.0,min(float(body.get("dca_range_max_pct",0)),100.0)), "enabled": bool(body.get("enabled", False)), "symbols": str(body.get("symbols") or "").upper().replace(" ", "")[:500], "min_score": max(60,min(int(body.get("min_score",75)),100)), "min_quality": str(body.get("min_quality") or "A").upper(), "amount_usd": max(5.0,min(float(body.get("amount_usd",50)),1000000.0)), "max_open": max(1,min(int(body.get("max_open",2)),100)), "trailing_pct": max(0.0,min(float(body.get("trailing_pct",0.8)),5.0)), "exit_on_opposite": bool(body.get("exit_on_opposite",True)), "trade_style": str(body.get("trade_style") or "day").lower(), "cooldown_minutes": max(0,min(int(body.get("cooldown_minutes",30)),1440)), "max_symbol_trades_day": max(1,min(int(body.get("max_symbol_trades_day",3)),30)), "max_daily_loss_pct": max(0.0,min(float(body.get("max_daily_loss_pct",2.0)),20.0)), "min_rr": max(1.0,min(float(body.get("min_rr",1.5)),10.0)), "direction": str(body.get("direction") or "both").lower(), "dca_enabled": bool(body.get("dca_enabled", False)), "dca_gap_pct": max(0.1,min(float(body.get("dca_gap_pct",1.5)),20.0)), "dca_max_orders": max(1,min(int(body.get("dca_max_orders",2)),10)), "dca_multiplier": max(1.0,min(float(body.get("dca_multiplier",1.0)),2.0))})
         if _bot_config["dca_range_max_pct"] and _bot_config["dca_range_max_pct"] < _bot_config["dca_range_min_pct"]:
             return JSONResponse({"ok":False,"error":"DCA range maximum must be greater than minimum"},status_code=400)
         if _bot_config["trade_style"] not in ("scalp","day","swing"): _bot_config["trade_style"] = "day"
@@ -2583,6 +2689,8 @@ def create_trade(body: TradeCreate):
     trade = {
         "id": tid, "symbol": sym, "side": side, "position_mode": "HEDGE", "order_type": order_type, "order_price": entry_price if order_type == "LIMIT" else None, "limit_price": entry_price if order_type == "LIMIT" else None,
         "entry": entry_price, "stop_loss": body.stop_loss, "tp1": body.tp1, "tp2": body.tp2,
+        "tp1_close_pct": TP1_CLOSE_PCT, "tp2_remaining_close_pct": TP2_REMAINING_CLOSE_PCT,
+        "tp1_filled": False, "tp2_filled": False,
         "leverage": lev, "use_max_leverage": bool(body.use_max_leverage), "max_leverage": (None if active_exchanges else max_lev), "leverage_verified": (False if active_exchanges else max_lev is not None), "margin_mode": margin_mode,
         "trade_style": (str(body.trade_style).lower() if str(body.trade_style or "").lower() in ("scalp", "day", "swing") else "day"),
         "signal_adx": body.signal_adx, "signal_rsi": body.signal_rsi,
@@ -2595,8 +2703,8 @@ def create_trade(body: TradeCreate):
         "dca_reference_entry": entry_price,
         "advanced_dca_enabled": bool(body.advanced_enabled and body.dca_enabled),
         "dca_gap_pct": max(0.1, min(float(body.dca_gap_pct or 1.5), 20.0)),
-        "dca_max_orders": max(1, min(int(body.dca_max_orders or 3), 100)),
-        "dca_multiplier": max(1.0, min(float(body.dca_multiplier or 1.5), 3.0)),
+        "dca_max_orders": max(1, min(int(body.dca_max_orders or 2), 10)),
+        "dca_multiplier": max(1.0, min(float(body.dca_multiplier or 1.0), 2.0)),
         "dca_lower_price": float(body.dca_lower_price or 0) or None,
         "dca_upper_price": float(body.dca_upper_price or 0) or None,
         "auto_dca_base_usd": round(notional, 2),
@@ -3282,11 +3390,11 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <div id="botAdvancedFields" style="display:none">
         <div class="row2"><div><label>SL % override (0 = signal)</label><input id="botAdvSL" type="number" min="0" max="50" step="0.1" value="0"></div><div><label>TP1 % override (0 = signal)</label><input id="botAdvTP1" type="number" min="0" max="100" step="0.1" value="0"></div></div>
         <div class="row2"><div><label>TP2 % override (0 = signal)</label><input id="botAdvTP2" type="number" min="0" max="200" step="0.1" value="0"></div><div><label>Limit Entry Offset % (0 = market)</label><input id="botAdvOffset" type="number" min="0" max="20" step="0.1" value="0"></div></div>
-        <div class="row2"><div><label>Profit-lock activation %</label><input id="botAdvActivation" type="number" min="0.1" max="50" step="0.1" value="0.8"></div><div><label>Profit-lock callback %</label><input id="botAdvCallback" type="number" min="0.1" max="5" step="0.1" value="0.5"></div></div>
+        <div class="row2"><div><label>Profit-lock activation %</label><input id="botAdvActivation" type="number" min="0.1" max="50" step="0.1" value="0.8"></div><div><label>Profit-lock callback %</label><input id="botAdvCallback" type="number" min="0.1" max="5" step="0.1" value="0.3"></div></div>
         <label><input id="botAdvProfitLock" type="checkbox"> Enable profit-lock trailing</label>
         <div class="bot-section-title" style="margin-top:14px">DCA & Scaled Entry</div>
         <div class="row2"><div><label>Auto DCA / Scale</label><select id="botDcaEnabled"><option value="false">OFF</option><option value="true">ON</option></select></div><div><label>Entry gap (%)</label><input id="botDcaGap" type="number" min="0.1" max="20" step="0.1" value="1.5"></div></div>
-        <div class="row2"><div><label>Maximum add orders</label><input id="botDcaMax" type="number" min="1" max="100" value="3"></div><div><label>Next order multiplier</label><input id="botDcaMultiplier" type="number" min="1" max="3" step="0.1" value="2"></div></div>
+        <div class="row2"><div><label>Maximum add orders</label><input id="botDcaMax" type="number" min="1" max="10" value="2"></div><div><label>Next order multiplier</label><input id="botDcaMultiplier" type="number" min="1" max="2" step="0.1" value="1"></div></div>
         <div class="row2"><div><label>DCA range from %</label><input id="botDcaMinPct" type="number" min="0" max="50" step="0.1" value="0"></div><div><label>DCA range up to % (0 = no cap)</label><input id="botDcaMaxPct" type="number" min="0" max="100" step="0.1" value="0"></div></div>
         <small class="bot-help">Adds to an existing bot position after each adverse price move by the configured gap. Adds are capped by order count and multiplier.</small>
         </div>
@@ -3394,13 +3502,13 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     </div>
     <details class="trade-details" id="addAdvanced"><summary>Advanced Option</summary>
       <label><input type="checkbox" id="m_adv_dca"> Enable DCA</label>
-      <div class="row2"><div><label>DCA gap %</label><input type="number" id="m_dca_gap" min="0.1" max="20" step="0.1" value="1.5"></div><div><label>Maximum DCA orders</label><input type="number" id="m_dca_max" min="1" max="100" value="3"></div></div>
-      <div class="row2"><div><label>DCA multiplier</label><input type="number" id="m_dca_mult" min="1" max="3" step="0.1" value="1.5"></div><div><label>Limit Entry Offset %</label><input type="number" id="m_limit_offset" min="0" max="20" step="0.1" placeholder="Optional"></div></div>
+      <div class="row2"><div><label>DCA gap %</label><input type="number" id="m_dca_gap" min="0.1" max="20" step="0.1" value="1.5"></div><div><label>Maximum DCA orders</label><input type="number" id="m_dca_max" min="1" max="10" value="2"></div></div>
+      <div class="row2"><div><label>DCA multiplier</label><input type="number" id="m_dca_mult" min="1" max="2" step="0.1" value="1"></div><div><label>Limit Entry Offset %</label><input type="number" id="m_limit_offset" min="0" max="20" step="0.1" placeholder="Optional"></div></div>
       <div class="row2"><div><label>DCA lower price (optional)</label><input type="number" id="m_dca_low" min="0" step="any"></div><div><label>DCA upper price (optional)</label><input type="number" id="m_dca_high" min="0" step="any"></div></div>
       <div class="row2"><div><label>SL % override</label><input type="number" id="m_sl_pct" min="0" max="50" step="0.1" placeholder="Optional"></div><div><label>TP1 % override</label><input type="number" id="m_tp1_pct" min="0" max="100" step="0.1" placeholder="Optional"></div></div>
       <div class="row2"><div><label>TP2 % override</label><input type="number" id="m_tp2_pct" min="0" max="200" step="0.1" placeholder="Optional"></div><div><label>Profit-lock activation %</label><input type="number" id="m_profit_activation" min="0.1" max="50" step="0.1" value="0.8"></div></div>
-      <label>Profit-lock callback %</label><input type="number" id="m_profit_callback" min="0.1" max="5" step="0.1" value="0.5">
-      <label><input type="checkbox" id="m_profit_lock"> Enable profit-lock trailing</label>
+      <label>Profit-lock callback %</label><input type="number" id="m_profit_callback" min="0.1" max="5" step="0.1" value="0.3">
+      <label><input type="checkbox" id="m_profit_lock" checked> Enable profit-lock trailing</label>
       <p class="hint">DCA adds exposure. Maximum orders and order size are capped; use conservative values.</p>
     </details>
     <div id="order_preview" class="order-preview">Value 0 USDT · Margin 0 USDT · Qty 0.000000</div><div id="liq_preview" class="liq-preview" aria-live="polite">Add amount + SL for liquidation estimate.</div><div id="scale_preview" class="scale-preview" style="display:none"></div>
@@ -3428,7 +3536,7 @@ function updateBotExecutionInfo(d){
  el.textContent=msg;
 }
 async function refreshAutoTradeExecutionInfo(){try{const r=await fetch('/api/auto-trade',{cache:'no-store'});if(r.ok)updateBotExecutionInfo(await r.json());}catch(e){}}
-async function loadBotSettings(){try{const d=await(await fetch('/api/auto-trade')).json(),c=d.config||{};updateBotExecutionInfo(d);botEnabled.value=String(!!c.enabled);botScore.value=c.min_score??75;botQuality.value=c.min_quality||'A';botStyle.value=['scalp','day','swing'].includes(c.trade_style)?c.trade_style:'day';document.querySelectorAll('input[name="botStyleChoice"]').forEach(x=>x.checked=x.value===botStyle.value);botDirection.value=c.direction||'both';botAmount.value=c.amount_usd??50;botMaxOpen.value=c.max_open??2;botTrail.value=c.trailing_pct??0.8;botMinRR.value=c.min_rr??1.5;botCooldown.value=c.cooldown_minutes??30;botMaxSymbolDay.value=c.max_symbol_trades_day??3;botDailyLoss.value=c.max_daily_loss_pct??2;botSymbols.value=c.symbols||'';botDcaEnabled.value=String(!!c.dca_enabled);botDcaGap.value=c.dca_gap_pct??1.5;botDcaMax.value=c.dca_max_orders??3;botDcaMultiplier.value=c.dca_multiplier??2;botDcaMinPct.value=c.dca_range_min_pct??0;botDcaMaxPct.value=c.dca_range_max_pct??0;botAdvanced.value=String(!!c.advanced_enabled);botAdvancedFields.style.display=c.advanced_enabled?'block':'none';botAdvSL.value=c.advanced_sl_pct??0;botAdvTP1.value=c.advanced_tp1_pct??0;botAdvTP2.value=c.advanced_tp2_pct??0;botAdvOffset.value=c.advanced_limit_offset_pct??0;botAdvActivation.value=c.advanced_profit_activation_pct??0.8;botAdvCallback.value=c.advanced_profit_callback_pct??0.5;botAdvProfitLock.checked=!!c.advanced_profit_lock;botOpposite.checked=c.exit_on_opposite!==false;botState.textContent=c.enabled?'ON':'OFF';botState.style.color=c.enabled?'#53d5aa':'';}catch(e){}}
+async function loadBotSettings(){try{const d=await(await fetch('/api/auto-trade')).json(),c=d.config||{};updateBotExecutionInfo(d);botEnabled.value=String(!!c.enabled);botScore.value=c.min_score??75;botQuality.value=c.min_quality||'A';botStyle.value=['scalp','day','swing'].includes(c.trade_style)?c.trade_style:'day';document.querySelectorAll('input[name="botStyleChoice"]').forEach(x=>x.checked=x.value===botStyle.value);botDirection.value=c.direction||'both';botAmount.value=c.amount_usd??50;botMaxOpen.value=c.max_open??2;botTrail.value=c.trailing_pct??0.8;botMinRR.value=c.min_rr??1.5;botCooldown.value=c.cooldown_minutes??30;botMaxSymbolDay.value=c.max_symbol_trades_day??3;botDailyLoss.value=c.max_daily_loss_pct??2;botSymbols.value=c.symbols||'';botDcaEnabled.value=String(!!c.dca_enabled);botDcaGap.value=c.dca_gap_pct??1.5;botDcaMax.value=c.dca_max_orders??2;botDcaMultiplier.value=c.dca_multiplier??1;botDcaMinPct.value=c.dca_range_min_pct??0;botDcaMaxPct.value=c.dca_range_max_pct??0;botAdvanced.value=String(!!c.advanced_enabled);botAdvancedFields.style.display=c.advanced_enabled?'block':'none';botAdvSL.value=c.advanced_sl_pct??0;botAdvTP1.value=c.advanced_tp1_pct??0;botAdvTP2.value=c.advanced_tp2_pct??0;botAdvOffset.value=c.advanced_limit_offset_pct??0;botAdvActivation.value=c.advanced_profit_activation_pct??0.8;botAdvCallback.value=c.advanced_profit_callback_pct??0.3;botAdvProfitLock.checked=c.advanced_profit_lock!==false;botOpposite.checked=c.exit_on_opposite!==false;botState.textContent=c.enabled?'ON':'OFF';botState.style.color=c.enabled?'#53d5aa':'';}catch(e){}}
 document.addEventListener('change',e=>{if(e.target.matches('input[name="botStyleChoice"]'))botStyle.value=e.target.value;});
 document.getElementById('botAdvanced').addEventListener('change',()=>{botAdvancedFields.style.display=botAdvanced.value==='true'?'block':'none';});
 async function saveBotSettings(){const p={advanced_enabled:botAdvanced.value==='true',advanced_sl_pct:+botAdvSL.value,advanced_tp1_pct:+botAdvTP1.value,advanced_tp2_pct:+botAdvTP2.value,advanced_limit_offset_pct:+botAdvOffset.value,advanced_profit_lock:botAdvProfitLock.checked,advanced_profit_activation_pct:+botAdvActivation.value,advanced_profit_callback_pct:+botAdvCallback.value,enabled:botEnabled.value==='true',min_score:+botScore.value,min_quality:botQuality.value,trade_style:botStyle.value,direction:botDirection.value,amount_usd:+botAmount.value,max_open:+botMaxOpen.value,trailing_pct:+botTrail.value,min_rr:+botMinRR.value,cooldown_minutes:+botCooldown.value,max_symbol_trades_day:+botMaxSymbolDay.value,max_daily_loss_pct:+botDailyLoss.value,symbols:botSymbols.value,dca_enabled:botDcaEnabled.value==='true',dca_gap_pct:+botDcaGap.value,dca_max_orders:+botDcaMax.value,dca_multiplier:+botDcaMultiplier.value,dca_range_min_pct:+botDcaMinPct.value||0,dca_range_max_pct:+botDcaMaxPct.value||0,exit_on_opposite:botOpposite.checked};try{const r=await fetch('/api/auto-trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Bot settings failed');return;}botState.textContent=d.config.enabled?'ON':'OFF';botState.style.color=d.config.enabled?'#53d5aa':'';updateBotExecutionInfo(d);const route=d.execution_mode==='EXCHANGE'?((d.enabled_exchanges||[]).join(', ').toUpperCase()+' '+String(d.mode||'demo').toUpperCase()):'paper only · no exchange enabled';toast(d.config.enabled?'Auto Trade saved · '+route:'Auto Trade settings saved');}catch(e){toast('Could not save Auto Trade settings');}}
