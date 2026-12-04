@@ -106,8 +106,31 @@ def analyze_daily_history(rows: Iterable[Iterable[Any]], current_price: float) -
     elif atr_pct and abs(changes["1d_pct"] or 0) >= max(2.0, atr_pct * 2.5):
         outside, abnormal = "Abnormal daily move", True
 
+    # Conditional 7-day watch plan, separate from Movers ranking and Signals.
+    # This is a scenario to monitor, not an automatic entry or a forecast.
+    plan_side, plan_reason = "WAIT", "দিক পরিষ্কার নয়; confirmation-এর অপেক্ষা"
+    plan_entry_low = plan_entry_high = plan_stop = plan_target_1 = plan_target_2 = None
+    if atr14 > 0 and change1 is not None and change3 is not None:
+        if momentum == "Bullish · strengthening" and (rsi14 or 50) < 68 and (range_position or 50) < 82:
+            plan_side = "LONG"
+            plan_entry_low, plan_entry_high = price - atr14 * 0.35, price + atr14 * 0.05
+            plan_stop = plan_entry_low - atr14 * 1.2
+            plan_target_1, plan_target_2 = price + atr14 * 1.5, price + atr14 * 2.5
+            plan_reason = "গতি উপরের দিকে; Entry zone-এ ফিরে এলে confirmation দেখুন"
+        elif momentum == "Bearish · strengthening" and (rsi14 or 50) > 32 and (range_position or 50) > 18:
+            plan_side = "SHORT"
+            plan_entry_low, plan_entry_high = price - atr14 * 0.05, price + atr14 * 0.35
+            plan_stop = plan_entry_high + atr14 * 1.2
+            plan_target_1, plan_target_2 = price - atr14 * 1.5, price - atr14 * 2.5
+
     return {
         "available": True, **changes,
+        "plan_side": plan_side, "plan_reason": plan_reason,
+        "plan_entry_low": round(plan_entry_low, 10) if plan_entry_low and plan_entry_low > 0 else None,
+        "plan_entry_high": round(plan_entry_high, 10) if plan_entry_high and plan_entry_high > 0 else None,
+        "plan_stop": round(plan_stop, 10) if plan_stop and plan_stop > 0 else None,
+        "plan_target_1": round(plan_target_1, 10) if plan_target_1 and plan_target_1 > 0 else None,
+        "plan_target_2": round(plan_target_2, 10) if plan_target_2 and plan_target_2 > 0 else None,
         "high_7d": round(recent7_high, 10), "low_7d": round(recent7_low, 10),
         "high_20d": round(recent20_high, 10), "low_20d": round(recent20_low, 10),
         "range_20d_pct": round(range20, 2) if range20 is not None else None,
