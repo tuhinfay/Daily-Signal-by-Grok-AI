@@ -1006,7 +1006,7 @@ This branch supports **Bybit and Binance USD-M Futures only** for optional excha
 
 - The default account mode is **Demo**.
 - Default profit-taking allocation: TP1 closes 40%, TP2 closes 50% of the remaining position, and the final 30% is managed as a trailing runner. After TP1, a 0.25% fee-buffered stop is requested beyond average entry; this is not a guaranteed net-profit promise.
-- Default DCA remains OFF. If deliberately enabled, the conservative starting values are 1.5% adverse spacing, at most 2 adds, and 1.0x equal-size adds; DCA increases exposure and can increase losses.
+- Default DCA remains OFF. If deliberately enabled, the starting values are 1.5% adverse spacing, at most 2 adds, and 1.5x Martingale sizing (editable from 1.0x to 5.0x); DCA increases exposure and can increase losses.
 - Bybit and Binance Demo/Live account modes are available, but **all exchange toggles are OFF by default**.
 - On the first run after this update, a one-time settings migration removes the retired Bitget entry and turns both supported exchanges OFF. Manual ON/OFF choices are preserved after that migration.
 - Changing Demo/Live mode turns all exchange toggles OFF.
