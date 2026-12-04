@@ -3033,9 +3033,9 @@ def create_trade(body: TradeCreate):
                 existing_trade["tp1_close_pct"] = 100.0
             elif existing_trade["sl_pct_setting"] > 0:
                 p = existing_trade["sl_pct_setting"]/100; existing_trade["stop_loss"] = avg*(1-p if side_avg=="LONG" else 1+p)
-            if existing_trade["tp1_pct_setting"] > 0:
+            if existing_trade["tp1_pct_setting"] > 0 and not existing_trade.get("scalp_full_exit"):
                 p = existing_trade["tp1_pct_setting"]/100; existing_trade["tp1"] = avg*(1+p if side_avg=="LONG" else 1-p)
-            if existing_trade["tp2_pct_setting"] > 0:
+            if existing_trade["tp2_pct_setting"] > 0 and not existing_trade.get("scalp_full_exit"):
                 p = existing_trade["tp2_pct_setting"]/100; existing_trade["tp2"] = avg*(1+p if side_avg=="LONG" else 1-p)
         current_mark = float(_cache.get("prices", {}).get(sym) or existing_trade.get("current_price") or entry_price)
         existing_trade["current_price"] = current_mark
