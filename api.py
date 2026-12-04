@@ -1164,6 +1164,11 @@ def _run_paper_auto_bot(signals):
                     anchor = float(history[-1].get("price") or entry0) if history else entry0
                     threshold = gap
                 triggered = mark <= anchor * (1-threshold) if side0 == "LONG" else mark >= anchor * (1+threshold)
+                if bool(cfg.get("dca_smart_catchup", True)) and ref_mode != "original" and position.get("dca_wait_rearm"):
+                    recovered = mark >= anchor * (1-threshold) if side0 == "LONG" else mark <= anchor * (1+threshold)
+                    if recovered:
+                        position["dca_wait_rearm"] = False
+                    triggered = False
                 dca_reference = original
                 adverse_pct = ((dca_reference-mark)/dca_reference*100.0) if side0 == "LONG" and dca_reference > 0 else ((mark-dca_reference)/dca_reference*100.0) if dca_reference > 0 else 0.0
                 range_min = max(0.0, float(cfg.get("dca_range_min_pct") or 0)); range_max = max(0.0, float(cfg.get("dca_range_max_pct") or 0))
@@ -1204,6 +1209,8 @@ def _run_paper_auto_bot(signals):
                     position["dca_next_step"] = max(step + 1, skipped_steps + 1)
                 else:
                     position["dca_next_step"] = max(1, step + 1) if ref_mode == "original" else 1
+                if bool(cfg.get("dca_smart_catchup", True)) and ref_mode != "original":
+                    position["dca_wait_rearm"] = True
                 position["auto_dca_base_usd"] = base_notional
                 position.setdefault("dca_history", []).append({"price": mark, "qty": round(add_qty, 8), "notional": round(add_notional, 2), "margin": round(add_margin, 2), "created_at": now.isoformat(), "auto": True})
                 position["current_price"] = mark
@@ -1836,6 +1843,11 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 anchor = float(hist[-1].get("price") or entry) if hist else entry
                 threshold = gap
             adverse = price <= anchor * (1-threshold) if side == "LONG" else price >= anchor * (1+threshold)
+            if t.get("dca_smart_catchup") and ref_mode != "original" and t.get("dca_wait_rearm"):
+                recovered = price >= anchor * (1-threshold) if side == "LONG" else price <= anchor * (1+threshold)
+                if recovered:
+                    t["dca_wait_rearm"] = False
+                adverse = False
             adverse_from_original = ((original-price)/original*100.0) if side == "LONG" and original > 0 else ((price-original)/original*100.0) if original > 0 else 0.0
             lower, upper = float(t.get("dca_lower_price") or 0), float(t.get("dca_upper_price") or 0)
             in_range = (not lower or price >= lower) and (not upper or price <= upper)
@@ -1858,6 +1870,8 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                         t["dca_next_step"] = max(step + 1, skipped_steps + 1)
                     else:
                         t["dca_next_step"] = max(1, step + 1) if ref_mode == "original" else 1
+                    if t.get("dca_smart_catchup") and ref_mode != "original":
+                        t["dca_wait_rearm"] = True
                     if t.get("scalp_full_exit"):
                         tp_pct = float(t.get("scalp_tp_pct") or 0.5) / 100.0
                         sl_pct = float(t.get("scalp_sl_pct") or 1.0) / 100.0
