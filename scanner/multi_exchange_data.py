@@ -78,7 +78,7 @@ def _find_perpetual(exchange, base: str):
 def _venue_snapshot(exchange_id: str, base: str):
     result = {"exchange": exchange_id, "status": "unavailable", "timeframes": {},
               "bid_usdt": None, "ask_usdt": None, "book_imbalance_pct": None,
-              "trades_count": 0, "error": None}
+              "open_interest_usd": None, "trades_count": 0, "error": None}
     started = time.time()
     try:
         exchange = _client(exchange_id)
@@ -119,6 +119,29 @@ def _venue_snapshot(exchange_id: str, base: str):
                     row["total_volume_usdt"] += notional
                     row["buy_usdt" if side == "buy" else "sell_usdt"] += notional
                     row["trades_count"] += 1
+        oi_error = None
+        try:
+            if exchange.has.get("fetchOpenInterest"):
+                oi = exchange.fetch_open_interest(symbol) or {}
+                info = oi.get("info") or {}
+                oi_value = (oi.get("openInterestValue") or info.get("openInterestValue")
+                            or info.get("sumOpenInterestValue"))
+                if oi_value is not None and float(oi_value) > 0:
+                    result["open_interest_usd"] = float(oi_value)
+                else:
+                    amount = (oi.get("openInterestAmount") or oi.get("openInterest")
+                              or info.get("openInterest"))
+                    if amount is not None and float(amount) > 0:
+                        mark = oi.get("markPrice") or info.get("markPrice")
+                        if not mark:
+                            ticker = exchange.fetch_ticker(symbol) or {}
+                            ticker_info = ticker.get("info") or {}
+                            mark = ticker.get("mark") or ticker_info.get("markPrice") or ticker.get("last")
+                        contract_size = float(market.get("contractSize") or 1.0)
+                        if mark is not None and float(mark) > 0:
+                            result["open_interest_usd"] = float(amount) * contract_size * float(mark)
+        except Exception as exc:
+            oi_error = str(exc)[:140]
         book_error = None
         try:
             book = exchange.fetch_order_book(symbol, limit=20) or {}
@@ -134,6 +157,8 @@ def _venue_snapshot(exchange_id: str, base: str):
             return result
         result.update({
             "status": "ok", "symbol": symbol, "timeframes": periods,
+            "open_interest_usd": round(result["open_interest_usd"], 2) if result["open_interest_usd"] is not None else None,
+            "oi_error": oi_error,
             "bid_usdt": round(bid_value, 2) if not book_error else None,
             "ask_usdt": round(ask_value, 2) if not book_error else None,
             "book_imbalance_pct": round((bid_value - ask_value) / depth_total * 100, 2) if depth_total and not book_error else None,
@@ -231,11 +256,29 @@ def _refresh_multi_exchange_context(base: str) -> None:
         ask = sum(float(v.get("ask_usdt") or 0) for v in valid)
         depth_total = bid + ask
         ml = _marketlight(base)
+        oi_venue_rows = [(str(v.get("exchange") or ""), float(v["open_interest_usd"]))
+                         for v in valid if v.get("open_interest_usd") is not None
+                         and float(v["open_interest_usd"]) > 0]
+        oi_venue_total = sum(value for _name, value in oi_venue_rows)
+        # Marketlight is already a cross-exchange aggregate. Prefer it as the
+        # canonical total; use the sum of direct CCXT venue snapshots only as fallback
+        # so Binance/Bybit events are not counted twice through overlapping sources.
+        marketlight_oi = (ml.get("open_interest_usd")
+                         if ml.get("open_interest_usd") is not None
+                         and float(ml.get("open_interest_usd") or 0) > 0 else None)
+        oi_total = marketlight_oi if marketlight_oi is not None else (oi_venue_total or None)
+        oi_sources = (["Marketlight aggregate"] if marketlight_oi is not None
+                      else [name for name, _value in oi_venue_rows])
         output = {
             "source": "CCXT public exchange APIs + Marketlight (CC BY 4.0)",
             "base": base, "updated_at": int(time.time() * 1000),
             "exchange_count": len(valid), "exchange_total": len(_EXCHANGE_IDS),
             "exchanges": venues, "timeframes": aggregated,
+            "open_interest_usd": round(oi_total, 2) if oi_total is not None else None,
+            "oi_venue_total_usd": round(oi_venue_total, 2) if oi_venue_total else None,
+            "oi_venue_count": len(oi_venue_rows),
+            "oi_venue_sources": [name for name, _value in oi_venue_rows],
+            "oi_sources": oi_sources,
             "bid_usdt": round(bid, 2) if depth_total else None,
             "ask_usdt": round(ask, 2) if depth_total else None,
             "book_imbalance_pct": round((bid - ask) / depth_total * 100, 2) if depth_total else None,
@@ -273,7 +316,9 @@ def get_multi_exchange_context(symbol: str) -> Dict[str, Any]:
         "source": "CCXT public exchange APIs + Marketlight (CC BY 4.0)",
         "base": base, "updated_at": None, "exchange_count": 0,
         "exchange_total": len(_EXCHANGE_IDS), "exchanges": [],
-        "timeframes": {}, "bid_usdt": None, "ask_usdt": None,
+        "timeframes": {}, "open_interest_usd": None, "oi_venue_total_usd": None,
+        "oi_venue_count": 0, "oi_venue_sources": [], "oi_sources": [],
+        "bid_usdt": None, "ask_usdt": None,
         "book_imbalance_pct": None, "marketlight": {"status": "refreshing", "liquidations": {}},
         "refreshing": base in _refreshing,
     }
