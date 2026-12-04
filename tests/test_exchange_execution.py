@@ -457,6 +457,20 @@ def test_binance_native_trailing_uses_callback_rate_and_hedge_side():
     assert params["positionSide"] == "LONG"
 
 
+def test_native_stop_update_installs_fee_buffered_stop_order():
+    from scanner.execution_manager import update_position_stop
+
+    client = FakeExchange()
+    result = update_position_stop(
+        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="binance",
+        mode="demo", side="LONG", stop_loss=100.25,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["stop_loss"] == 100.25
+    assert result["stop_order_id"] == "demo-order-1"
+    assert client.created[-1][5]["stopLossPrice"] == "100.25"
+
+
 def test_full_close_cancels_native_trailing_order_too():
     client = FakeExchange()
     result = execute_reduce(
