@@ -457,6 +457,30 @@ def test_binance_native_trailing_uses_callback_rate_and_hedge_side():
     assert params["positionSide"] == "LONG"
 
 
+def test_bybit_profit_lock_updates_native_position_stop():
+    from scanner.execution_manager import update_position_stop
+
+    class BybitStop(FakeExchange):
+        def __init__(self):
+            super().__init__()
+            self.stop_payload = None
+
+        def private_post_v5_position_trading_stop(self, params):
+            self.stop_payload = params
+            return {"retCode": 0, "retMsg": "OK", "result": {}}
+
+    client = BybitStop()
+    result = update_position_stop(
+        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="bybit",
+        mode="demo", side="SHORT", stop_loss=99.75,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["native_stop"] is True
+    assert result["native_stop_type"] == "BYBIT_POSITION_STOP"
+    assert client.stop_payload["stopLoss"] == "99.75"
+    assert client.stop_payload["positionIdx"] == 2
+
+
 def test_native_stop_update_installs_fee_buffered_stop_order():
     from scanner.execution_manager import update_position_stop
 
