@@ -921,6 +921,9 @@ class TradeUpdate(BaseModel):
     profit_lock_enabled: Optional[bool] = None
     profit_activation_pct: Optional[float] = None
     profit_callback_pct: Optional[float] = None
+    smart_trailing_mode: Optional[str] = None
+    smart_trailing_activation_pct: Optional[float] = None
+    smart_trailing_atr_multiplier: Optional[float] = None
 
 
 class DcaBody(BaseModel):
@@ -3293,6 +3296,15 @@ async def update_trade(tid: str, body: TradeUpdate):
         t["callback_rate"] = t["profit_callback_pct"]
         t["trailing_pct"] = t["profit_callback_pct"]
         t["trailing_active"] = False
+    if body.smart_trailing_mode is not None:
+        mode = str(body.smart_trailing_mode).lower()
+        if mode not in ("off", "atr", "supertrend", "combined"):
+            return JSONResponse({"ok": False, "error": "Invalid smart trailing mode"}, status_code=400)
+        t["smart_trailing_mode"] = mode
+    if body.smart_trailing_activation_pct is not None:
+        t["smart_trailing_activation_pct"] = max(0.1, min(float(body.smart_trailing_activation_pct), 20.0))
+    if body.smart_trailing_atr_multiplier is not None:
+        t["smart_trailing_atr_multiplier"] = max(0.5, min(float(body.smart_trailing_atr_multiplier), 6.0))
     _update_trade_liquidation_fields(t)
     db.save_trade(t)
     return {"ok": True, "trade": t}
