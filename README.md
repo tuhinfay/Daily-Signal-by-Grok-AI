@@ -1100,7 +1100,7 @@ Never copy .env or a live database into a public repository or ZIP.
 ### Optional Scalping Full-Exit Mode
 - Manual trades and Auto Trade can optionally use a single-target scalping mode that closes **100% of the remaining position** at the configured TP percentage; it does not use partial TP1/TP2 allocation.
 - TP and SL percentages are calculated from the current average entry. After each successful DCA, both levels are recalculated from the new weighted-average entry.
-- This mode is OFF by default. Configure the TP/SL percentages and verify the resulting exchange protection in Demo before using Live.
+- This mode is OFF by default. The exchange SL is installed natively where supported, but the single TP trigger and full-close action are app-managed: keep the VPS price monitor running. Configure the TP/SL percentages and verify the resulting exchange protection in Demo before using Live.
 
 ### Configurable Smart DCA
 - DCA remains optional. When enabled, the default sizing multiplier is **1.5x** (Martingale); users can set 1.0x for equal-size adds or choose another multiplier up to 5.0x. Maximum add count remains capped at 10.
