@@ -232,6 +232,9 @@ class BinanceClient:
                     "change": change,
                     "volume": volume,
                     "price": last,
+                    # Preserve Binance's exact ticker string so small-price contracts
+                    # never round to 0. The UI displays this value without reformatting.
+                    "price_text": str(ticker.get("lastPrice") or last),
                     "period": "rolling 24h",
                 })
 
