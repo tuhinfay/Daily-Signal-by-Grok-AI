@@ -717,20 +717,6 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
         return
     trends = _timeframe_trend_map(frames)
     adx_value = rsi_value = None
-    adaptive_values = {}
-    try:
-        entry_frame = frames.get("15m")
-        if entry_frame is not None and len(entry_frame) >= 50:
-            # Use only the last completed candle for stop calculations.
-            completed = add_indicators(entry_frame.iloc[:-1].copy())
-            row = get_latest(completed)
-            adaptive_values = {
-                "management_atr": float(row.get("atr") or 0),
-                "management_supertrend": float(row.get("supertrend") or 0),
-                "management_supertrend_direction": int(row.get("supertrend_direction") or 0),
-            }
-    except (TypeError, ValueError, KeyError, OverflowError):
-        adaptive_values = {}
     try:
         if frames.get("4h") is not None:
             value = float(get_latest(add_indicators(frames["4h"])).get("adx"))
@@ -754,9 +740,22 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             position["signal_adx"] = adx_value
         if rsi_value is not None:
             position["signal_rsi"] = rsi_value
-        if adaptive_values:
-            position.update(adaptive_values)
-        position["bias_1d" = position["timeframe_trends"].get("1d") or position.get("bias_1d") or "N/A"
+        management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
+        management_frame = frames.get(management_tf)
+        if management_frame is not None and len(management_frame) >= 50:
+            try:
+                # Only the last completed candle is allowed to move a protective stop.
+                completed = add_indicators(management_frame.iloc[:-1].copy())
+                row = get_latest(completed)
+                position.update({
+                    "management_atr": float(row.get("atr") or 0),
+                    "management_supertrend": float(row.get("supertrend") or 0),
+                    "management_supertrend_direction": int(row.get("supertrend_direction") or 0),
+                    "management_indicator_timeframe": management_tf,
+                })
+            except (TypeError, ValueError, KeyError, OverflowError):
+                pass
+        position["bias_1d"] = position["timeframe_trends"].get("1d") or position.get("bias_1d") or "N/A"
         position["bias_4h"] = position["timeframe_trends"].get("4h") or position.get("bias_4h") or "N/A"
         position["indicator_updated_at"] = stamp
         db.save_trade(position)
@@ -786,7 +785,7 @@ def trade_indicator_loop():
             time_mod.sleep(20)
 
 
-_bot_config = {"enabled": False, "symbols": "", "min_score": 75, "min_quality": "A", "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8, "exit_on_opposite": True, "trade_style": "day", "cooldown_minutes": 30, "max_symbol_trades_day": 3, "max_daily_loss_pct": 2.0, "min_rr": 1.5, "direction": "both", "advanced_enabled": False, "advanced_sl_pct": 0.0, "advanced_tp1_pct": 0.0, "advanced_tp2_pct": 0.0, "advanced_limit_offset_pct": 0.0, "advanced_profit_lock": False, "advanced_profit_activation_pct": 0.8, "advanced_profit_callback_pct": 0.3, "dca_range_min_pct": 0.0, "dca_range_max_pct": 0.0, "dca_enabled": False, "dca_gap_pct": 1.5, "dca_max_orders": 2, "dca_multiplier": 1.5, "dca_reference_mode": "original", "dca_smart_catchup": True, "scalp_full_exit": False, "scalp_tp_pct": 0.5, "scalp_sl_pct": 1.0, "smart_trailing_mode": "off", "smart_trailing_activation_pct": 0.8, "smart_trailing_atr_multiplier": 2.0}
+_bot_config = {"enabled": False, "symbols": "", "min_score": 75, "min_quality": "A", "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8, "exit_on_opposite": True, "trade_style": "day", "cooldown_minutes": 30, "max_symbol_trades_day": 3, "max_daily_loss_pct": 2.0, "min_rr": 1.5, "direction": "both", "advanced_enabled": False, "advanced_sl_pct": 0.0, "advanced_tp1_pct": 0.0, "advanced_tp2_pct": 0.0, "advanced_limit_offset_pct": 0.0, "advanced_profit_lock": False, "advanced_profit_activation_pct": 0.8, "advanced_profit_callback_pct": 0.3, "dca_range_min_pct": 0.0, "dca_range_max_pct": 0.0, "dca_enabled": False, "dca_gap_pct": 1.5, "dca_max_orders": 2, "dca_multiplier": 1.5, "dca_reference_mode": "original", "dca_smart_catchup": True, "scalp_full_exit": False, "scalp_tp_pct": 0.5, "scalp_sl_pct": 1.0, "smart_trailing_mode": "off", "smart_trailing_activation_pct": 0.8, "smart_trailing_atr_multiplier": 2.0, "smart_trailing_timeframe": "15m"}
 _auto_trade_runtime = {}
 _auto_trade_runtime_lock = threading.RLock()
 
@@ -903,6 +902,7 @@ class TradeCreate(BaseModel):
     smart_trailing_mode: Optional[str] = "off"
     smart_trailing_activation_pct: Optional[float] = 0.8
     smart_trailing_atr_multiplier: Optional[float] = 2.0
+    smart_trailing_timeframe: Optional[str] = "15m"
     signal_adx: Optional[float] = None
     signal_rsi: Optional[float] = None
     timeframe_trends: Optional[Dict[str, str]] = None
@@ -924,6 +924,7 @@ class TradeUpdate(BaseModel):
     smart_trailing_mode: Optional[str] = None
     smart_trailing_activation_pct: Optional[float] = None
     smart_trailing_atr_multiplier: Optional[float] = None
+    smart_trailing_timeframe: Optional[str] = None
 
 
 class DcaBody(BaseModel):
@@ -1356,7 +1357,7 @@ def _run_paper_auto_bot(signals):
                 sl_pct=sl_pct, tp1_pct=tp1_pct, tp2_pct=tp2_pct,
                 profit_lock_enabled=bool(cfg.get("advanced_profit_lock")) if advanced else False,
                 profit_activation_pct=cfg.get("advanced_profit_activation_pct"), profit_callback_pct=cfg.get("advanced_profit_callback_pct"),
-                smart_trailing_mode=cfg.get("smart_trailing_mode", "off"), smart_trailing_activation_pct=cfg.get("smart_trailing_activation_pct", 0.8), smart_trailing_atr_multiplier=cfg.get("smart_trailing_atr_multiplier", 2.0),
+                smart_trailing_mode=cfg.get("smart_trailing_mode", "off"), smart_trailing_activation_pct=cfg.get("smart_trailing_activation_pct", 0.8), smart_trailing_atr_multiplier=cfg.get("smart_trailing_atr_multiplier", 2.0), smart_trailing_timeframe=cfg.get("smart_trailing_timeframe", "15m"),
                 note=f"Auto Bot · {engine_info['execution_mode'].lower()} execution",
             )
             result = create_trade(req)
@@ -2420,7 +2421,7 @@ async def get_auto_trade():
 @app.post("/api/auto-trade")
 async def set_auto_trade(body: Dict[str, Any]):
     try:
-        _bot_config.update({"advanced_enabled": bool(body.get("advanced_enabled", False)), "advanced_sl_pct": max(0.0,min(float(body.get("advanced_sl_pct",0)),50.0)), "advanced_tp1_pct": max(0.0,min(float(body.get("advanced_tp1_pct",0)),100.0)), "advanced_tp2_pct": max(0.0,min(float(body.get("advanced_tp2_pct",0)),200.0)), "advanced_limit_offset_pct": max(0.0,min(float(body.get("advanced_limit_offset_pct",0)),20.0)), "advanced_profit_lock": bool(body.get("advanced_profit_lock",False)), "advanced_profit_activation_pct": max(0.1,min(float(body.get("advanced_profit_activation_pct",0.8)),50.0)), "advanced_profit_callback_pct": max(0.1,min(float(body.get("advanced_profit_callback_pct",0.5)),5.0)), "dca_range_min_pct": max(0.0,min(float(body.get("dca_range_min_pct",0)),50.0)), "dca_range_max_pct": max(0.0,min(float(body.get("dca_range_max_pct",0)),100.0)), "enabled": bool(body.get("enabled", False)), "symbols": str(body.get("symbols") or "").upper().replace(" ", "")[:500], "min_score": max(60,min(int(body.get("min_score",75)),100)), "min_quality": str(body.get("min_quality") or "A").upper(), "amount_usd": max(5.0,min(float(body.get("amount_usd",50)),1000000.0)), "max_open": max(1,min(int(body.get("max_open",2)),100)), "trailing_pct": max(0.0,min(float(body.get("trailing_pct",0.8)),5.0)), "exit_on_opposite": bool(body.get("exit_on_opposite",True)), "trade_style": str(body.get("trade_style") or "day").lower(), "cooldown_minutes": max(0,min(int(body.get("cooldown_minutes",30)),1440)), "max_symbol_trades_day": max(1,min(int(body.get("max_symbol_trades_day",3)),30)), "max_daily_loss_pct": max(0.0,min(float(body.get("max_daily_loss_pct",2.0)),20.0)), "min_rr": max(1.0,min(float(body.get("min_rr",1.5)),10.0)), "direction": str(body.get("direction") or "both").lower(), "dca_enabled": bool(body.get("dca_enabled", False)), "dca_gap_pct": max(0.1,min(float(body.get("dca_gap_pct",1.5)),20.0)), "dca_max_orders": max(1,min(int(body.get("dca_max_orders",2)),10)), "dca_multiplier": max(1.0,min(float(body.get("dca_multiplier",1.5)),5.0)), "dca_reference_mode": (str(body.get("dca_reference_mode") or "original").lower() if str(body.get("dca_reference_mode") or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.get("dca_smart_catchup",True)), "scalp_full_exit": bool(body.get("scalp_full_exit",False)), "scalp_tp_pct": max(0.05,min(float(body.get("scalp_tp_pct",0.5)),20.0)), "scalp_sl_pct": max(0.05,min(float(body.get("scalp_sl_pct",1.0)),20.0)), "smart_trailing_mode": (str(body.get("smart_trailing_mode") or "off").lower() if str(body.get("smart_trailing_mode") or "off").lower() in ("off","atr","supertrend","combined") else "off"), "smart_trailing_activation_pct": max(0.1,min(float(body.get("smart_trailing_activation_pct",0.8)),20.0)), "smart_trailing_atr_multiplier": max(0.5,min(float(body.get("smart_trailing_atr_multiplier",2.0)),6.0))})
+        _bot_config.update({"advanced_enabled": bool(body.get("advanced_enabled", False)), "advanced_sl_pct": max(0.0,min(float(body.get("advanced_sl_pct",0)),50.0)), "advanced_tp1_pct": max(0.0,min(float(body.get("advanced_tp1_pct",0)),100.0)), "advanced_tp2_pct": max(0.0,min(float(body.get("advanced_tp2_pct",0)),200.0)), "advanced_limit_offset_pct": max(0.0,min(float(body.get("advanced_limit_offset_pct",0)),20.0)), "advanced_profit_lock": bool(body.get("advanced_profit_lock",False)), "advanced_profit_activation_pct": max(0.1,min(float(body.get("advanced_profit_activation_pct",0.8)),50.0)), "advanced_profit_callback_pct": max(0.1,min(float(body.get("advanced_profit_callback_pct",0.5)),5.0)), "dca_range_min_pct": max(0.0,min(float(body.get("dca_range_min_pct",0)),50.0)), "dca_range_max_pct": max(0.0,min(float(body.get("dca_range_max_pct",0)),100.0)), "enabled": bool(body.get("enabled", False)), "symbols": str(body.get("symbols") or "").upper().replace(" ", "")[:500], "min_score": max(60,min(int(body.get("min_score",75)),100)), "min_quality": str(body.get("min_quality") or "A").upper(), "amount_usd": max(5.0,min(float(body.get("amount_usd",50)),1000000.0)), "max_open": max(1,min(int(body.get("max_open",2)),100)), "trailing_pct": max(0.0,min(float(body.get("trailing_pct",0.8)),5.0)), "exit_on_opposite": bool(body.get("exit_on_opposite",True)), "trade_style": str(body.get("trade_style") or "day").lower(), "cooldown_minutes": max(0,min(int(body.get("cooldown_minutes",30)),1440)), "max_symbol_trades_day": max(1,min(int(body.get("max_symbol_trades_day",3)),30)), "max_daily_loss_pct": max(0.0,min(float(body.get("max_daily_loss_pct",2.0)),20.0)), "min_rr": max(1.0,min(float(body.get("min_rr",1.5)),10.0)), "direction": str(body.get("direction") or "both").lower(), "dca_enabled": bool(body.get("dca_enabled", False)), "dca_gap_pct": max(0.1,min(float(body.get("dca_gap_pct",1.5)),20.0)), "dca_max_orders": max(1,min(int(body.get("dca_max_orders",2)),10)), "dca_multiplier": max(1.0,min(float(body.get("dca_multiplier",1.5)),5.0)), "dca_reference_mode": (str(body.get("dca_reference_mode") or "original").lower() if str(body.get("dca_reference_mode") or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.get("dca_smart_catchup",True)), "scalp_full_exit": bool(body.get("scalp_full_exit",False)), "scalp_tp_pct": max(0.05,min(float(body.get("scalp_tp_pct",0.5)),20.0)), "scalp_sl_pct": max(0.05,min(float(body.get("scalp_sl_pct",1.0)),20.0)), "smart_trailing_mode": (str(body.get("smart_trailing_mode") or "off").lower() if str(body.get("smart_trailing_mode") or "off").lower() in ("off","atr","supertrend","combined") else "off"), "smart_trailing_activation_pct": max(0.1,min(float(body.get("smart_trailing_activation_pct",0.8)),20.0)), "smart_trailing_atr_multiplier": max(0.5,min(float(body.get("smart_trailing_atr_multiplier",2.0)),6.0)), "smart_trailing_timeframe": (str(body.get("smart_trailing_timeframe") or "15m").lower() if str(body.get("smart_trailing_timeframe") or "15m").lower() in ("5m","15m","1h","4h") else "15m")})
         if _bot_config["dca_range_max_pct"] and _bot_config["dca_range_max_pct"] < _bot_config["dca_range_min_pct"]:
             return JSONResponse({"ok":False,"error":"DCA range maximum must be greater than minimum"},status_code=400)
         if _bot_config["trade_style"] not in ("scalp","day","swing"): _bot_config["trade_style"] = "day"
