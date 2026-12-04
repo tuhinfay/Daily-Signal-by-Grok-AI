@@ -1275,3 +1275,11 @@ These checks do not guarantee exchange order acceptance or profitability. No Liv
 - My Trades also displays the trade's **Entry timeframe** separately from the trend badges, so the execution timeframe is clear.
 - ADX and RSI values use consistent strength/direction colors on Signals and My Trades. Liquidation rows show Long/Short amounts without exposing feed/provider names.
 - ATR is already calculated in scanner/indicators.py and used by existing signal/risk logic. Supertrend is not currently implemented; it is not silently treated as an existing indicator or added to signal scoring in this UI update.
+
+
+### Movers Advanced View — readability and 7-day watch plan
+- Advanced Movers cards use a three-column 1D/2D/3D then 4D/7D layout so daily returns do not overlap on mobile.
+- 24-hour quote volume is abbreviated as K / M / B (for example 267.69M or 4.72B).
+- Current price preserves Binance USD-M ticker `lastPrice` text instead of rounding the float to two decimals; this prevents low-priced contracts from displaying as `0`.
+- Advanced labels use plain-language Bengali descriptions for momentum, reversal clues and range status.
+- A separate conditional 7-day watch plan may show LONG, SHORT or WAIT with an ATR-based entry zone, invalidation stop and two reference targets. It is informational only, does not place orders, does not change Movers ranking or the Signals list, and is not a forecast. Open the coin in Signals and review the existing strategy-specific analysis before considering any trade.
