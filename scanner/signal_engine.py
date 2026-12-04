@@ -97,6 +97,11 @@ class SignalEngine:
             long_p += 6; lr.append("4H structure breakout↑")
         elif self._safe(r, "close") < self._safe(r, "swing_low_ref"):
             short_p += 6; sr.append("4H structure breakout↓")
+        st_dir = self._safe(r, "supertrend_direction")
+        if st_dir > 0:
+            long_p += 3; lr.append("4H Supertrend bullish")
+        elif st_dir < 0:
+            short_p += 3; sr.append("4H Supertrend bearish")
         return long_p, short_p, lr, sr, adx_val, bias
 
     def _score_1h(self, df):
@@ -195,6 +200,12 @@ class SignalEngine:
             long_p += 4
         else:
             short_p += 4
+
+        st_dir = self._safe(r, "supertrend_direction")
+        if st_dir > 0:
+            long_p += 3; lr.append("Entry Supertrend bullish")
+        elif st_dir < 0:
+            short_p += 3; sr.append("Entry Supertrend bearish")
 
         # Confirm a breakout retest on the completed entry candle, not a wick-only breakout.
         retest_atr = atr or 0.0
