@@ -869,6 +869,11 @@ class TradeCreate(BaseModel):
     dca_gap_pct: Optional[float] = None
     dca_max_orders: Optional[int] = None
     dca_multiplier: Optional[float] = None
+    dca_reference_mode: Optional[str] = "original"
+    dca_smart_catchup: bool = True
+    scalp_full_exit: bool = False
+    scalp_tp_pct: Optional[float] = None
+    scalp_sl_pct: Optional[float] = None
     dca_lower_price: Optional[float] = None
     dca_upper_price: Optional[float] = None
     sl_pct: Optional[float] = None
@@ -1887,7 +1892,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             )
 
         if trigger == "TP1":
-            close_pct = max(1.0, min(float(t.get("tp1_close_pct") or TP1_CLOSE_PCT), 99.0))
+            close_pct = 100.0 if t.get("scalp_full_exit") else max(1.0, min(float(t.get("tp1_close_pct") or TP1_CLOSE_PCT), 99.0))
             if t.get("exchange_executions"):
                 exchange_close = _execute_exchange_reduce(t, fraction=close_pct / 100.0)
                 if not exchange_close.get("ok"):
@@ -1908,6 +1913,17 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             t["margin"] = round(float(t.get("margin") or 0) * (remaining_qty / qty), 2)
             t["notional"] = round(entry * remaining_qty, 2)
             t["tp1_filled"] = True
+            if t.get("scalp_full_exit"):
+                if t.get("exchange_executions"):
+                    t["estimated_exchange_exit_pnl"] = round(float(t.get("estimated_exchange_realized_pnl") or 0), 4)
+                    t["realized_pnl"] = t["estimated_exchange_exit_pnl"]
+                    t["pnl_source"] = "exchange_price_estimate_excludes_fees_and_funding"
+                _freeze_trade_market_context(t)
+                t.update({"status":"CLOSED","hit":"SCALP_TP","unrealized_pnl":0.0,"close_price":price,"needs_alert":True,"closed_at":datetime.now(timezone.utc).isoformat()})
+                t["updated_at"] = datetime.now(timezone.utc).isoformat()
+                _update_trade_liquidation_fields(t)
+                changed = True
+                continue
             t["hit"] = "TP1"
             t["tp1_profit_lock_price"] = _tp1_profit_lock_price(entry, side, market_price=price)
             fee_safe_target = _tp1_profit_lock_price(entry, side)
@@ -2715,7 +2731,14 @@ def create_trade(body: TradeCreate):
         "advanced_dca_enabled": bool(body.advanced_enabled and body.dca_enabled),
         "dca_gap_pct": max(0.1, min(float(body.dca_gap_pct or 1.5), 20.0)),
         "dca_max_orders": max(1, min(int(body.dca_max_orders or 2), 10)),
-        "dca_multiplier": max(1.0, min(float(body.dca_multiplier or 1.0), 2.0)),
+        "dca_multiplier": max(1.0, min(float(body.dca_multiplier or 1.5), 5.0)),
+        "dca_reference_mode": (str(body.dca_reference_mode or "original").lower() if str(body.dca_reference_mode or "original").lower() in ("original","average","last") else "original"),
+        "dca_smart_catchup": bool(body.dca_smart_catchup),
+        "dca_next_step": 1,
+        "original_entry": entry_price,
+        "scalp_full_exit": bool(body.advanced_enabled and body.scalp_full_exit),
+        "scalp_tp_pct": max(0.05,min(float(body.scalp_tp_pct or 0.5),20.0)),
+        "scalp_sl_pct": max(0.05,min(float(body.scalp_sl_pct or 1.0),20.0)),
         "dca_lower_price": float(body.dca_lower_price or 0) or None,
         "dca_upper_price": float(body.dca_upper_price or 0) or None,
         "auto_dca_base_usd": round(notional, 2),
@@ -2732,6 +2755,14 @@ def create_trade(body: TradeCreate):
         "created_at": datetime.now(timezone.utc).isoformat(),
         "dca_count": 0,
     }
+    if trade.get("scalp_full_exit"):
+        tp_pct = trade["scalp_tp_pct"] / 100.0
+        sl_pct = trade["scalp_sl_pct"] / 100.0
+        trade["tp1"] = round(entry_price * (1 + tp_pct if side == "LONG" else 1 - tp_pct), 8)
+        trade["stop_loss"] = round(entry_price * (1 - sl_pct if side == "LONG" else 1 + sl_pct), 8)
+        trade["tp2"] = None
+        trade["tp1_close_pct"] = 100.0
+        trade["tp2_remaining_close_pct"] = 0.0
     if order_type == "LIMIT" and scale_mode and scale_orders >= 2:
         cached = _modal_price_cache.get(sym) or {}
         market_price = float(cached.get("price") or _cache.get("prices", {}).get(sym) or 0)
@@ -3502,12 +3533,17 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <details class="trade-details" id="addAdvanced"><summary>Advanced Option</summary>
       <label><input type="checkbox" id="m_adv_dca"> Enable DCA</label>
       <div class="row2"><div><label>DCA gap %</label><input type="number" id="m_dca_gap" min="0.1" max="20" step="0.1" value="1.5"></div><div><label>Maximum DCA orders</label><input type="number" id="m_dca_max" min="1" max="10" value="2"></div></div>
-      <div class="row2"><div><label>DCA multiplier</label><input type="number" id="m_dca_mult" min="1" max="2" step="0.1" value="1"></div><div><label>Limit Entry Offset %</label><input type="number" id="m_limit_offset" min="0" max="20" step="0.1" placeholder="Optional"></div></div>
+      <div class="row2"><div><label>DCA multiplier (Martingale)</label><input type="number" id="m_dca_mult" min="1" max="5" step="0.1" value="1.5"></div><div><label>Limit Entry Offset %</label><input type="number" id="m_limit_offset" min="0" max="20" step="0.1" placeholder="Optional"></div></div>
+      <div class="row2"><div><label>DCA trigger reference</label><select id="m_dca_reference"><option value="original" selected>Original first entry</option><option value="average">Current average entry</option><option value="last">Previous DCA fill</option></select></div><div><label>Smart catch-up</label><select id="m_dca_smart"><option value="true" selected>ON · one order after a large gap</option><option value="false">OFF</option></select></div></div>
       <div class="row2"><div><label>DCA lower price (optional)</label><input type="number" id="m_dca_low" min="0" step="any"></div><div><label>DCA upper price (optional)</label><input type="number" id="m_dca_high" min="0" step="any"></div></div>
       <div class="row2"><div><label>SL % override</label><input type="number" id="m_sl_pct" min="0" max="50" step="0.1" placeholder="Optional"></div><div><label>TP1 % override</label><input type="number" id="m_tp1_pct" min="0" max="100" step="0.1" placeholder="Optional"></div></div>
       <div class="row2"><div><label>TP2 % override</label><input type="number" id="m_tp2_pct" min="0" max="200" step="0.1" placeholder="Optional"></div><div><label>Profit-lock activation %</label><input type="number" id="m_profit_activation" min="0.1" max="50" step="0.1" value="0.8"></div></div>
       <label>Profit-lock callback %</label><input type="number" id="m_profit_callback" min="0.1" max="5" step="0.1" value="0.3">
       <label><input type="checkbox" id="m_profit_lock"> Enable profit-lock trailing</label>
+      <div class="bot-section-title" style="margin-top:14px">Optional Scalping · Full Exit</div>
+      <label><input type="checkbox" id="m_scalp_full_exit"> Close 100% position at one TP (no partial TP1 / TP2)</label>
+      <div class="row2"><div><label>TP % from average entry</label><input type="number" id="m_scalp_tp" min="0.05" max="20" step="0.05" value="0.5"></div><div><label>SL % from average entry</label><input type="number" id="m_scalp_sl" min="0.05" max="20" step="0.05" value="1"></div></div>
+      <p class="hint">When enabled, TP and SL are recalculated from the new average entry after every DCA. TP closes the entire remaining position.</p>
       <p class="hint">DCA adds exposure. Maximum orders and order size are capped; use conservative values.</p>
     </details>
     <div id="order_preview" class="order-preview">Value 0 USDT · Margin 0 USDT · Qty 0.000000</div><div id="liq_preview" class="liq-preview" aria-live="polite">Add amount + SL for liquidation estimate.</div><div id="scale_preview" class="scale-preview" style="display:none"></div>
@@ -3857,7 +3893,7 @@ async function submitTrade(){
   if(offset>0&&typ!=='LIMIT'){toast('Choose Limit order to use Limit Entry Offset');return;}
   if(offset>0&&m_scale.value){toast('Limit offset cannot be combined with scaled entry');return;}
   const signalMeta=window._selectedSignal||{};
-  const body={symbol:m_symbol.value,side:m_side.value,trade_style:window._selectedTradeStrategy||'day',signal_adx:signalMeta.adx??null,signal_rsi:signalMeta.rsi??null,timeframe_trends:signalMeta.timeframe_trends||{},bias_1d:signalMeta.bias_1d||null,bias_4h:signalMeta.bias_4h||null,order_type:typ,entry:px,limit_price:typ==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value,tp2:+m_tp2.value||null,leverage:+m_lev.value||20,use_max_leverage:!!m_use_max_leverage.checked,margin_mode:m_mm.value,scale_mode:m_scale.value||null,scale_orders:+m_scale_n.value||0,scale_lower_price:rangeLow||null,scale_upper_price:rangeHigh||null,advanced_enabled:adv,dca_enabled:adv&&m_adv_dca.checked,dca_gap_pct:+m_dca_gap.value||1.5,dca_max_orders:+m_dca_max.value||2,dca_multiplier:+m_dca_mult.value||1,dca_lower_price:+m_dca_low.value||null,dca_upper_price:+m_dca_high.value||null,limit_offset_pct:offset,sl_pct:adv?(+m_sl_pct.value||null):null,tp1_pct:adv?(+m_tp1_pct.value||null):null,tp2_pct:adv?(+m_tp2_pct.value||null):null,profit_lock_enabled:adv&&m_profit_lock.checked,profit_activation_pct:+m_profit_activation.value||0.8,profit_callback_pct:+m_profit_callback.value||0.5};
+  const body={symbol:m_symbol.value,side:m_side.value,trade_style:window._selectedTradeStrategy||'day',signal_adx:signalMeta.adx??null,signal_rsi:signalMeta.rsi??null,timeframe_trends:signalMeta.timeframe_trends||{},bias_1d:signalMeta.bias_1d||null,bias_4h:signalMeta.bias_4h||null,order_type:typ,entry:px,limit_price:typ==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value,tp2:+m_tp2.value||null,leverage:+m_lev.value||20,use_max_leverage:!!m_use_max_leverage.checked,margin_mode:m_mm.value,scale_mode:m_scale.value||null,scale_orders:+m_scale_n.value||0,scale_lower_price:rangeLow||null,scale_upper_price:rangeHigh||null,advanced_enabled:adv,dca_enabled:adv&&m_adv_dca.checked,dca_gap_pct:+m_dca_gap.value||1.5,dca_max_orders:+m_dca_max.value||2,dca_multiplier:+m_dca_mult.value||1.5,dca_reference_mode:m_dca_reference.value,dca_smart_catchup:m_dca_smart.value==="true",scalp_full_exit:m_scalp_full_exit.checked,scalp_tp_pct:+m_scalp_tp.value||0.5,scalp_sl_pct:+m_scalp_sl.value||1,dca_lower_price:+m_dca_low.value||null,dca_upper_price:+m_dca_high.value||null,limit_offset_pct:offset,sl_pct:adv?(+m_sl_pct.value||null):null,tp1_pct:adv?(+m_tp1_pct.value||null):null,tp2_pct:adv?(+m_tp2_pct.value||null):null,profit_lock_enabled:adv&&m_profit_lock.checked,profit_activation_pct:+m_profit_activation.value||0.8,profit_callback_pct:+m_profit_callback.value||0.5};
   if(mode==='amount')body.amount_usd=+m_amount.value;
   if(mode==='margin')body.margin_usd=+m_margin.value;
   if(mode==='risk')body.risk_pct=+m_risk.value||1;
