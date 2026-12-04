@@ -1196,6 +1196,23 @@ The dashboard's direct exchange liquidation feed combines:
 - The direct collector is forward-only and keeps up to 24 hours of events in memory while connected. It is not a historical archive and cannot recover events from before startup.
 - These public streams do not require private API credentials. CoinGlass real-time liquidation WebSocket is not included because access requires a paid Standard-or-higher plan.
 
+### Movers Advanced View — historical range and reversal context
+
+The Movers tab keeps its compact Top Gainers / Top Losers layout by default. The chart icon opens one shared Advanced View for every listed mover; closing it returns to the compact layout.
+
+Advanced data is fetched on demand from Binance USDⓈ-M Futures daily klines and cached for 15 minutes. The historical calculations use **completed 1D candles only**. Binance 1D candles open at 00:00 UTC, matching the agreed Bangladesh 06:00 daily boundary. The live ticker price is compared with those completed candle closes.
+
+For each mover, Advanced View shows:
+- Current price and 24-hour quote volume.
+- Price change over 1D, 2D, 3D, 4D and 7D horizons.
+- Completed-candle 7D high/low and 20D high/low range context, including current position within the 20D range.
+- ATR(14) as a volatility gauge and RSI(14) as momentum context.
+- Momentum state (strengthening/slowing), reversal clues from RSI and completed-candle body/wick behaviour, and alerts when price is outside the recent 7D range or makes an unusually large daily move.
+
+**Interpretation limits:** these are descriptive market-context signals, not guaranteed reversal predictions or trade entries. “Reversal risk” means a clue worth checking, not confirmation. The range/ATR values are historical, and live price can move beyond them. If there are not enough valid completed daily candles or Binance data is unavailable, the UI shows “—” / an unavailable state rather than inventing values.
+
+Historical requests are made only after Advanced View is opened, not on every dashboard refresh. The endpoint caches the result for 15 minutes to reduce repeated REST calls. A first load can take longer because it fetches history for the current Gainers and Losers universe; the VPS must remain online while the request is running. If Binance rate limits the request, some symbols can remain unavailable until the next refresh window.
+
 ### My Trades presentation
 
 - The My Trades value label is **Position Value** (not “Target Position Value”).
