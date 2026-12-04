@@ -1237,3 +1237,10 @@ These checks do not guarantee exchange order acceptance or profitability. No Liv
 - The displayed position value uses the venue's reported notional when available, otherwise contracts × contract size × entry price. If the exchange does not provide enough data, the value is shown as unavailable rather than guessed.
 - Bybit contract Trading Terms / agreement errors (including retCodes 110123, 110125, and 110126) are stored as a per-symbol, per-exchange block in the app database. Subsequent signals for that symbol skip the blocked venue instead of repeatedly sending rejected orders; other eligible exchanges and symbols continue normally.
 - The agreement block is not auto-cleared and the app never signs terms on the user's behalf. Accept the relevant contract agreement directly in Bybit first; then use that symbol's **Clear after accepting terms** control on the Exchange dashboard. The action only clears the local retry block; it does not sign or accept terms for you. This is intentionally conservative to prevent retry loops.
+
+### Multi-timeframe trade context and indicator display
+
+- Signal cards and Running/Closed Trades display trend badges in this order: **5M → 15M → 1H → 4H → 1D → HTF**. Running trades refresh their timeframe trend snapshot; closed trades retain the snapshot captured at close.
+- My Trades also displays the trade's **Entry timeframe** separately from the trend badges, so the execution timeframe is clear.
+- ADX and RSI values use consistent strength/direction colors on Signals and My Trades. Liquidation rows show Long/Short amounts without exposing feed/provider names.
+- ATR is already calculated in scanner/indicators.py and used by existing signal/risk logic. Supertrend is not currently implemented; it is not silently treated as an existing indicator or added to signal scoring in this UI update.
