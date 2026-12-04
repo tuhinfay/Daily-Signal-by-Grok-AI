@@ -1186,8 +1186,8 @@ The dashboard's direct exchange liquidation feed combines:
 
 ### VPS outage and protective-order limits
 
-- Native Stop Loss and TP2 are attached at the exchange when a supported exchange entry is placed. Confirm the venue's **actual open position and attached protection** after entry; a successful app response alone is not enough.
-- TP1 and app-managed profit-lock/trailing logic require the VPS application to remain online. If the VPS stops, those app-managed rules cannot run.
+- Native Stop Loss is attached at exchange entry. TP2 is intentionally app-managed so it can close only 50% of the remaining position; the VPS must be online when TP2 is reached. Confirm the venue's **actual open position and attached protection** after entry; a successful app response alone is not enough.
+- TP1 and TP2 partial-profit triggers require the VPS application to remain online. If the VPS stops, those app-managed triggers cannot run. After TP1, the app requests exchange-native fee-buffered SL and trailing protection; verify both directly on the venue.
 - For positions that must remain protected during a VPS outage, use exchange-native stop-loss / take-profit protection and verify it on the exchange itself. Do not rely only on the dashboard's paper values or in-memory triggers.
 - Restarting the VPS does not automatically guarantee the app has reconciled every open position. After restart, check the Exchanges tab and My Trades against the exchange's actual positions and open orders before enabling new entries.
 - Exchange API keys should have futures trading permission only, withdrawals disabled, and IP restrictions where supported. Keep emergency exchange web access available independently of the VPS.
