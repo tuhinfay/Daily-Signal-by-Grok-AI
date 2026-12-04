@@ -1782,7 +1782,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             lower, upper = float(t.get("dca_lower_price") or 0), float(t.get("dca_upper_price") or 0)
             in_range = (not lower or price >= lower) and (not upper or price <= upper)
             base = float(t.get("auto_dca_base_usd") or t.get("notional") or 0)
-            add_notional = base * (max(1.0, min(float(t.get("dca_multiplier") or 1.5), 3.0)) ** adds)
+            add_notional = base * (max(1.0, min(float(t.get("dca_multiplier") or 1.0), 2.0)) ** adds)
             add_margin = add_notional / max(1, int(t.get("leverage") or 1))
             if adverse and in_range and add_notional > 0 and (
                 _execute_exchange_add(t, add_notional, price).get("ok")
@@ -2894,7 +2894,7 @@ def create_trade(body: TradeCreate):
         existing_trade["dca_count"] = int(existing_trade.get("dca_count") or 0) + 1
         existing_trade.setdefault("dca_history", []).append({"price": body.entry, "qty": round(qty, 8), "notional": round(notional, 2), "margin": round(margin, 2), "created_at": datetime.now(timezone.utc).isoformat()})
         if body.advanced_enabled:
-            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 3),100)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.0),2.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5)})
+            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 2),10)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.0),2.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5)})
             if existing_trade["profit_lock_enabled"]:
                 existing_trade["callback_rate"] = existing_trade["profit_callback_pct"]
                 existing_trade["trailing_pct"] = existing_trade["profit_callback_pct"]
@@ -3051,15 +3051,8 @@ async def update_trade(tid: str, body: TradeUpdate):
             tighter = new_sl > old_sl if side == "LONG" else (old_sl == 0 or new_sl < old_sl)
             if not tighter:
                 return JSONResponse({"ok": False, "error": "Exchange-backed Stop Loss can only be tightened; loosening is blocked while the old native trigger remains active."}, status_code=409)
-        old_tp2 = float(t.get("tp2") or 0)
-        new_tp2 = float(body.tp2) if "tp2" in body.model_fields_set and body.tp2 is not None else old_tp2
-        change_tp2 = "tp2" in body.model_fields_set and body.tp2 is not None and abs(new_tp2 - old_tp2) > 1e-12
-        if "tp2" in body.model_fields_set and body.tp2 is None and old_tp2 > 0:
-            return JSONResponse({"ok": False, "error": "Removing an exchange-native TP2 is blocked until the existing trigger can be canceled safely."}, status_code=409)
-        if change_tp2 and old_tp2 > 0:
-            tighter_tp = new_tp2 < old_tp2 if side == "LONG" else new_tp2 > old_tp2
-            if not tighter_tp:
-                return JSONResponse({"ok": False, "error": "Exchange-backed TP2 can only be moved closer until the old native trigger can be safely replaced."}, status_code=409)
+        # TP2 is app-managed partial profit-taking, not a full-position native venue TP.
+        # It is safe to edit/remove locally; the VPS must be online to execute the partial close.
         failures = {}
         for exchange_id, execution in (t.get("exchange_executions") or {}).items():
             if execution.get("status") != "OPEN":
@@ -3070,12 +3063,7 @@ async def update_trade(tid: str, body: TradeUpdate):
                         execution=execution, exchange_id=exchange_id,
                         mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
                         side=side, stop_loss=new_sl))
-                if change_tp2:
-                    execution.update(execution_manager.update_position_take_profit(
-                        execution=execution, exchange_id=exchange_id,
-                        mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
-                        side=side, take_profit=new_tp2))
-            except Exception as exc:
+TP2 native update removal            except Exception as exc:
                 failures[exchange_id] = str(exc)[:200]
                 execution["protection_update_error"] = failures[exchange_id]
         t["exchange_protection_update_failures"] = failures
@@ -3860,7 +3848,7 @@ async function submitTrade(){
   if(offset>0&&typ!=='LIMIT'){toast('Choose Limit order to use Limit Entry Offset');return;}
   if(offset>0&&m_scale.value){toast('Limit offset cannot be combined with scaled entry');return;}
   const signalMeta=window._selectedSignal||{};
-  const body={symbol:m_symbol.value,side:m_side.value,trade_style:window._selectedTradeStrategy||'day',signal_adx:signalMeta.adx??null,signal_rsi:signalMeta.rsi??null,timeframe_trends:signalMeta.timeframe_trends||{},bias_1d:signalMeta.bias_1d||null,bias_4h:signalMeta.bias_4h||null,order_type:typ,entry:px,limit_price:typ==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value,tp2:+m_tp2.value||null,leverage:+m_lev.value||20,use_max_leverage:!!m_use_max_leverage.checked,margin_mode:m_mm.value,scale_mode:m_scale.value||null,scale_orders:+m_scale_n.value||0,scale_lower_price:rangeLow||null,scale_upper_price:rangeHigh||null,advanced_enabled:adv,dca_enabled:adv&&m_adv_dca.checked,dca_gap_pct:+m_dca_gap.value||1.5,dca_max_orders:+m_dca_max.value||3,dca_multiplier:+m_dca_mult.value||1.5,dca_lower_price:+m_dca_low.value||null,dca_upper_price:+m_dca_high.value||null,limit_offset_pct:offset,sl_pct:adv?(+m_sl_pct.value||null):null,tp1_pct:adv?(+m_tp1_pct.value||null):null,tp2_pct:adv?(+m_tp2_pct.value||null):null,profit_lock_enabled:adv&&m_profit_lock.checked,profit_activation_pct:+m_profit_activation.value||0.8,profit_callback_pct:+m_profit_callback.value||0.5};
+  const body={symbol:m_symbol.value,side:m_side.value,trade_style:window._selectedTradeStrategy||'day',signal_adx:signalMeta.adx??null,signal_rsi:signalMeta.rsi??null,timeframe_trends:signalMeta.timeframe_trends||{},bias_1d:signalMeta.bias_1d||null,bias_4h:signalMeta.bias_4h||null,order_type:typ,entry:px,limit_price:typ==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value,tp2:+m_tp2.value||null,leverage:+m_lev.value||20,use_max_leverage:!!m_use_max_leverage.checked,margin_mode:m_mm.value,scale_mode:m_scale.value||null,scale_orders:+m_scale_n.value||0,scale_lower_price:rangeLow||null,scale_upper_price:rangeHigh||null,advanced_enabled:adv,dca_enabled:adv&&m_adv_dca.checked,dca_gap_pct:+m_dca_gap.value||1.5,dca_max_orders:+m_dca_max.value||2,dca_multiplier:+m_dca_mult.value||1,dca_lower_price:+m_dca_low.value||null,dca_upper_price:+m_dca_high.value||null,limit_offset_pct:offset,sl_pct:adv?(+m_sl_pct.value||null):null,tp1_pct:adv?(+m_tp1_pct.value||null):null,tp2_pct:adv?(+m_tp2_pct.value||null):null,profit_lock_enabled:adv&&m_profit_lock.checked,profit_activation_pct:+m_profit_activation.value||0.8,profit_callback_pct:+m_profit_callback.value||0.5};
   if(mode==='amount')body.amount_usd=+m_amount.value;
   if(mode==='margin')body.margin_usd=+m_margin.value;
   if(mode==='risk')body.risk_pct=+m_risk.value||1;
