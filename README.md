@@ -90,6 +90,16 @@ flowchart TD
     M --> G
 ~~~
 
+### Optional Smart Trailing (Manual Trade and Auto Trade)
+
+- Smart Trailing is OFF by default and independently configurable per manual position or in Auto Trade advanced settings.
+- Modes: OFF (keep standard fixed/callback trailing), ATR adaptive, Supertrend line, or Combined ATR + Supertrend.
+- Activation profit is configurable (default 0.8%); ATR multiplier is configurable (default 2.0x, bounded 0.5–6x); indicator timeframe is configurable (5m, 15m, 1h, or 4h; default 15m).
+- Adaptive inputs are refreshed from the last completed candle only. The stop candidate is monotonic: it can tighten but never widen the existing stop. Supertrend-only mode requires direction alignment with the position.
+- For exchange-linked positions, the backend attempts a native stop update on each enabled venue and only advances the local stop after all active venue updates confirm. Failed updates are recorded and retried; the previous confirmed stop remains in the local ledger. Venue-side partial success can still leave different exchange stop levels, so inspect the exchange position if an update error is shown.
+- The VPS must remain online for indicator refresh and adaptive decisions. A previously confirmed exchange-native stop remains on the venue if the VPS disconnects, but no new adaptive update can be calculated while offline. This feature is optional and must be forward-tested on Demo before Live use.
+- Standard trailing and Smart Trailing are alternative modes; Smart Trailing does not use the fixed callback trail while enabled. It does not automatically change TP targets.
+
 ### Indicator and trade-management notes
 
 - Supertrend is calculated with a causal Wilder-ATR band method (10-period, 3.0 multiplier) and contributes a small, capped confirmation to the 4H structure and selected entry-timeframe signal score. It is confirmation, not a standalone entry trigger.
