@@ -1023,7 +1023,7 @@ Before sending an entry, each selected venue is handled independently:
 - Leverage tier for the requested position value; optional per-venue maximum leverage.
 - Available USDT balance, estimated margin and fee reserve.
 - Margin mode and hedge/position-side parameters for the specific exchange.
-- Native attached Stop Loss support. TP2 is attached when provided and supported.
+- Native attached Stop Loss support. TP2 is app-managed and is deliberately not attached as a full-position venue take-profit because the strategy scales out in stages.
 - Order ID, status, filled quantity/notional and later venue position/protection synchronization.
 
 A venue without verifiable native attached Stop Loss support is rejected before entry. The app will not deliberately open an unprotected position as a fallback. A read-only preflight is available at POST /api/exchanges/preflight; it does not set leverage and does not create, modify or cancel orders.
