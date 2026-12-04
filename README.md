@@ -90,6 +90,12 @@ flowchart TD
     M --> G
 ~~~
 
+### Indicator and trade-management notes
+
+- Supertrend is calculated with a causal Wilder-ATR band method (10-period, 3.0 multiplier) and contributes a small, capped confirmation to the 4H structure and selected entry-timeframe signal score. It is confirmation, not a standalone entry trigger.
+- ATR remains the volatility input for initial structure-aware SL/TP levels. EMA and VWAP remain trend/intraday confirmations.
+- Existing exchange-native trailing protection remains separate from Supertrend. Supertrend is not yet an automatic stop-replacement rule; do not assume a Supertrend flip will close or modify an exchange position. Any future adaptive trailing rollout should first be demo-tested with monotonic stop tightening and confirmed venue updates.
+
 ### Main folders and files
 
 | Path | Purpose |
@@ -102,7 +108,7 @@ flowchart TD
 | stop.bat | Windows service stop helper |
 | scanner/binance_client.py | Binance Futures public market-data access |
 | scanner/signal_engine.py | Scalp/Day/Swing signal calculations |
-| scanner/indicators.py | EMA, RSI, MACD, ADX, ATR, Bollinger Bands, VWAP and volume profile |
+| scanner/indicators.py | EMA, RSI, MACD, ADX, ATR, Supertrend, Bollinger Bands, VWAP and volume profile |
 | scanner/risk.py | Entry, Stop Loss and Take Profit calculations |
 | scanner/risk_sizing.py | Quantity sizing against risk and exchange quantity constraints |
 | scanner/market_structure.py | Causal market-structure evidence such as BOS, sweeps and swing sequences |
