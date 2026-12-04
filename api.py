@@ -18,6 +18,7 @@ from scanner.risk_sizing import calculate_position_size
 from scanner.forward_validation import evaluate_forward_trades
 from scanner.indicators import add_indicators, get_latest
 from scanner.trade_management import adaptive_stop_candidate
+from scanner.movers_analysis import analyze_daily_history
 from scanner import db
 from scanner import exchange_manager
 from scanner import execution_manager
@@ -595,6 +596,8 @@ _market_structure_rotation = 0
 _daily_market_context_cache: Dict[str, Dict[str, Any]] = {}
 _trade_indicator_refresh_at: Dict[str, float] = {}
 _open_trade_rotation = 0
+_movers_advanced_cache: Dict[str, Any] = {"data": {}, "updated_at": 0.0, "symbols": 0, "errors": 0}
+_movers_advanced_lock = threading.Lock()
 
 
 def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
@@ -2422,6 +2425,49 @@ async def api_signals(style: str = Query("all")):
     }
 
 
+@app.get("/api/movers/advanced")
+def api_movers_advanced(force: bool = Query(False)):
+    """Fetch historical daily candles only when the user opens Movers Advanced View."""
+    now = time_mod.time()
+    cached = _movers_advanced_cache
+    if not force and cached.get("data") and now - float(cached.get("updated_at") or 0) < 900:
+        return {"ok": True, "cached": True, "updated_at": cached.get("updated_at"),
+                "coverage": len(cached["data"]), "errors": cached.get("errors", 0),
+                "data": cached["data"]}
+    if not _movers_advanced_lock.acquire(blocking=False):
+        return {"ok": bool(cached.get("data")), "loading": True, "cached": True,
+                "coverage": len(cached.get("data") or {}), "data": cached.get("data") or {}}
+    try:
+        rows = list(_cache.get("gainers") or []) + list(_cache.get("losers") or [])
+        symbols = list(dict.fromkeys(str(row.get("symbol") or "").upper() for row in rows if row.get("symbol")))
+        if not symbols:
+            return {"ok": False, "error": "Movers data is not ready yet", "data": {}}
+        client = BinanceClient(futures=True)
+        result, errors = {}, 0
+        for symbol in symbols:
+            if client.rate_limited:
+                errors += len(symbols) - len(result)
+                break
+            try:
+                raw = client.exchange.fetch_ohlcv(client._ccxt_symbol(symbol), timeframe="1d", limit=22) or []
+                # Binance returns the still-forming final candle; only completed BD 06:00-boundary candles count.
+                completed = raw[:-1] if len(raw) > 1 else []
+                current = next((float(row.get("price") or 0) for row in rows if row.get("symbol") == symbol), 0)
+                if current <= 0 and completed:
+                    current = float(completed[-1][4])
+                result[symbol] = analyze_daily_history(completed, current)
+            except Exception as exc:
+                errors += 1
+                client._mark_rate_limit(exc)
+                result[symbol] = {"available": False, "reason": "Historical data unavailable"}
+        _movers_advanced_cache.update({"data": result, "updated_at": time_mod.time(),
+                                       "symbols": len(symbols), "errors": errors})
+        return {"ok": True, "cached": False, "updated_at": _movers_advanced_cache["updated_at"],
+                "coverage": len(result), "errors": errors, "data": result}
+    finally:
+        _movers_advanced_lock.release()
+
+
 @app.get("/api/auto-trade")
 async def get_auto_trade():
     return {"config": _bot_config, **_auto_trade_engine_info(), "runtime": _auto_trade_runtime}
@@ -3515,7 +3561,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 .mv-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px}.mv-head .sec{margin:0}.mv-advanced-toggle{width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--muted);cursor:pointer;flex:0 0 auto}.mv-advanced-toggle[aria-pressed="true"]{color:var(--cyan);border-color:var(--cyan);background:rgba(34,211,238,.08)}
 .mv{display:flex;gap:8px;overflow-x:auto;padding:0 12px 10px}
 .mv .i{min-width:108px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px}
-.mv .i b{display:block;font-size:12px}.mv .up{color:var(--gn)}.mv .dn{color:var(--rd)}.mv-advanced{padding-top:7px;margin-top:6px;border-top:1px solid var(--line);font-size:10px;color:var(--mut);display:flex;flex-direction:column;gap:4px}.mv-advanced b{color:var(--text);font-weight:600}
+.mv .i b{display:block;font-size:12px}.mv .up{color:var(--gn)}.mv .dn{color:var(--rd)}.mv-advanced{padding-top:7px;margin-top:6px;border-top:1px solid var(--line);font-size:10px;color:var(--mut);display:flex;flex-direction:column;gap:4px}.mv-advanced b{color:var(--text);font-weight:600}.mv-horizons{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}.mv-horizons span{background:rgba(120,140,170,.08);border-radius:5px;padding:4px 2px;text-align:center}.mv-horizons b{display:block}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:0 10px 8px}
 .stats .metric{text-align:center}
 
@@ -3634,7 +3680,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 <section id="tab-movers" style="display:none">
   <div class="mv-head"><div class="sec">Movers</div><button type="button" id="moversAdvancedBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced()" aria-label="Toggle advanced Movers view" aria-pressed="false" title="Advanced View"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg></button></div>
   <div class="sec">Top gainers</div><div class="mv" id="gainers"></div>
-  <div class="sec">Top losers</div><div class="mv" id="losers"></div>
+  <div class="sec">Top losers</div><div class="mv" id="losers"></div><div class="hint" id="moversAdvancedStatus" style="padding:0 12px 10px"></div>
 </section>
 
 <section id="tab-account" style="display:none">
@@ -4012,7 +4058,7 @@ async function loadSignals(){
     sOpen.textContent=(d.stats&&d.stats.open)||0;
     autoScan=!!d.auto_scan; autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';
     status.textContent=d.scanning?'Scanning…':(d.error?'⚠️ '+d.error:`${d.count||0} signals · ${d.scanned_count||0} pairs · ${d.last_updated||''}${autoScan?' · auto':''}`);
-    window._movers={gainers:d.gainers||[],losers:d.losers||[]};
+    window._movers={gainers:d.gainers||[],losers:d.losers||[]};loadMovers();
     if(pinManual) return; // keep manual analysis visible
     const list=document.getElementById('signalList');
     if(!d.signals||!d.signals.length){list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';return;}
@@ -4312,8 +4358,9 @@ async function saveManage(){const id=manageTradeId.value;let body={};if(manageLe
 async function editLevels(id,sl,tp1,tp2){const t=(window._tradeCache||{})[String(id)]||{};manageTradeId.value=id;manageTitle.textContent='Stop Loss / Take Profit';manageTrailFields.style.display='none';manageLevelsFields.style.display='block';window._manageEntry=Number(t.entry)||0;window._manageSide=String(t.side||'LONG').toUpperCase();manageSL.value=sl;manageTP1.value=tp1;manageTP2.value=tp2||'';syncLevelPct('sl','price');syncLevelPct('tp','price');syncLevelPct('tp2','price');window._manageOriginalLevels={sl:Number(sl),tp1:Number(tp1),tp2:Number(tp2)||0};manageBg.style.display='flex';}
 function syncLevelPct(kind,source){const isSL=kind==='sl',isTP2=kind==='tp2',priceEl=isSL?manageSL:(isTP2?manageTP2:manageTP1),pctEl=isSL?manageSLPct:(isTP2?manageTP2Pct:manageTP1Pct),entry=Number(window._manageEntry)||0,side=window._manageSide||'LONG';if(!(entry>0))return;if(source==='price'){const p=Number(priceEl.value);if(!(p>0))return;const pct=side==='LONG'?(isSL?(entry-p)/entry*100:(p-entry)/entry*100):(isSL?(p-entry)/entry*100:(entry-p)/entry*100);pctEl.value=Number.isFinite(pct)?Math.max(0,pct).toFixed(3):'';}else{const pct=Number(pctEl.value);if(!(pct>=0))return;const f=pct/100,p=side==='LONG'?(isSL?entry*(1-f):entry*(1+f)):(isSL?entry*(1+f):entry*(1-f));priceEl.value=p>0?Number(p.toPrecision(10)):'';}}
 async function clearTradeHistory(){if(!confirm('Delete closed/canceled trade history? Open positions will remain.'))return;const d=await(await fetch('/api/trades/history',{method:'DELETE'})).json();if(d.ok){toast(d.deleted+' history records cleared');loadTrades();}}
-function toggleMoversAdvanced(){window._moversAdvanced=!window._moversAdvanced;const b=document.getElementById('moversAdvancedBtn');if(b){b.setAttribute('aria-pressed',String(!!window._moversAdvanced));b.title=window._moversAdvanced?'Hide advanced Movers view':'Show advanced Movers view';}loadMovers();}
-function loadMovers(){const m=window._movers||{gainers:[],losers:[]},advanced=!!window._moversAdvanced;const mk=(arr,up)=>arr.map(x=>`<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${advanced?`<div class="mv-advanced"><span>Price <b>${Number(x.price||0).toLocaleString(undefined,{maximumFractionDigits:8})}</b></span><span>24H Volume <b>${Number(x.volume||0).toLocaleString(undefined,{maximumFractionDigits:0})} USDT</b></span><span>Period <b>${x.period||'rolling 24h'}</b></span></div>`:''}</div>`).join('')||'<div class="empty">Waiting for scan…</div>';gainers.innerHTML=mk(m.gainers||[],1);losers.innerHTML=mk(m.losers||[],0);}
+async function toggleMoversAdvanced(){window._moversAdvanced=!window._moversAdvanced;const b=document.getElementById('moversAdvancedBtn');if(b){b.setAttribute('aria-pressed',String(!!window._moversAdvanced));b.title=window._moversAdvanced?'Hide advanced Movers view':'Show advanced Movers view';}loadMovers();if(!window._moversAdvanced)return;const status=document.getElementById('moversAdvancedStatus');if(status)status.textContent='Loading historical daily data…';try{const r=await fetch('/api/movers/advanced'),d=await r.json();if(d.data)window._moversAdvancedData=d.data;if(!d.ok&&!d.loading)throw new Error(d.error||'Historical data unavailable');if(status)status.textContent=d.loading?'Historical scan is still running…':('Historical coverage '+(d.coverage||0)+' coins · '+(d.errors||0)+' unavailable · cached 15m');loadMovers();}catch(e){if(status)status.textContent='Advanced data unavailable: '+(e.message||'request failed');}}
+function mvFmt(v,suffix=''){return v===null||v===undefined||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString(undefined,{maximumFractionDigits:2})+suffix;}
+function loadMovers(){const m=window._movers||{gainers:[],losers:[]},advanced=!!window._moversAdvanced,data=window._moversAdvancedData||{};const mk=(arr,up)=>arr.map(x=>{const a=data[x.symbol]||{};const cell=(label,value)=>'<span>'+label+' <b>'+value+'</b></span>';return `<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${advanced?`<div class="mv-advanced">${cell('Price',mvFmt(x.price))}${cell('24H Vol',mvFmt(x.volume))}<div class="mv-horizons">${['1','2','3','4','7'].map(n=>cell(n+'D',mvFmt(a[n+'d_pct'],'%'))).join('')}</div>${cell('7D High / Low',mvFmt(a.high_7d)+' / '+mvFmt(a.low_7d))}${cell('20D Range',mvFmt(a.range_20d_pct,'%')+' · '+mvFmt(a.range_position_pct,'% position'))}${cell('ATR14 / RSI14',mvFmt(a.atr14_pct,'%')+' / '+mvFmt(a.rsi14))}${cell('Momentum',a.momentum||'—')}${cell('Reversal',a.reversal||'—')}${cell('Range Alert',a.range_status||'Waiting for data')}</div>`:''}</div>`}).join('')||'<div class="empty">Waiting for scan…</div>';gainers.innerHTML=mk(m.gainers||[],1);losers.innerHTML=mk(m.losers||[],0);}
 async function clearAllAccountData(){
   const password=prompt('Enter account password to clear all trade history and reset the paper account:');
   if(password===null)return;
