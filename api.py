@@ -1469,7 +1469,7 @@ def run_scan(top_n: int = 12):
             btc_return = (float(btc_df["close"].iloc[-1]) / float(btc_df["close"].iloc[-25]) - 1.0) * 100.0
         for symbol, vol in pairs:
             data = {}
-            scan_timeframes = ("15m", "1h", "4h", "1d") if getattr(config, "V5_ENABLED", False) else ("5m", "15m", "1h", "4h", "1d")
+            scan_timeframes = ("5m", "15m", "1h", "4h", "1d")
             for tf in scan_timeframes:
                 if client.rate_limited:
                     break
