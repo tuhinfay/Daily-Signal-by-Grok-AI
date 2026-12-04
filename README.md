@@ -315,14 +315,12 @@ The current candle can still be forming, so its volume may change before the can
 
 **OI = Open Interest.** It estimates the outstanding quantity/value of open futures contracts that have not been closed or settled.
 
-- **OI USDT** = available open-interest notional value in USDT, when the exchange/source provides it or it can be estimated from contract amount and mark price.
-- **OI 24H** = percentage change over the available hourly history window, where supported.
-- **OI 1H** = short-term percentage change when the feed provides it.
+- **OI TOTAL** = cross-exchange USDT notional from Marketlight when available; otherwise it falls back to the sum of supported direct CCXT venue notionals, then Binance's own OI value. Overlapping aggregate and venue totals are never added together.
+- **OI 1H / 4H / 24H** = percentage change calculated separately for each venue, then median-blended across Binance, Bybit and OKX when history is available.
+- **Venues** = number of direct exchange OI snapshots currently contributing to the fallback coverage; Marketlight's aggregate is treated as one independent total source, not added to those venue values.
 - Rising OI means more contracts are open; it does **not** by itself mean price will rise.
 - Falling OI means positions/contracts are being reduced; it does **not** by itself prove a reversal.
-- OI can be missing if the exchange endpoint does not return enough history or is rate-limited.
-
-The code can blend public Binance, Bybit and OKX derivatives context when available. Cross-exchange coverage is not guaranteed to be complete at every refresh.
+- OI can be missing if an exchange endpoint does not return enough history, the symbol is unsupported, or a source is rate-limited. Partial venue coverage is expected.
 
 ### Funding
 
@@ -1193,9 +1191,9 @@ nano .env
 The dashboard's direct exchange liquidation feed combines:
 - Binance USD-M Futures public `!forceOrder@arr` WebSocket.
 - Bybit public linear-perpetual `allLiquidation` WebSocket, subscribing to the 100 highest-turnover USDT perpetual symbols where ticker discovery succeeds, with a small fallback list.
-- The direct Binance + Bybit feed totals are shown separately from Marketlight aggregate data to avoid double counting.
+- Signal and My Trades show one Long/Short pair per timeframe. Marketlight's cross-exchange aggregate is preferred when available; otherwise the direct Binance + Bybit WebSocket total is used. These overlapping sources are not added together, which would double-count some venue events.
 - Bybit liquidation side mapping follows the Bybit stream convention: `Buy` indicates a liquidated long position; `Sell` indicates a liquidated short position.
-- The collector is forward-only and keeps up to 24 hours of events in memory while connected. It is not a historical archive and cannot recover events from before startup.
+- The direct collector is forward-only and keeps up to 24 hours of events in memory while connected. It is not a historical archive and cannot recover events from before startup.
 - These public streams do not require private API credentials. CoinGlass real-time liquidation WebSocket is not included because access requires a paid Standard-or-higher plan.
 
 ### My Trades presentation
