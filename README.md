@@ -316,7 +316,7 @@ The current candle can still be forming, so its volume may change before the can
 **OI = Open Interest.** It estimates the outstanding quantity/value of open futures contracts that have not been closed or settled.
 
 - **OI TOTAL** = cross-exchange USDT notional from Marketlight when available; otherwise it falls back to the sum of supported direct CCXT venue notionals, then Binance's own OI value. Overlapping aggregate and venue totals are never added together.
-- **OI 1H / 4H / 24H** = percentage change calculated separately for each venue, then median-blended across Binance, Bybit and OKX when history is available.
+- **OI 1H / 4H** = percentage change calculated separately for each venue, then median-blended across Binance, Bybit and OKX when history is available. **OI 24H** prefers Marketlight's cross-exchange aggregate change, falling back to the same venue median when unavailable.
 - **Venues** = number of direct exchange OI snapshots currently contributing to the fallback coverage; Marketlight's aggregate is treated as one independent total source, not added to those venue values.
 - Rising OI means more contracts are open; it does **not** by itself mean price will rise.
 - Falling OI means positions/contracts are being reduced; it does **not** by itself prove a reversal.
