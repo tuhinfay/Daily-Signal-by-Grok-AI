@@ -1105,7 +1105,7 @@ Never copy .env or a live database into a public repository or ZIP.
 ### Configurable Smart DCA
 - DCA remains optional. When enabled, the default sizing multiplier is **1.5x** (Martingale); users can set 1.0x for equal-size adds or choose another multiplier up to 5.0x. Maximum add count remains capped at 10.
 - Trigger reference can be selected as **original first entry**, **current average entry**, or **previous DCA fill**.
-- Smart catch-up is ON by default. If price gaps across several original-entry DCA levels in one move, the engine places only one add at the current observed price and advances the next original-entry trigger beyond the already-crossed levels. It does not fire a burst of missed orders on later price-monitor ticks.
+- Smart catch-up is ON by default. If price gaps across several original-entry DCA levels in one move, the engine places only one add at the current observed price and advances the next original-entry trigger beyond the already-crossed levels. With average-entry / previous-fill references, it waits for price to recover through the next trigger before re-arming. It does not fire a burst of missed orders on later price-monitor ticks.
 - Smart catch-up does not guarantee a fill at the exact crash low; execution uses the current observed mark/market price and exchange order constraints. DCA increases exposure and liquidation risk.
 
 ## 18. Current release notes and exact configuration (3 December 2026)
