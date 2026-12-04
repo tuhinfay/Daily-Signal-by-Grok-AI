@@ -169,7 +169,7 @@ def _execute_exchange_entry(trade, notional=None, price=None):
             use_max_leverage=bool(trade.get("use_max_leverage")),
             margin_mode=trade.get("margin_mode") or "CROSS",
             stop_loss=float(trade.get("stop_loss") or 0),
-            take_profit=float(trade.get("tp2")) if trade.get("tp2") else None,
+            take_profit=None,  # TP2 is app-managed partial close; do not attach a full-position venue TP.
         )
         results.update(result["results"])
         newly_blocked = False
@@ -217,7 +217,7 @@ def _execute_exchange_add(trade, notional, price):
         use_max_leverage=bool(trade.get("use_max_leverage")),
         margin_mode=trade.get("margin_mode") or "CROSS",
         stop_loss=float(trade.get("stop_loss") or 0),
-        take_profit=float(trade.get("tp2")) if trade.get("tp2") else None,
+        take_profit=None,  # DCA must not recreate a full-position TP2 order.
     )
     successes = []
     for exchange_id, row in result["results"].items():
@@ -2894,7 +2894,7 @@ def create_trade(body: TradeCreate):
         existing_trade["dca_count"] = int(existing_trade.get("dca_count") or 0) + 1
         existing_trade.setdefault("dca_history", []).append({"price": body.entry, "qty": round(qty, 8), "notional": round(notional, 2), "margin": round(margin, 2), "created_at": datetime.now(timezone.utc).isoformat()})
         if body.advanced_enabled:
-            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 3),100)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.5),3.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5)})
+            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 3),100)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.0),2.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5)})
             if existing_trade["profit_lock_enabled"]:
                 existing_trade["callback_rate"] = existing_trade["profit_callback_pct"]
                 existing_trade["trailing_pct"] = existing_trade["profit_callback_pct"]
