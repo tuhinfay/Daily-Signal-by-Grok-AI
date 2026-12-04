@@ -325,11 +325,11 @@ class BinanceClient:
             return None
 
     def get_derivatives_context(self, symbol: str) -> Dict[str, Optional[float]]:
-        """Fetch optional public Futures funding and open-interest context."""
+        """Fetch public Futures funding, OI notional, and 1h/4h/24h OI history."""
         result: Dict[str, Optional[float]] = {
             "funding_rate": None, "open_interest": None, "open_interest_usd": None,
-            "oi_change_pct": None, "oi_change_24h_pct": None, "mark_price": None,
-            "oi_updated_at": None,
+            "oi_change_pct": None, "oi_change_4h_pct": None, "oi_change_24h_pct": None,
+            "mark_price": None, "oi_updated_at": None,
         }
         if self.rate_limited:
             return result
@@ -367,77 +367,95 @@ class BinanceClient:
         try:
             if not self.rate_limited and self.exchange.has.get("fetchOpenInterestHistory"):
                 history = self.exchange.fetch_open_interest_history(market_symbol, timeframe="1h", limit=25) or []
-                values_1h, values_24h = [], []
+                values = []
                 for row in history:
                     info = row.get("info") or {}
                     value = (row.get("openInterestValue") or row.get("openInterestAmount")
                              or row.get("openInterest") or info.get("sumOpenInterestValue")
-                             or info.get("sumOpenInterest"))
+                             or info.get("sumOpenInterest") or info.get("openInterest"))
                     if value is not None and float(value) > 0:
-                        values_1h.append(float(value))
-                if len(values_1h) >= 2 and values_1h[-2] > 0:
-                    result["oi_change_pct"] = (values_1h[-1] / values_1h[-2] - 1.0) * 100.0
-                if len(values_1h) >= 25 and values_1h[0] > 0:
-                    result["oi_change_24h_pct"] = (values_1h[-1] / values_1h[0] - 1.0) * 100.0
+                        values.append(float(value))
+                if len(values) >= 2 and values[-2] > 0:
+                    result["oi_change_pct"] = (values[-1] / values[-2] - 1.0) * 100.0
+                if len(values) >= 5 and values[-5] > 0:
+                    result["oi_change_4h_pct"] = (values[-1] / values[-5] - 1.0) * 100.0
+                if len(values) >= 25 and values[-25] > 0:
+                    result["oi_change_24h_pct"] = (values[-1] / values[-25] - 1.0) * 100.0
         except Exception as e:
             self._mark_rate_limit(e)
             print(f"open interest history {symbol}: {e}")
         return result
 
     def get_global_derivatives_context(self, symbol: str) -> Dict[str, Optional[float]]:
-        """Blend public Binance, Bybit and OKX derivatives signals when available.
+        """Median-blend comparable OI changes and funding across public venues.
 
-        OI percentage changes are compared within each venue, then median-aggregated;
-        raw contract quantities are deliberately not summed across exchanges.
+        OI percentages are calculated inside each venue before aggregation. Raw
+        contract quantities are never summed across exchanges. The absolute OI
+        notional is supplied separately by the cross-venue collector when available.
         """
+        import statistics
+
         base = self.get_derivatives_context(symbol)
-        changes, funding, sources = [], [], []
-        if base.get("oi_change_pct") is not None:
-            changes.append(float(base["oi_change_pct"]))
-            sources.append("Binance")
-        if base.get("funding_rate") is not None:
-            funding.append(float(base["funding_rate"]))
+        changes = {
+            "1h": [float(base["oi_change_pct"])] if base.get("oi_change_pct") is not None else [],
+            "4h": [float(base["oi_change_4h_pct"])] if base.get("oi_change_4h_pct") is not None else [],
+            "24h": [float(base["oi_change_24h_pct"])] if base.get("oi_change_24h_pct") is not None else [],
+        }
+        funding = [float(base["funding_rate"])] if base.get("funding_rate") is not None else []
+        sources = ["Binance"] if any(changes[key] for key in changes) else []
         clean = self._clean_symbol(symbol)
         if not clean.endswith("USDT"):
-            return {**base, "oi_sources": sources, "oi_coverage": len(sources)}
-        try:
-            import statistics
-            for exchange_id in ("bybit", "okx"):
-                try:
-                    exchange_class = getattr(ccxt, exchange_id, None)
-                    if exchange_class is None:
-                        continue
-                    venue = exchange_class({"enableRateLimit": True, "timeout": 5000, "options": {"defaultType": "swap"}})
-                    market_symbol = self._ccxt_symbol(clean)
-                    if not venue.has.get("fetchOpenInterestHistory"):
-                        continue
-                    history = venue.fetch_open_interest_history(market_symbol, timeframe="1h", limit=2) or []
+            return {
+                **base,
+                "oi_change_pct": round(statistics.median(changes["1h"]), 2) if changes["1h"] else None,
+                "oi_change_4h_pct": round(statistics.median(changes["4h"]), 2) if changes["4h"] else None,
+                "oi_change_24h_pct": round(statistics.median(changes["24h"]), 2) if changes["24h"] else None,
+                "oi_sources": sources, "oi_coverage": len(sources),
+            }
+        for exchange_id in ("bybit", "okx"):
+            try:
+                exchange_class = getattr(ccxt, exchange_id, None)
+                if exchange_class is None:
+                    continue
+                venue = exchange_class({"enableRateLimit": True, "timeout": 5000,
+                                        "options": {"defaultType": "swap"}})
+                market_symbol = self._ccxt_symbol(clean)
+                if venue.has.get("fetchOpenInterestHistory"):
+                    history = venue.fetch_open_interest_history(market_symbol, timeframe="1h", limit=25) or []
                     values = []
                     for row in history:
                         info = row.get("info") or {}
                         value = (row.get("openInterestValue") or row.get("openInterestAmount")
-                                 or info.get("sumOpenInterestValue") or info.get("sumOpenInterest")
-                                 or info.get("openInterest"))
+                                 or row.get("openInterest") or info.get("sumOpenInterestValue")
+                                 or info.get("sumOpenInterest") or info.get("openInterest"))
                         if value is not None and float(value) > 0:
                             values.append(float(value))
+                    found = False
                     if len(values) >= 2 and values[-2] > 0:
-                        changes.append((values[-1] / values[-2] - 1.0) * 100.0)
+                        changes["1h"].append((values[-1] / values[-2] - 1.0) * 100.0)
+                        found = True
+                    if len(values) >= 5 and values[-5] > 0:
+                        changes["4h"].append((values[-1] / values[-5] - 1.0) * 100.0)
+                        found = True
+                    if len(values) >= 25 and values[-25] > 0:
+                        changes["24h"].append((values[-1] / values[-25] - 1.0) * 100.0)
+                        found = True
+                    if found:
                         sources.append(exchange_id.title())
-                    if venue.has.get("fetchFundingRate"):
-                        rate = venue.fetch_funding_rate(market_symbol) or {}
-                        if rate.get("fundingRate") is not None:
-                            funding.append(float(rate["fundingRate"]))
-                except Exception as exc:
-                    print(f"[global-derivatives] {exchange_id} {clean}: {exc}")
-        except Exception as exc:
-            print(f"[global-derivatives] setup {clean}: {exc}")
+                if venue.has.get("fetchFundingRate"):
+                    rate = venue.fetch_funding_rate(market_symbol) or {}
+                    if rate.get("fundingRate") is not None:
+                        funding.append(float(rate["fundingRate"]))
+            except Exception as exc:
+                print(f"[global-derivatives] {exchange_id} {clean}: {exc}")
         result = dict(base)
-        result["oi_change_pct"] = round(statistics.median(changes), 2) if changes else None
+        result["oi_change_pct"] = round(statistics.median(changes["1h"]), 2) if changes["1h"] else None
+        result["oi_change_4h_pct"] = round(statistics.median(changes["4h"]), 2) if changes["4h"] else None
+        result["oi_change_24h_pct"] = round(statistics.median(changes["24h"]), 2) if changes["24h"] else None
         result["funding_rate"] = statistics.median(funding) if funding else None
-        result["oi_sources"] = sources
-        result["oi_coverage"] = len(sources)
+        result["oi_sources"] = list(dict.fromkeys(sources))
+        result["oi_coverage"] = len(result["oi_sources"])
         return result
-
 
     def get_daily_market_context(self, symbol: str, current_price: Optional[float] = None) -> Dict[str, Optional[float]]:
         """Binance USD-M active UTC daily candle plus 7D/30D/1Y close-to-close returns."""
