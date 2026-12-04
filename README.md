@@ -1277,6 +1277,11 @@ These checks do not guarantee exchange order acceptance or profitability. No Liv
 - ATR is already calculated in scanner/indicators.py and used by existing signal/risk logic. Supertrend is not currently implemented; it is not silently treated as an existing indicator or added to signal scoring in this UI update.
 
 
+### TradingView chart and public indicators
+
+- Opening a signal chart shows the TradingView embedded chart and provides direct links to the two requested public scripts: Trend Reversal Targets [BOSWaves] and SuperTrend by KivancOzbilgic.
+- The embedded public widget cannot automatically attach arbitrary community Pine Script indicators or inherit a user's saved chart layout without TradingView account/chart permissions. The script links are therefore opened separately; the app does not add either script to its signal, Movers ranking, scoring or analysis engine.
+
 ### Movers Advanced View — readability and 7-day watch plan
 - Advanced Movers cards use a three-column 1D/2D/3D then 4D/7D layout so daily returns do not overlap on mobile.
 - 24-hour quote volume is abbreviated as K / M / B (for example 267.69M or 4.72B).
