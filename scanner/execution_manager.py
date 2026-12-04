@@ -514,13 +514,27 @@ def update_position_stop(
         position = next((p for p in positions or [] if str(p.get("symbol")) == market_symbol and str(p.get("side") or "").upper() == wanted and float(p.get("contracts") or 0) > 0), None)
         if not position:
             raise RuntimeError("EXCHANGE_POSITION_NOT_FOUND")
+        if exchange_id == "bybit":
+            method = getattr(client, "private_post_v5_position_trading_stop", None) or getattr(client, "privatePostV5PositionTradingStop", None)
+            if not callable(method):
+                raise RuntimeError("BYBIT_POSITION_STOP_ENDPOINT_UNAVAILABLE")
+            payload = {
+                "category": "linear", "symbol": market.get("id"),
+                "positionIdx": 1 if wanted == "LONG" else 2,
+                "stopLoss": client.price_to_precision(market_symbol, float(stop_loss)),
+            }
+            response = method(payload) or {}
+            if int(response.get("retCode", 0) or 0) != 0:
+                raise RuntimeError("BYBIT_STOP_UPDATE_FAILED: " + str(response.get("retMsg") or response.get("retCode"))[:180])
+            return {"stop_order_id": None, "stop_loss": float(stop_loss),
+                    "native_stop": True, "native_stop_type": "BYBIT_POSITION_STOP",
+                    "stale_protection_order_ids": list(execution.get("stale_protection_order_ids") or []),
+                    "updated_at": _now()}
         if not callable(getattr(client, "feature_value", None)) or not client.feature_value(market_symbol, "createOrder", "stopLossPrice"):
             raise RuntimeError("EXCHANGE_STOP_UPDATE_UNSUPPORTED")
         amount = float(client.amount_to_precision(market_symbol, float(position.get("contracts") or 0)))
         params = _position_params(exchange_id, wanted, "CROSS")
         params["stopLossPrice"] = client.price_to_precision(market_symbol, float(stop_loss))
-        if exchange_id == "bybit":
-            params["reduceOnly"] = True
         previous_id = execution.get("stop_order_id")
         order = client.create_order(market_symbol, "market", "sell" if wanted == "LONG" else "buy", amount, None, params)
         order_id = str(order.get("id") or "")
@@ -530,7 +544,8 @@ def update_position_stop(
         if previous_id and not _cancel_order_if_open(client, str(previous_id), market_symbol):
             stale.append(str(previous_id))
         return {"stop_order_id": order_id, "stale_protection_order_ids": stale,
-                "stop_loss": float(stop_loss), "updated_at": _now()}
+                "stop_loss": float(stop_loss), "native_stop": True,
+                "native_stop_type": "BINANCE_STOP_MARKET", "updated_at": _now()}
     finally:
         try: client.close()
         except Exception: pass
