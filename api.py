@@ -1207,6 +1207,23 @@ def _run_paper_auto_bot(signals):
                 position["auto_dca_base_usd"] = base_notional
                 position.setdefault("dca_history", []).append({"price": mark, "qty": round(add_qty, 8), "notional": round(add_notional, 2), "margin": round(add_margin, 2), "created_at": now.isoformat(), "auto": True})
                 position["current_price"] = mark
+                if position.get("scalp_full_exit"):
+                    tp_pct = float(position.get("scalp_tp_pct") or cfg.get("scalp_tp_pct") or 0.5) / 100.0
+                    sl_pct = float(position.get("scalp_sl_pct") or cfg.get("scalp_sl_pct") or 1.0) / 100.0
+                    avg = float(position.get("entry") or entry0)
+                    position["tp1"] = round(avg * (1 + tp_pct if side0 == "LONG" else 1 - tp_pct), 8)
+                    position["stop_loss"] = round(avg * (1 - sl_pct if side0 == "LONG" else 1 + sl_pct), 8)
+                    position["tp2"] = None
+                if position.get("exchange_executions") and float(position.get("stop_loss") or 0) > 0:
+                    for exchange_id, execution in (position.get("exchange_executions") or {}).items():
+                        if execution.get("status") != "OPEN": continue
+                        try:
+                            execution.update(execution_manager.update_position_stop(
+                                execution=execution, exchange_id=exchange_id,
+                                mode=position.get("exchange_mode") or _get_exchange_ui_state()["mode"],
+                                side=side0, stop_loss=float(position["stop_loss"])))
+                        except Exception as exc:
+                            position["dca_protection_error"] = str(exc)[:220]
                 _update_trade_liquidation_fields(position)
                 db.save_trade(position)
         bot_closed_today = [t for t in _trades.values() if t.get("auto_trade") and t.get("status") == "CLOSED" and str(t.get("closed_at") or "").startswith(today.isoformat())]
@@ -2985,7 +3002,7 @@ def create_trade(body: TradeCreate):
         existing_trade["dca_count"] = int(existing_trade.get("dca_count") or 0) + 1
         existing_trade.setdefault("dca_history", []).append({"price": body.entry, "qty": round(qty, 8), "notional": round(notional, 2), "margin": round(margin, 2), "created_at": datetime.now(timezone.utc).isoformat()})
         if body.advanced_enabled:
-            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 2),10)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.0),2.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5)})
+            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 2),10)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.5),5.0)), "dca_reference_mode": (str(body.dca_reference_mode or "original").lower() if str(body.dca_reference_mode or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.dca_smart_catchup), "scalp_full_exit": bool(body.scalp_full_exit), "scalp_tp_pct": max(0.05,min(float(body.scalp_tp_pct or 0.5),20.0)), "scalp_sl_pct": max(0.05,min(float(body.scalp_sl_pct or 1.0),20.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5)})
             if existing_trade["profit_lock_enabled"]:
                 existing_trade["callback_rate"] = existing_trade["profit_callback_pct"]
                 existing_trade["trailing_pct"] = existing_trade["profit_callback_pct"]
