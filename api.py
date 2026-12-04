@@ -1787,13 +1787,25 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
         # Optional per-position DCA: adverse move from latest fill, bounded by count and optional range.
         if t.get("advanced_dca_enabled") and not t.get("tp1_filled") and not t.get("auto_trade") and int(t.get("dca_count") or 0) < int(t.get("dca_max_orders") or 3):
             adds = int(t.get("dca_count") or 0); hist = t.get("dca_history") or []
-            anchor = float(hist[-1].get("price") or entry) if hist else entry
             gap = max(0.001, min(float(t.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
-            adverse = price <= anchor * (1-gap) if side == "LONG" else price >= anchor * (1+gap)
+            ref_mode = str(t.get("dca_reference_mode") or "original").lower()
+            original = float(t.get("original_entry") or (hist[0].get("price") if hist else entry) or entry)
+            if ref_mode == "original":
+                step = max(1, int(t.get("dca_next_step") or (adds + 1)))
+                anchor = original
+                threshold = gap * step
+            elif ref_mode == "average":
+                anchor = entry
+                threshold = gap
+            else:
+                anchor = float(hist[-1].get("price") or entry) if hist else entry
+                threshold = gap
+            adverse = price <= anchor * (1-threshold) if side == "LONG" else price >= anchor * (1+threshold)
+            adverse_from_original = ((original-price)/original*100.0) if side == "LONG" and original > 0 else ((price-original)/original*100.0) if original > 0 else 0.0
             lower, upper = float(t.get("dca_lower_price") or 0), float(t.get("dca_upper_price") or 0)
             in_range = (not lower or price >= lower) and (not upper or price <= upper)
             base = float(t.get("auto_dca_base_usd") or t.get("notional") or 0)
-            add_notional = base * (max(1.0, min(float(t.get("dca_multiplier") or 1.0), 2.0)) ** adds)
+            add_notional = base * (max(1.0, min(float(t.get("dca_multiplier") or 1.5), 5.0)) ** adds)
             add_margin = add_notional / max(1, int(t.get("leverage") or 1))
             if adverse and in_range and add_notional > 0 and (
                 _execute_exchange_add(t, add_notional, price).get("ok")
@@ -1806,12 +1818,33 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                     t["notional"] = round(float(t.get("notional") or 0)+add_notional, 2); t["margin"] = round(float(t.get("margin") or 0)+add_margin, 2)
                     t["dca_count"] = adds+1; t.setdefault("dca_history", []).append({"price":price,"qty":round(add_qty,8),"notional":round(add_notional,2),"margin":round(add_margin,2),"created_at":datetime.now(timezone.utc).isoformat(),"auto":True})
                     entry = float(t["entry"]); qty = float(t["qty"])
-                    if float(t.get("sl_pct_setting") or 0)>0 and not t.get("exchange_executions"):
+                    if t.get("dca_smart_catchup") and ref_mode == "original" and gap > 0 and original > 0:
+                        skipped_steps = int(max(0.0, adverse_from_original) / (gap * 100.0))
+                        t["dca_next_step"] = max(step + 1, skipped_steps + 1)
+                    else:
+                        t["dca_next_step"] = max(1, step + 1) if ref_mode == "original" else 1
+                    if t.get("scalp_full_exit"):
+                        tp_pct = float(t.get("scalp_tp_pct") or 0.5) / 100.0
+                        sl_pct = float(t.get("scalp_sl_pct") or 1.0) / 100.0
+                        t["tp1"] = round(entry * (1 + tp_pct if side == "LONG" else 1 - tp_pct), 8)
+                        t["stop_loss"] = round(entry * (1 - sl_pct if side == "LONG" else 1 + sl_pct), 8)
+                        t["tp2"] = None
+                    if float(t.get("sl_pct_setting") or 0)>0 and not t.get("exchange_executions") and not t.get("scalp_full_exit"):
                         p=float(t["sl_pct_setting"])/100; t["stop_loss"]=entry*(1-p if side=="LONG" else 1+p)
-                    if float(t.get("tp1_pct_setting") or 0)>0 and not t.get("exchange_executions"):
+                    if float(t.get("tp1_pct_setting") or 0)>0 and not t.get("exchange_executions") and not t.get("scalp_full_exit"):
                         p=float(t["tp1_pct_setting"])/100; t["tp1"]=entry*(1+p if side=="LONG" else 1-p)
-                    if float(t.get("tp2_pct_setting") or 0)>0 and not t.get("exchange_executions"):
+                    if float(t.get("tp2_pct_setting") or 0)>0 and not t.get("exchange_executions") and not t.get("scalp_full_exit"):
                         p=float(t["tp2_pct_setting"])/100; t["tp2"]=entry*(1+p if side=="LONG" else 1-p)
+                    if t.get("exchange_executions") and float(t.get("stop_loss") or 0) > 0:
+                        for exchange_id, execution in (t.get("exchange_executions") or {}).items():
+                            if execution.get("status") != "OPEN": continue
+                            try:
+                                execution.update(execution_manager.update_position_stop(
+                                    execution=execution, exchange_id=exchange_id,
+                                    mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
+                                    side=side, stop_loss=float(t["stop_loss"])))
+                            except Exception as exc:
+                                t["dca_protection_error"] = str(exc)[:220]
                     print(f"[trade-dca] {t.get('symbol')} add {adds+1} @ {price}")
         if t.get("tp1_filled") and t.get("exchange_executions") and not t.get("tp1_exchange_stop_verified"):
             last_lock_attempt = t.get("tp1_profit_lock_last_attempt")
