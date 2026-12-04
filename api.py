@@ -1611,6 +1611,9 @@ def run_scan(top_n: int = 12):
                 "open_interest": context.get("open_interest"),
                 "open_interest_usd": context.get("open_interest_usd"),
                 "oi_change_24h_pct": context.get("oi_change_24h_pct"),
+                "oi_change_4h_pct": context.get("oi_change_4h_pct"),
+                "oi_sources": context.get("oi_sources") or ["Binance"],
+                "oi_coverage": context.get("oi_coverage", 1),
                 "oi_updated_at": context.get("oi_updated_at"),
                 "mark_price": mark_price,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -1647,6 +1650,8 @@ def run_scan(top_n: int = 12):
                 item["oi_coverage"] = context.get("oi_coverage", 1)
                 item["open_interest"] = context.get("open_interest")
                 item["oi_change_1h_pct"] = round(oi_change, 2) if oi_change is not None else None
+                item["oi_change_4h_pct"] = context.get("oi_change_4h_pct")
+                item["oi_change_24h_pct"] = context.get("oi_change_24h_pct")
                 item["orderbook_imbalance_pct"] = round(imbalance, 2) if imbalance is not None else None
                 item["spread_pct"] = round(spread, 4) if spread is not None else None
                 item["market_structure"] = structure_snapshot
@@ -2363,7 +2368,7 @@ def api_market_structure(symbol: str):
     if client.rate_limited:
         return {"ok": bool(cached), "market_structure": cached, "cached": True,
                 "warning": "Binance rate limit active; showing last available snapshot"}
-    derivatives = client.get_derivatives_context(clean)
+    derivatives = client.get_global_derivatives_context(clean)
     book = client.get_order_book_context(clean)
     crowd = client.get_market_structure_context(clean)
     pressure = client.get_market_pressure_context(clean)
@@ -2375,9 +2380,12 @@ def api_market_structure(symbol: str):
         "liquidations": get_liquidation_summary(clean),
         "funding_rate": derivatives.get("funding_rate"),
         "oi_change_1h_pct": derivatives.get("oi_change_pct"),
+        "oi_change_4h_pct": derivatives.get("oi_change_4h_pct"),
         "open_interest": derivatives.get("open_interest"),
         "open_interest_usd": derivatives.get("open_interest_usd"),
         "oi_change_24h_pct": derivatives.get("oi_change_24h_pct"),
+        "oi_sources": derivatives.get("oi_sources") or ["Binance"],
+        "oi_coverage": derivatives.get("oi_coverage", 1),
         "oi_updated_at": derivatives.get("oi_updated_at"),
         "mark_price": derivatives.get("mark_price"),
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -2522,7 +2530,7 @@ def analyze_one(symbol: str, style: str = Query("day")):
     strategy_tf = {"scalp": "15m", "day": "1h", "swing": "4h", "hybrid": "1h"}[selected_style]
     r.update(daily_context)
     r.update(_nearest_support_resistance(data.get(strategy_tf), px or r.get("entry")))
-    r["market_structure"] = {**daily_context, **client.get_order_book_context(sym), **client.get_market_structure_context(sym), **client.get_derivatives_context(sym)}
+    r["market_structure"] = {**daily_context, **client.get_order_book_context(sym), **client.get_market_structure_context(sym), **client.get_global_derivatives_context(sym)}
     r["market_structure"].update({k: r.get(k) for k in ("support", "resistance")})
     r["market_structure"]["market_pressure"] = client.get_market_pressure_context(sym)
     multi_exchange = get_multi_exchange_context(sym)
@@ -3852,20 +3860,22 @@ function marketStructureHTML(m,p){
  if(!m)return '';
  const pressure=m.market_pressure||{},tfs=pressure.timeframes||{},multi=pressure.multi_exchange||{};
  const localLiq=(m.liquidations||{}).timeframes||{},ml=multi.marketlight||{},remoteLiq=ml.liquidations||{};
- const oiUsd=m.open_interest_usd??ml.open_interest_usd,oi24h=m.oi_change_24h_pct??ml.oi_change_24h_pct;
+  const oiUsd=ml.open_interest_usd??multi.open_interest_usd??m.open_interest_usd;
+  const oi1h=m.oi_change_1h_pct??m.oi_change_pct,oi4h=m.oi_change_4h_pct,oi24h=ml.oi_change_24h_pct??m.oi_change_24h_pct;
+  const oiVenueCount=Number(multi.oi_venue_count??m.oi_coverage??0);
  const labels=['5m','15m','1h','4h','1d'];
  const fmt=(v,d=1)=>v==null||!Number.isFinite(Number(v))?'—':Number(v).toFixed(d);
  const compact=v=>{if(v==null||!Number.isFinite(Number(v)))return '—';const n=Number(v),a=Math.abs(n);return a>=1e9?(n/1e9).toFixed(1)+'B':a>=1e6?(n/1e6).toFixed(1)+'M':a>=1e3?(n/1e3).toFixed(1)+'K':n.toFixed(0);};
  const cell=tf=>{const x=tfs[tf]||{},buy=Number(x.buy_usdt),sell=Number(x.sell_usdt),long=x.long_pct,short=x.short_pct;const bc=Number.isFinite(buy)&&Number.isFinite(sell)?(buy>=sell?'var(--gn)':'var(--rd)'):'var(--text)',sc=Number.isFinite(buy)&&Number.isFinite(sell)?(sell>=buy?'var(--rd)':'var(--gn)'):'var(--text)';const flow=(v,pct)=>v==null||!Number.isFinite(Number(v))?'—':compact(v)+(pct!=null?' '+fmt(pct)+'%':'');return '<tr><td style="font-weight:800;text-align:left;padding:2px 1px">'+tf+'</td><td style="text-align:left;color:var(--gn);font-weight:800;padding:2px 0">'+(long==null?'—':fmt(long)+'%')+'</td><td style="text-align:left;color:var(--rd);font-weight:800;padding:2px 0">'+(short==null?'—':fmt(short)+'%')+'</td><td style="padding:2px 0;white-space:nowrap;font-size:9px"><div style="display:grid;grid-template-columns:1fr auto 1fr;text-align:center;gap:2px"><span style="color:'+bc+';font-weight:700">'+flow(x.buy_usdt,x.buy_pct)+'</span><span style="opacity:.5">/</span><span style="color:'+sc+';font-weight:700">'+flow(x.sell_usdt,x.sell_pct)+'</span></div></td><td style="text-align:right;font-weight:800;color:'+bc+';padding:2px 1px">'+compact(x.total_volume_usdt)+'</td></tr>';};
  const hasRows=labels.some(tf=>tfs[tf]&&Object.values(tfs[tf]).some(v=>v!=null));
-  const liqRow=tf=>{const remote=remoteLiq[tf]||{},local=localLiq[tf]||{},hasRemote=remote.long_usdt!=null||remote.short_usdt!=null,localReady=!!(m.liquidations&&m.liquidations.connected&&m.liquidations.collected_since),hasLocal=localReady&&(local.long_usdt!=null||local.short_usdt!=null),parts=[];if(hasLocal)parts.push('<span style="white-space:nowrap"><span style="color:var(--gn)">L '+compact(local.long_usdt)+'</span> / <span style="color:var(--rd)">S '+compact(local.short_usdt)+'</span></span>');if(hasRemote)parts.push('<span style="white-space:nowrap"><span style="color:var(--gn)">L '+compact(remote.long_usdt)+'</span> / <span style="color:var(--rd)">S '+compact(remote.short_usdt)+'</span></span>');if(!parts.length)parts.push('<small style="opacity:.65">No feed</small>');return '<span style="white-space:normal"><b>'+tf.toUpperCase()+'</b> '+parts.join(' <span style="opacity:.35">·</span> ')+'</span>';};
+   const liqRow=tf=>{const remote=remoteLiq[tf]||{},local=localLiq[tf]||{},hasRemote=remote.long_usdt!=null||remote.short_usdt!=null,localReady=!!(m.liquidations&&m.liquidations.collected_since),hasLocal=localReady&&(local.long_usdt!=null||local.short_usdt!=null),chosen=hasRemote?remote:(hasLocal?local:null);const values=chosen?("<span style=\"white-space:nowrap\"><span style=\"color:var(--gn)\">L "+compact(chosen.long_usdt)+"</span> / <span style=\"color:var(--rd)\">S "+compact(chosen.short_usdt)+"</span></span>"):"<small style=\"opacity:.65\">No feed</small>";return "<span style=\"white-space:normal\"><b>"+tf.toUpperCase()+"</b> "+values+"</span>";};
  const box='margin-top:4px;padding:4px 4px;border:1px solid var(--bd,#263449);border-radius:7px;font-size:9px;line-height:1.25;min-width:0;width:100%;max-width:100%;box-sizing:border-box;overflow:hidden';
  const oiColor='var(--cyan)';
  const book=multi.book_imbalance_pct,bookColor=book==null?'var(--mut)':Number(book)>0?'var(--gn)':Number(book)<0?'var(--rd)':'var(--mut)';
  return '<div class="market-pressure" style="'+box+'"><b style="font-size:10px;letter-spacing:.04em">MARKET STRUCTURE</b>'+
  '<div style="width:100%;min-width:0;overflow:hidden"><table style="width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;margin-top:2px;font-size:10px"><colgroup><col style="width:9%"><col style="width:15%"><col style="width:16%"><col style="width:40%"><col style="width:20%"></colgroup><thead><tr style="color:var(--mut);white-space:nowrap"><th style="text-align:left;padding:2px 1px;white-space:nowrap">TF</th><th style="text-align:left;padding:2px 0;white-space:nowrap">LONG %</th><th style="text-align:left;padding:2px 0;white-space:nowrap">SHORT %</th><th style="padding:2px 0;white-space:nowrap"><div style="display:grid;grid-template-columns:1fr auto 1fr;text-align:center;gap:2px"><b style="color:var(--gn)">BUY</b><span></span><b style="color:var(--rd)">SELL</b></div></th><th style="text-align:right;padding:2px 1px;white-space:nowrap">VOL</th></tr></thead><tbody>'+labels.map(cell).join('')+'</tbody></table></div>'+
  '<div style="display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:7px;padding-top:6px;border-top:1px solid var(--bd,#263449)"><b>LIQ</b>'+['1h','4h','1d'].map(liqRow).join('')+'</div>'+
- '<div style="display:flex;gap:5px 12px;flex-wrap:wrap;margin-top:6px;padding-top:5px;border-top:1px solid var(--bd,#263449);font-size:10px"><span>OI <b style="color:var(--text)">'+compact(oiUsd)+' USDT</b></span><span>OI 24H <b style="color:'+oiColor+'">'+(oi24h==null?'—':(Number(oi24h)>0?'+':'')+fmt(oi24h)+'%')+'</b></span><span>Book <b style="color:'+bookColor+'">'+(book==null?'—':(Number(book)>0?'+':'')+fmt(book)+'%')+'</b></span></div>'+
+  '<div style="display:flex;gap:5px 12px;flex-wrap:wrap;margin-top:6px;padding-top:5px;border-top:1px solid var(--bd,#263449);font-size:10px"><span>OI TOTAL <b style="color:var(--text)">'+compact(oiUsd)+' USDT</b></span><span>1H <b style="color:'+oiColor+'">'+(oi1h==null?'—':(Number(oi1h)>0?'+':'')+fmt(oi1h)+'%')+'</b></span><span>4H <b style="color:'+oiColor+'">'+(oi4h==null?'—':(Number(oi4h)>0?'+':'')+fmt(oi4h)+'%')+'</b></span><span>24H <b style="color:'+oiColor+'">'+(oi24h==null?'—':(Number(oi24h)>0?'+':'')+fmt(oi24h)+'%')+'</b></span><span>Venues <b style="color:var(--text)">'+(oiVenueCount||'—')+'</b></span><span>Book <b style="color:'+bookColor+'">'+(book==null?'—':(Number(book)>0?'+':'')+fmt(book)+'%')+'</b></span></div>'+
  (hasRows?'':'<div style="opacity:.7;margin-top:4px">No market data yet</div>')+
  '</div>';
 }
