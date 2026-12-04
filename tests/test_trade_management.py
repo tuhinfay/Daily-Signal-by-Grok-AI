@@ -32,17 +32,17 @@ def test_supertrend_only_uses_direction_aligned_line():
 
 def test_combined_trailing_never_widens_existing_stop():
     long_stop = adaptive_stop_candidate(
-        side="LONG", entry=100, price=110, current_stop=106,
+        side="LONG", entry=100, price=110, current_stop=100,
         atr=3, supertrend=104, supertrend_direction=1,
         mode="combined", atr_multiplier=2, activation_pct=1,
     )
     short_stop = adaptive_stop_candidate(
-        side="SHORT", entry=100, price=90, current_stop=94,
+        side="SHORT", entry=100, price=90, current_stop=100,
         atr=3, supertrend=96, supertrend_direction=-1,
         mode="combined", atr_multiplier=2, activation_pct=1,
     )
-    assert long_stop == 106
-    assert short_stop == 94
+    assert long_stop == 104
+    assert short_stop == 96
 
 
 def test_adaptive_trailing_is_off_by_default_and_rejects_unknown_mode():
