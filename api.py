@@ -547,7 +547,7 @@ def api_exchange_preflight(body: Dict[str, Any]):
             use_max_leverage=bool(body.get("use_max_leverage")),
             margin_mode=str(body.get("margin_mode") or "CROSS").upper(),
             stop_loss=float(body.get("stop_loss") or 0),
-            take_profit=float(body.get("tp2")) if body.get("tp2") else None,
+            take_profit=None,  # TP2 is app-managed partial execution.
         )
         return {"ok": result["ready_count"] > 0, **result}
     except (TypeError, ValueError) as exc:
