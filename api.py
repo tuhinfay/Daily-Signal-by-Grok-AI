@@ -769,7 +769,7 @@ def trade_indicator_loop():
             time_mod.sleep(20)
 
 
-_bot_config = {"enabled": False, "symbols": "", "min_score": 75, "min_quality": "A", "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8, "exit_on_opposite": True, "trade_style": "day", "cooldown_minutes": 30, "max_symbol_trades_day": 3, "max_daily_loss_pct": 2.0, "min_rr": 1.5, "direction": "both", "advanced_enabled": False, "advanced_sl_pct": 0.0, "advanced_tp1_pct": 0.0, "advanced_tp2_pct": 0.0, "advanced_limit_offset_pct": 0.0, "advanced_profit_lock": False, "advanced_profit_activation_pct": 0.8, "advanced_profit_callback_pct": 0.3, "dca_range_min_pct": 0.0, "dca_range_max_pct": 0.0}
+_bot_config = {"enabled": False, "symbols": "", "min_score": 75, "min_quality": "A", "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8, "exit_on_opposite": True, "trade_style": "day", "cooldown_minutes": 30, "max_symbol_trades_day": 3, "max_daily_loss_pct": 2.0, "min_rr": 1.5, "direction": "both", "advanced_enabled": False, "advanced_sl_pct": 0.0, "advanced_tp1_pct": 0.0, "advanced_tp2_pct": 0.0, "advanced_limit_offset_pct": 0.0, "advanced_profit_lock": False, "advanced_profit_activation_pct": 0.8, "advanced_profit_callback_pct": 0.3, "dca_range_min_pct": 0.0, "dca_range_max_pct": 0.0, "dca_enabled": False, "dca_gap_pct": 1.5, "dca_max_orders": 2, "dca_multiplier": 1.5, "dca_reference_mode": "original", "dca_smart_catchup": True, "scalp_full_exit": False, "scalp_tp_pct": 0.5, "scalp_sl_pct": 1.0}
 _auto_trade_runtime = {}
 _auto_trade_runtime_lock = threading.RLock()
 
@@ -3024,7 +3024,14 @@ def create_trade(body: TradeCreate):
                 existing_trade["peak_price"] = float(existing_trade.get("current_price") or existing_trade.get("entry") or 0)
                 existing_trade["trough_price"] = existing_trade["peak_price"]
             avg = float(existing_trade["entry"]); side_avg = str(existing_trade.get("side") or side).upper()
-            if existing_trade["sl_pct_setting"] > 0:
+            if existing_trade.get("scalp_full_exit"):
+                tp_p = float(existing_trade.get("scalp_tp_pct") or 0.5) / 100.0
+                sl_p = float(existing_trade.get("scalp_sl_pct") or 1.0) / 100.0
+                existing_trade["tp1"] = round(avg * (1 + tp_p if side_avg == "LONG" else 1 - tp_p), 8)
+                existing_trade["stop_loss"] = round(avg * (1 - sl_p if side_avg == "LONG" else 1 + sl_p), 8)
+                existing_trade["tp2"] = None
+                existing_trade["tp1_close_pct"] = 100.0
+            elif existing_trade["sl_pct_setting"] > 0:
                 p = existing_trade["sl_pct_setting"]/100; existing_trade["stop_loss"] = avg*(1-p if side_avg=="LONG" else 1+p)
             if existing_trade["tp1_pct_setting"] > 0:
                 p = existing_trade["tp1_pct_setting"]/100; existing_trade["tp1"] = avg*(1+p if side_avg=="LONG" else 1-p)
