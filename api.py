@@ -1353,6 +1353,7 @@ def _run_paper_auto_bot(signals):
                 sl_pct=sl_pct, tp1_pct=tp1_pct, tp2_pct=tp2_pct,
                 profit_lock_enabled=bool(cfg.get("advanced_profit_lock")) if advanced else False,
                 profit_activation_pct=cfg.get("advanced_profit_activation_pct"), profit_callback_pct=cfg.get("advanced_profit_callback_pct"),
+                smart_trailing_mode=cfg.get("smart_trailing_mode", "off"), smart_trailing_activation_pct=cfg.get("smart_trailing_activation_pct", 0.8), smart_trailing_atr_multiplier=cfg.get("smart_trailing_atr_multiplier", 2.0),
                 note=f"Auto Bot · {engine_info['execution_mode'].lower()} execution",
             )
             result = create_trade(req)
@@ -1925,7 +1926,45 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             if retry_lock:
                 t["tp1_profit_lock_last_attempt"] = datetime.now(timezone.utc).isoformat()
                 _apply_tp1_exchange_profit_lock(t)
-        callback = float(t.get("callback_rate") or t.get("trailing_pct") or 0)
+        smart_mode = str(t.get("smart_trailing_mode") or "off").lower()
+        if smart_mode in ("atr", "supertrend", "combined"):
+            adaptive_stop = adaptive_stop_candidate(
+                side=side, entry=entry, price=price, current_stop=float(t.get("stop_loss") or 0),
+                atr=t.get("management_atr"), supertrend=t.get("management_supertrend"),
+                supertrend_direction=int(t.get("management_supertrend_direction") or 0),
+                mode=smart_mode, atr_multiplier=float(t.get("smart_trailing_atr_multiplier") or 2.0),
+                activation_pct=float(t.get("smart_trailing_activation_pct") or 0.8))
+            if adaptive_stop is not None:
+                failures = {}
+                for exchange_id, execution in (t.get("exchange_executions") or {}).items():
+                    if execution.get("status") != "OPEN":
+                        continue
+                    last_try = execution.get("smart_stop_last_attempt")
+                    retry_ok = True
+                    if last_try:
+                        try: retry_ok = (datetime.now(timezone.utc) - datetime.fromisoformat(last_try)).total_seconds() >= 30
+                        except Exception: retry_ok = True
+                    if not retry_ok:
+                        failures[exchange_id] = "UPDATE_COOLDOWN"
+                        continue
+                    execution["smart_stop_last_attempt"] = datetime.now(timezone.utc).isoformat()
+                    try:
+                        execution.update(execution_manager.update_position_stop(
+                            execution=execution, exchange_id=exchange_id,
+                            mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
+                            side=side, stop_loss=adaptive_stop))
+                        execution.pop("smart_stop_error", None)
+                    except Exception as exc:
+                        execution["smart_stop_error"] = str(exc)[:200]
+                        failures[exchange_id] = execution["smart_stop_error"]
+                if not failures:
+                    t["stop_loss"] = adaptive_stop
+                    t["smart_trailing_last_stop"] = adaptive_stop
+                    t["smart_trailing_updated_at"] = datetime.now(timezone.utc).isoformat()
+                    t.pop("smart_trailing_error", None)
+                elif t.get("exchange_executions"):
+                    t["smart_trailing_error"] = failures
+        callback = 0.0 if smart_mode in ("atr", "supertrend", "combined") else float(t.get("callback_rate") or t.get("trailing_pct") or 0)
         activation = float(t.get("trailing_activation_price") or 0)
         if t.get("tp1_filled"):
             activation = float(t.get("trailing_activation_price") or price)
@@ -2852,6 +2891,9 @@ def create_trade(body: TradeCreate):
         "profit_lock_enabled": bool(body.advanced_enabled and body.profit_lock_enabled),
         "profit_activation_pct": max(0.1, min(float(body.profit_activation_pct or 0.8), 50.0)),
         "profit_callback_pct": max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)),
+        "smart_trailing_mode": (str(body.smart_trailing_mode or "off").lower() if str(body.smart_trailing_mode or "off").lower() in ("off","atr","supertrend","combined") else "off"),
+        "smart_trailing_activation_pct": max(0.1, min(float(body.smart_trailing_activation_pct or 0.8), 20.0)),
+        "smart_trailing_atr_multiplier": max(0.5, min(float(body.smart_trailing_atr_multiplier or 2.0), 6.0)),
         "scale_mode": scale_mode, "scale_orders": scale_orders,
         "dca_history": [{"price": entry_price, "qty": round(qty, 8), "notional": round(notional, 2), "margin": round(margin, 2), "created_at": datetime.now(timezone.utc).isoformat()}],
         "note": body.note or "", "status": "OPEN", "hit": None, "needs_alert": False,
@@ -3038,7 +3080,7 @@ def create_trade(body: TradeCreate):
         existing_trade["dca_count"] = int(existing_trade.get("dca_count") or 0) + 1
         existing_trade.setdefault("dca_history", []).append({"price": body.entry, "qty": round(qty, 8), "notional": round(notional, 2), "margin": round(margin, 2), "created_at": datetime.now(timezone.utc).isoformat()})
         if body.advanced_enabled:
-            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 2),10)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.5),5.0)), "dca_reference_mode": (str(body.dca_reference_mode or "original").lower() if str(body.dca_reference_mode or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.dca_smart_catchup), "scalp_full_exit": bool(body.scalp_full_exit), "scalp_tp_pct": max(0.05,min(float(body.scalp_tp_pct or 0.5),20.0)), "scalp_sl_pct": max(0.05,min(float(body.scalp_sl_pct or 1.0),20.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5)})
+            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 2),10)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.5),5.0)), "dca_reference_mode": (str(body.dca_reference_mode or "original").lower() if str(body.dca_reference_mode or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.dca_smart_catchup), "scalp_full_exit": bool(body.scalp_full_exit), "scalp_tp_pct": max(0.05,min(float(body.scalp_tp_pct or 0.5),20.0)), "scalp_sl_pct": max(0.05,min(float(body.scalp_sl_pct or 1.0),20.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5), "smart_trailing_mode": (str(body.smart_trailing_mode or "off").lower() if str(body.smart_trailing_mode or "off").lower() in ("off","atr","supertrend","combined") else "off"), "smart_trailing_activation_pct": max(0.1,min(float(body.smart_trailing_activation_pct or 0.8),20.0)), "smart_trailing_atr_multiplier": max(0.5,min(float(body.smart_trailing_atr_multiplier or 2.0),6.0))})
             if existing_trade["profit_lock_enabled"]:
                 existing_trade["callback_rate"] = existing_trade["profit_callback_pct"]
                 existing_trade["trailing_pct"] = existing_trade["profit_callback_pct"]
