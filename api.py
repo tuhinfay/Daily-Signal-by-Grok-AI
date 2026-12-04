@@ -301,13 +301,19 @@ def _execute_exchange_reduce(trade, fraction=1.0):
     return {"ok": not failures and reductions_confirmed and (not full_exit or not remaining), "failures": failures, "remaining": len(remaining), "partial": not full_exit and reductions_confirmed}
 
 
-def _tp1_profit_lock_price(entry, side, buffer_pct=TP1_PROFIT_LOCK_BUFFER_PCT):
-    """Return a conservative stop beyond entry to help cover round-trip trading costs."""
+def _tp1_profit_lock_price(entry, side, buffer_pct=TP1_PROFIT_LOCK_BUFFER_PCT, market_price=None):
+    """Return a fee-buffered stop, kept safely beyond the current mark trigger side."""
     entry = float(entry or 0)
+    market = float(market_price or 0)
     buffer = max(0.0, float(buffer_pct or 0)) / 100.0
     if entry <= 0:
         raise ValueError("INVALID_ENTRY_FOR_PROFIT_LOCK")
-    return round(entry * (1 + buffer if str(side).upper() == "LONG" else 1 - buffer), 8)
+    safe = entry * (1 + buffer if str(side).upper() == "LONG" else 1 - buffer)
+    if market > 0:
+        # A stop must remain on the protective side of the current mark; if TP1
+        # was too close to entry, use the closest valid stop and flag the fee gap.
+        safe = min(safe, market * 0.999) if str(side).upper() == "LONG" else max(safe, market * 1.001)
+    return round(safe, 8)
 
 
 def _apply_tp1_exchange_profit_lock(trade):
@@ -316,7 +322,7 @@ def _apply_tp1_exchange_profit_lock(trade):
     if not executions:
         return {"ok": True, "paper": True}
     failures = {}
-    stop_price = _tp1_profit_lock_price(trade.get("entry"), trade.get("side"))
+    stop_price = float(trade.get("tp1_profit_lock_price") or _tp1_profit_lock_price(trade.get("entry"), trade.get("side"), market_price=trade.get("current_price")))
     mode = trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]
     for exchange_id, execution in executions.items():
         if execution.get("status") != "OPEN":
@@ -1903,7 +1909,10 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             t["notional"] = round(entry * remaining_qty, 2)
             t["tp1_filled"] = True
             t["hit"] = "TP1"
-            t["stop_loss"] = _tp1_profit_lock_price(entry, side)
+            t["tp1_profit_lock_price"] = _tp1_profit_lock_price(entry, side, market_price=price)
+            fee_safe_target = _tp1_profit_lock_price(entry, side)
+            t["tp1_fee_buffer_met"] = (t["tp1_profit_lock_price"] >= fee_safe_target if side == "LONG" else t["tp1_profit_lock_price"] <= fee_safe_target)
+            t["stop_loss"] = t["tp1_profit_lock_price"]
             t["tp1_profit_lock_last_attempt"] = datetime.now(timezone.utc).isoformat()
             if t.get("exchange_executions"):
                 lock_result = _apply_tp1_exchange_profit_lock(t)
