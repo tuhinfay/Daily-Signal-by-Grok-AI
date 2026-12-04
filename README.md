@@ -1005,6 +1005,8 @@ This branch supports **Bybit and Binance USD-M Futures only** for optional excha
 ### Safe defaults and routing
 
 - The default account mode is **Demo**.
+- Default profit-taking allocation: TP1 closes 40%, TP2 closes 50% of the remaining position, and the final 30% is managed as a trailing runner. After TP1, a 0.25% fee-buffered stop is requested beyond average entry; this is not a guaranteed net-profit promise.
+- Default DCA remains OFF. If deliberately enabled, the conservative starting values are 1.5% adverse spacing, at most 2 adds, and 1.0x equal-size adds; DCA increases exposure and can increase losses.
 - Bybit and Binance Demo/Live account modes are available, but **all exchange toggles are OFF by default**.
 - On the first run after this update, a one-time settings migration removes the retired Bitget entry and turns both supported exchanges OFF. Manual ON/OFF choices are preserved after that migration.
 - Changing Demo/Live mode turns all exchange toggles OFF.
@@ -1034,8 +1036,9 @@ A venue without verifiable native attached Stop Loss support is rejected before 
 | Binance USD-M Futures | Demo/Testnet and Live | Demo uses the USD-M Futures Testnet credentials; execution is gated by the installed CCXT adapter's native Stop Loss support |
 
 Additional limitations:
-- TP1 and profit-lock/trailing logic are app-managed. The application must remain online for those triggers to be evaluated.
-- Native trailing-stop amendments are not implemented in this adapter.
+- TP1 and TP2 partial-profit triggers are app-managed and require the VPS application to remain online. TP1 closes 40% of the original size; TP2 closes 50% of the remaining position (30% of the original size), leaving a 30% runner.
+- After TP1, the app requests a stop 0.25% beyond average entry (LONG above / SHORT below) to help cover round-trip costs, then starts a 0.3% trailing callback by default. Actual net profit is not guaranteed because fee tier, slippage, spread and funding vary.
+- Bybit native trailing uses the position trading-stop endpoint; Binance USD-M uses a native trailing-stop-market order. Confirm actual protection on the exchange Demo account before Live use.
 - Venue PnL, fills, quantity, margin, leverage and liquidation values are authoritative. Local PnL estimates can exclude fees, funding and slippage.
 - A position closed directly on the exchange may need the app's next synchronization/reconciliation cycle before local trade history is fully reconciled.
 
