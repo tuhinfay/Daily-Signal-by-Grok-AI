@@ -8,6 +8,43 @@ from ta.volatility import BollingerBands, AverageTrueRange
 import config
 
 
+
+def calculate_supertrend(df: pd.DataFrame, period: int = 10, multiplier: float = 3.0):
+    """Return causal Supertrend line and direction (+1 bull, -1 bear).
+
+    Uses Wilder ATR and recursively carried bands; no future candle data is read.
+    """
+    if df is None or len(df) < max(period + 2, 3):
+        return pd.Series(np.nan, index=df.index if df is not None else None), pd.Series(0, index=df.index if df is not None else None, dtype=int)
+    high = pd.to_numeric(df["high"], errors="coerce")
+    low = pd.to_numeric(df["low"], errors="coerce")
+    close = pd.to_numeric(df["close"], errors="coerce")
+    prev_close = close.shift(1)
+    tr = pd.concat([(high-low).abs(), (high-prev_close).abs(), (low-prev_close).abs()], axis=1).max(axis=1)
+    atr = tr.ewm(alpha=1.0/period, adjust=False, min_periods=period).mean()
+    midpoint = (high + low) / 2.0
+    upper = midpoint + multiplier * atr
+    lower = midpoint - multiplier * atr
+    final_upper = upper.copy()
+    final_lower = lower.copy()
+    line = pd.Series(np.nan, index=df.index, dtype=float)
+    direction = pd.Series(0, index=df.index, dtype=int)
+    for pos in range(len(df)):
+        if pd.isna(atr.iloc[pos]) or pd.isna(close.iloc[pos]):
+            continue
+        if pos > 0 and pd.notna(final_upper.iloc[pos-1]):
+            final_upper.iloc[pos] = upper.iloc[pos] if (upper.iloc[pos] < final_upper.iloc[pos-1] or close.iloc[pos-1] > final_upper.iloc[pos-1]) else final_upper.iloc[pos-1]
+            final_lower.iloc[pos] = lower.iloc[pos] if (lower.iloc[pos] > final_lower.iloc[pos-1] or close.iloc[pos-1] < final_lower.iloc[pos-1]) else final_lower.iloc[pos-1]
+            prior_dir = direction.iloc[pos-1] or 1
+            if prior_dir > 0:
+                direction.iloc[pos] = -1 if close.iloc[pos] < final_lower.iloc[pos] else 1
+            else:
+                direction.iloc[pos] = 1 if close.iloc[pos] > final_upper.iloc[pos] else -1
+        else:
+            direction.iloc[pos] = 1
+        line.iloc[pos] = final_lower.iloc[pos] if direction.iloc[pos] > 0 else final_upper.iloc[pos]
+    return line, direction
+
 def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or len(df) < 50:
         return df
@@ -36,6 +73,7 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
 
     df["atr"] = AverageTrueRange(high, low, close, window=14).average_true_range()
     df["atr_pct"] = (df["atr"] / close.replace(0, np.nan)) * 100
+    df["supertrend"], df["supertrend_direction"] = calculate_supertrend(df, period=10, multiplier=3.0)
     df["vol_sma"] = volume.rolling(20, min_periods=20).mean()
     df["vol_ratio"] = volume / df["vol_sma"].replace(0, np.nan)
 
