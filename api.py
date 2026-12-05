@@ -723,21 +723,15 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
     if not frames:
         return
     trends = _timeframe_trend_map(frames)
-    adx_value = rsi_value = None
-    try:
-        if frames.get("4h") is not None:
-            value = float(get_latest(add_indicators(frames["4h"])).get("adx"))
-            if value == value and abs(value) != float("inf"):
-                adx_value = round(value, 1)
-    except (TypeError, ValueError, KeyError, OverflowError):
-        pass
-    try:
-        if frames.get("1h") is not None:
-            value = float(get_latest(add_indicators(frames["1h"])).get("rsi"))
-            if value == value and abs(value) != float("inf"):
-                rsi_value = round(value, 1)
-    except (TypeError, ValueError, KeyError, OverflowError):
-        pass
+    def _indicator_value(frame, column):
+        try:
+            if frame is None or len(frame) < 52:
+                return None
+            completed = add_indicators(frame.iloc[:-1].copy())
+            value = float(get_latest(completed).get(column))
+            return round(value, 1) if value == value and abs(value) != float("inf") else None
+        except (TypeError, ValueError, KeyError, OverflowError):
+            return None
     def _direction(frame, column):
         try:
             if frame is None or len(frame) < 52:
@@ -752,10 +746,15 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             return "UP" if delta > threshold else "DOWN" if delta < -threshold else "FLAT"
         except (TypeError, ValueError, KeyError, OverflowError):
             return "FLAT"
-    adx_direction = _direction(frames.get("4h"), "adx")
-    rsi_direction = _direction(frames.get("1h"), "rsi")
     stamp = datetime.now(timezone.utc).isoformat()
     for position in positions:
+        style = str(position.get("trade_style") or "day").lower()
+        adx_frame = frames.get("1h" if style == "scalp" else "4h")
+        rsi_frame = frames.get("15m" if style == "scalp" else "4h" if style == "swing" else "1h")
+        adx_value = _indicator_value(adx_frame, "adx")
+        rsi_value = _indicator_value(rsi_frame, "rsi")
+        adx_direction = _direction(adx_frame, "adx")
+        rsi_direction = _direction(rsi_frame, "rsi")
         previous = dict(position.get("timeframe_trends") or {})
         previous.update({tf: trend for tf, trend in trends.items() if trend != "N/A"})
         position["timeframe_trends"] = {tf: previous.get(tf, "N/A") for tf in ("5m", "15m", "1h", "4h", "1d")}
