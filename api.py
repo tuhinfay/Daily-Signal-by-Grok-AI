@@ -3898,8 +3898,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     </div>
     <div class="row2">
       <div><label>Order Type</label><select id="m_order_type" onchange="toggleOrderType()"><option value="MARKET">Market</option><option value="LIMIT">Limit</option><option value="SCALED_FLAT">Scaled · Equal Split</option><option value="SCALED_ASCENDING">Scaled · Ascending</option></select></div>
-      <div><label>Leverage</label><input type="number" id="m_lev" value="20" min="1" step="1" oninput="updateOrderPreview()"></div>
-<div style="grid-column:1/-1"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="m_use_max_leverage" checked onchange="updateOrderPreview()"> <span title="Use the maximum leverage supported by each enabled exchange. Higher liquidation risk.">⚡</span></label></div>
+      <div><label>Leverage <span title="Maximum leverage">⚡</span> <span id="m_max_venue_badges" style="display:inline-flex;align-items:center;gap:8px;font-weight:800">Max</span></label><input type="number" id="m_lev" value="20" min="1" step="1" oninput="updateOrderPreview()"></div>
+<div style="grid-column:1/-1"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="m_use_max_leverage" checked onchange="updateOrderPreview()"> <span title="Use the maximum leverage supported by each enabled exchange. Higher liquidation risk.">Use exchange maximum leverage</span></label></div>
     </div>
     <div class="row2">
       <div><label id="m_entry_label">Entry</label><input type="number" id="m_entry" step="any" oninput="updateOrderPreview()"></div>
@@ -3961,7 +3961,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     </div>
   </div>
 </div>
-<div class="modal-bg" id="manageBg"><div class="manage-modal"><h3 id="manageTitle">Manage Position</h3><input type="hidden" id="manageTradeId"><div id="manageTrailFields" style="display:none"><label>Activation Price (blank = from entry)</label><input type="number" id="manageTrailActivation" step="any" placeholder="Optional"><label>Callback Rate (%) · 0.1–5</label><input type="number" id="manageTrailRate" min="0" max="5" step="0.1" value="1"><p class="hint">Analysis suggestion: <b id="manageTrailSuggestion">—</b>. Prefilled from trailing analysis / ATR; you can edit it manually. Paper trades: set 0 to disable. Exchange-linked native trailing must be disabled directly in the exchange app.</p></div><div id="manageLevelsFields" style="display:none"><label>Stop Loss Price</label><input type="number" id="manageSL" step="any" oninput="syncLevelPct('sl','price')"><label>SL PNL % (loss magnitude)</label><input type="number" id="manageSLPct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('sl','pct')"><label>Take Profit 1 Price</label><input type="number" id="manageTP1" step="any" oninput="syncLevelPct('tp','price')"><label>TP1 PNL %</label><input type="number" id="manageTP1Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp','pct')"><label>Take Profit 2 (optional)</label><input type="number" id="manageTP2" step="any" oninput="syncLevelPct('tp2','price')"><label>TP2 PNL %</label><input type="number" id="manageTP2Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp2','pct')"><div class="hint" id="manageLevelEstimates" style="margin-top:10px;line-height:1.8"><b>Estimated USDT PnL</b><br><span id="manageSLUSDT">SL —</span> · <span id="manageTP1USDT">TP1 —</span> · <span id="manageTP2USDT">TP2 —</span><br><small>Based on reference quantity; excludes fees, funding and slippage.</small></div></div><div class="btns"><button class="btn dim" onclick="closeManage()">Cancel</button><button class="btn good" onclick="saveManage()">Confirm</button></div></div></div>
+<div class="modal-bg" id="manageBg"><div class="manage-modal"><h3 id="manageTitle">Manage Position</h3><input type="hidden" id="manageTradeId"><div id="manageTrailFields" style="display:none"><label>Activation Price (blank = from entry)</label><input type="number" id="manageTrailActivation" step="any" placeholder="Optional"><label>Callback Rate (%) · 0.1–5</label><input type="number" id="manageTrailRate" min="0" max="5" step="0.1" value="1"><p class="hint">Analysis suggestion: <b id="manageTrailSuggestion">—</b>. Prefilled from trailing analysis / ATR; you can edit it manually. Paper trades: set 0 to disable. Exchange-linked native trailing must be disabled directly in the exchange app.</p></div><div id="manageLevelsFields" style="display:none"><label>Stop Loss Price</label><input type="number" id="manageSL" step="any" oninput="syncLevelPct('sl','price')"><label>SL PNL % (loss magnitude) <span id="manageSLUSDT" style="color:var(--rd);font-weight:800"></span></label><input type="number" id="manageSLPct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('sl','pct')"><label>Take Profit 1 Price</label><input type="number" id="manageTP1" step="any" oninput="syncLevelPct('tp','price')"><label>TP1 PNL % <span id="manageTP1USDT" style="color:var(--gn);font-weight:800"></span></label><input type="number" id="manageTP1Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp','pct')"><label>Take Profit 2 (optional)</label><input type="number" id="manageTP2" step="any" oninput="syncLevelPct('tp2','price')"><label>TP2 PNL % <span id="manageTP2USDT" style="color:var(--gn);font-weight:800"></span></label><input type="number" id="manageTP2Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp2','pct')"></div><div class="btns"><button class="btn dim" onclick="closeManage()">Cancel</button><button class="btn good" onclick="saveManage()">Confirm</button></div></div></div>
 
 <script>
 let soundOn=true, voiceOn=true, style='all', lastSig='', spokenAlerts=new Set(), pinManual=false, autoScan=true;
@@ -3994,13 +3994,22 @@ function setStyle(s){style=s;pinManual=false;document.querySelectorAll('.filters
 function exchangeEscape(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function exchangeStatusLabel(s){return ({CONNECTED:'CONNECTED',NOT_CONFIGURED:'NOT CONFIGURED',INVALID_API:'INVALID API',PERMISSION_ERROR:'PERMISSION ERROR',IP_RESTRICTION:'IP RESTRICTION',NETWORK_ERROR:'NETWORK ERROR',RATE_LIMITED:'RATE LIMITED',CONNECTION_FAILED:'CONNECTION FAILED',UNSUPPORTED:'UNSUPPORTED'})[s]||s||'UNKNOWN';}
 function exchangeStatusClass(s){return s==='CONNECTED'?'ok':(['INVALID_API','CONNECTION_FAILED','NETWORK_ERROR','IP_RESTRICTION'].includes(s)?'bad':'warn');}
+function renderMaxLeverageLabel(){
+ const host=document.getElementById('m_max_venue_badges');if(!host)return;
+ const ids=window._enabledExchangeIds||[];
+ if(!ids.length){host.textContent='Max';return;}
+ const meta={bybit:{label:'Bybit',mark:'B',bg:'#f7a600',fg:'#111'},binance:{label:'Binance',mark:'◇',bg:'#f0b90b',fg:'#111'}};
+ host.innerHTML=ids.map(id=>{const x=meta[id];return x?'<span style="display:inline-flex;align-items:center;gap:4px"><span style="display:inline-grid;place-items:center;width:16px;height:16px;border-radius:4px;background:'+x.bg+';color:'+x.fg+';font-size:11px;font-weight:900">'+x.mark+'</span>'+x.label+' <b>Max</b></span>':'<span>'+exchangeEscape(id)+' Max</span>';}).join('<span style="opacity:.45">·</span>');
+}
 function exchangeFoldOpen(exchangeId,section){try{const saved=localStorage.getItem('daily-signal-exchange-fold:'+exchangeId+':'+section);return saved==='1'?' open':'';}catch(e){return '';}}
 async function loadExchanges(force=false){
   const grid=document.getElementById('exchangeGrid');if(!grid)return;
   try{
     const r=await fetch('/api/exchanges'+(force?'?refresh=1':''),{cache:'no-store'}),d=await r.json();
     if(!r.ok||!d.ok)throw new Error(d.error||'Could not load exchange status');
-    const mode=document.getElementById('exchangeMode');if(mode)mode.value=d.mode||'demo';
+    window._enabledExchangeIds=Object.entries(d.exchanges||{}).filter(([,x])=>!!x.enabled).map(([id])=>id);
+     renderMaxLeverageLabel();
+     const mode=document.getElementById('exchangeMode');if(mode)mode.value=d.mode||'demo';
     const warning=document.getElementById('exchangeModeWarning');
     refreshAutoTradeExecutionInfo();
     if(warning)warning.textContent=(d.mode==='live'?'LIVE MODE: real account data is shown. This screen does not place orders. Switching modes disables all exchange toggles.':'DEMO MODE: separate Demo/Testnet API credentials are required. Switching modes disables all exchange toggles.');
@@ -4058,13 +4067,23 @@ function tradeIndicatorHTML(t){
  const adxDir=snap.signal_adx_direction||t.signal_adx_direction||"FLAT",rsiDir=snap.signal_rsi_direction||t.signal_rsi_direction||"FLAT";
  const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':'var(--gd)'):'var(--mut)';
  const rsiColor=Number.isFinite(rsi)?((rsi>=70||rsi<=30)?'var(--rd)':((rsi>=45&&rsi<=55)?'var(--gd)':'var(--gn)')):'var(--mut)';
- const frozen=t.status==='CLOSED'?' · Frozen at close '+(t.closed_indicator_snapshot_at?new Date(t.closed_indicator_snapshot_at).toLocaleString():'—')+'; data as of '+(snap.indicator_updated_at?new Date(snap.indicator_updated_at).toLocaleString():'last available refresh'):'';
- const liveStamp=t.status==='OPEN'&&t.indicator_updated_at?' · Updated '+new Date(t.indicator_updated_at).toLocaleTimeString():'';
  const entryTf=t.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h'}[String(t.trade_style||'day').toLowerCase()]||'15m');
- const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · RSI <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b>'+frozen+liveStamp+'</div>';
+ const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · RSI <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b>'+'</div>';
  return summary+timeframeHTML({timeframe_trends:trends,bias_1d:snap.bias_1d||t.bias_1d,bias_4h:snap.bias_4h||t.bias_4h,entry_timeframe:entryTf});
 }
 
+function tradePriceChangeTags(t,closed){
+ const side=String(t.side||'LONG').toUpperCase(),mark=Number(closed?(t.close_price||t.current_price):(t.current_price));
+ if(!(mark>0))return '';
+ const tag=(label,base)=>{const entry=Number(base);if(!(entry>0))return '';const raw=(mark-entry)/entry*100,pct=side==='SHORT'?-raw:raw;return '<span class="tag '+(pct>=0?'up':'dn')+'" title="'+label+' from entry price">'+label+' '+(pct>=0?'+':'')+pct.toFixed(2)+'%</span>';};
+ const avg=tag('Entry %',t.entry),history=Array.isArray(t.dca_history)?t.dca_history:[],hasDca=Number(t.dca_count||0)>0||history.length>1;
+ const initial=hasDca?tag('Initial %',t.original_entry||(history[0]&&history[0].price)): '';
+ return avg+initial;
+}
+function tradeLiquidationValue(t){
+ if(t&&t.exchange_executions){const live=Object.values(t.exchange_executions).find(x=>x&&x.status==='OPEN'&&Number(x.actual_liquidation_price)>0);return live?Number(live.actual_liquidation_price):null;}
+ return Number(t&&t.liquidation_price)>0?Number(t.liquidation_price):null;
+}
 function exchangeHasPendingOrders(t){
  return Object.values(t.exchange_executions||{}).some(x=>{
   const rows=(Array.isArray(x.entry_orders)?x.entry_orders:[x]).concat(x.add_orders||[]);
@@ -4192,7 +4211,7 @@ function updateOrderPreview(){
  window._liqPreviewTimer=setTimeout(async()=>{
    try{
      if(!(notional>0&&px>0&&+m_sl.value>0)){liq_preview.textContent='LIQUIDATION ESTIMATE · Enter position value and Stop Loss.';return;}
-     if(useMax){liq_preview.textContent='Exchange max leverage selected. Venue-specific liquidation price will appear after position sync.';return;}
+     
      const pb={symbol:m_symbol.value,side:m_side.value,order_type:actualOrderType(),entry:px,limit_price:actualOrderType()==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value||0,leverage:lev,margin_mode:m_mm.value};
      if(mode==='amount')pb.amount_usd=+m_amount.value||0;
      else if(mode==='margin')pb.margin_usd=+m_margin.value||0;
@@ -4200,7 +4219,7 @@ function updateOrderPreview(){
      else pb.risk_pct=+m_risk.value||1;
      const res=await fetch('/api/trade-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pb)});
      const data=await res.json();
-     liq_preview.textContent=data.ok?(data.liquidation_price?'Liq. est. '+fmt(data.liquidation_price)+' · '+data.liquidation_risk+' · '+(data.liquidation_distance_pct==null?'—':data.liquidation_distance_pct+'%')+' away · est.':(data.no_liquidation_price?'No liq. price at current cross equity · SAFE':'Liq. estimate unavailable · check size')):(data.error||'Liquidation preview unavailable');
+     liq_preview.textContent=data.ok?(data.liquidation_price?'UI balance Liq. est. '+fmt(data.liquidation_price)+' · '+data.liquidation_risk+' · '+(data.liquidation_distance_pct==null?'—':data.liquidation_distance_pct+'%')+' away · venue price after sync':(data.no_liquidation_price?'No liq. price at current cross equity · SAFE':'Liq. estimate unavailable · check size')):(data.error||'Liquidation preview unavailable');
    }catch(e){liq_preview.textContent='Liquidation preview unavailable';}
  },350);
 }
@@ -4443,7 +4462,7 @@ async function loadTrades(){
     return `<article data-trade-id="${t.id}" class="card ${L?'L':'S'}${t.hit?' hit':''}">
       <div class="head"><div><span class="side ${L?'L':'S'}">${t.side}</span><span class="sym">${t.symbol}</span>
         <span class="tag">${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span><span class="tag">${t.margin_mode||'CROSS'}</span><span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span>
-        ${Number(t.entry)>0&&Number(t.current_price)>0?'<span class="tag '+(Number(t.current_price)>=Number(t.entry)?'up':'dn')+'" title="Raw market-price movement from average entry">Market '+(Number(t.current_price)/Number(t.entry)*100-100>=0?'+':'')+(Number(t.current_price)/Number(t.entry)*100-100).toFixed(2)+'%</span>':''}
+        ${tradePriceChangeTags(t,false)}
         <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'% 24H'}</span>
         ${t.auto_trade?'<span class="tag" style="background:#164e3b;color:#6ee7b7">BOT</span>':''}
         ${t.hit?`<span class="tag" style="background:#fbbf24;color:#111">${t.hit}</span>`:''}
@@ -4457,7 +4476,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
         <div><em>Average Entry</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div>
         <div><em>Mark Price</em><strong>${t.current_price==null?'—':fmtSymbolPrice(t.symbol,t.current_price,t.price_precision)}</strong></div>
         <div><em>Position Value</em><strong>${fmt(t.notional||((t.current_price||t.entry)*(t.qty||0)))}</strong></div>
-<div><em>${t.exchange_executions?'Reference Liq':'Liquidation Price'}</em><strong>${t.liquidation_price?(t.liquidation_risk==="LOW"?"✓ Safe · ":"⚠ ")+fmtSymbolPrice(t.symbol,t.liquidation_price,t.price_precision):"—"}</strong></div>
+<div><em>${t.exchange_executions?'Venue Liq.':'Liquidation Price'}</em><strong>${tradeLiquidationValue(t)?fmtSymbolPrice(t.symbol,tradeLiquidationValue(t),t.price_precision):"—"}</strong></div>
         <div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div>
         <div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div>
         <div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div>
@@ -4486,7 +4505,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
     const openedStamp=t.opened_at||t.filled_at||t.created_at;const openedAt=openedStamp?new Date(openedStamp).toLocaleString():'—';
     const closedAt=t.closed_at?new Date(t.closed_at).toLocaleString():'—';
     const tradeAmount=Array.isArray(t.dca_history)&&t.dca_history.length?t.dca_history.reduce((sum,x)=>sum+(Number(x.notional)||0),0):(Number(t.notional)||((Number(t.entry)||0)*(Number(t.qty)||0)));
-    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${t.auto_trade?'<span class="tag">BOT</span>':''} · ${t.hit==="EXCHANGE_POSITION_CLOSED"?"Exchange Position Closed":(t.hit||"Closed").replace(/_/g," ")}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnl>=0?'+':''}${fmt(pnl)}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
+    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} · ${t.hit==="EXCHANGE_POSITION_CLOSED"?"Exchange Position Closed":(t.hit||"Closed").replace(/_/g," ")}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnl>=0?'+':''}${fmt(pnl)}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
   }).join('');h+='</details>';}
   patchTradeList(h||'<div class="empty">No trades</div>');
   for(const oldNode of openCharts){const fresh=document.getElementById(oldNode.id);if(fresh)fresh.replaceWith(oldNode);}
@@ -4586,7 +4605,121 @@ function updateLevelEstimates(){
  const estimate=(price)=>{const p=Number(price);if(!(entry>0&&qty>0&&Number.isFinite(p)&&p>0))return null;return (p-entry)*qty*(side==='LONG'?1:-1);};
  [['manageSLUSDT',manageSL.value],['manageTP1USDT',manageTP1.value],['manageTP2USDT',manageTP2.value]].forEach(([id,price])=>{
   const el=document.getElementById(id);if(!el)return;const pnl=estimate(price);
-  el.textContent=(id==='manageSLUSDT'?'SL ':id==='manageTP1USDT'?'TP1 ':'TP2 ')+(pnl===null?'—':(pnl>=0?'+':'−')+'$'+fmt(Math.abs(pnl))+' USDT');
+  el.textContent=pnl===null?'—':(pnl>=0?'+':'−')+'
+  el.style.color=pnl===null?'var(--mut)':pnl>=0?'var(--gn)':'var(--rd)';
+ });
+}
+function syncLevelPct(kind,source){
+ const isSL=kind==='sl',isTP2=kind==='tp2',priceEl=isSL?manageSL:(isTP2?manageTP2:manageTP1),pctEl=isSL?manageSLPct:(isTP2?manageTP2Pct:manageTP1Pct),entry=Number(window._manageEntry)||0,side=window._manageSide||'LONG';
+ if(entry>0){
+  if(source==='price'){const p=Number(priceEl.value);if(p>0){const pct=side==='LONG'?(isSL?(entry-p)/entry*100:(p-entry)/entry*100):(isSL?(p-entry)/entry*100:(entry-p)/entry*100);pctEl.value=Number.isFinite(pct)?Math.max(0,pct).toFixed(3):'';}}
+  else{const pct=Number(pctEl.value);if(pct>=0){const f=pct/100,p=side==='LONG'?(isSL?entry*(1-f):entry*(1+f)):(isSL?entry*(1+f):entry*(1-f));priceEl.value=p>0?Number(p.toPrecision(10)):'';}}
+ }
+ updateLevelEstimates();
+}
+async function clearTradeHistory(){if(!confirm('Delete closed/canceled trade history? Open positions will remain.'))return;const d=await(await fetch('/api/trades/history',{method:'DELETE'})).json();if(d.ok){toast(d.deleted+' history records cleared');loadTrades();}}
+async function requestMoversAdvanced(){
+ if(!window._moversAdvancedRunning)return;
+ const all=!!window._moversAdvancedAll,limit=all?1000:20,offset=0;
+ const status=document.getElementById('moversAdvancedStatus');
+ try{
+  const r=await fetch('/api/movers/advanced?limit='+limit+'&offset='+offset,{cache:'no-store'}),d=await r.json();
+  let advancedDataChanged=false;
+  if(d.data){
+   const cache=window._moversAdvancedData||(window._moversAdvancedData={});
+   for(const [symbol,analysis] of Object.entries(d.data)){
+    if(JSON.stringify(cache[symbol])!==JSON.stringify(analysis)){
+     cache[symbol]=analysis;advancedDataChanged=true;
+    }
+   }
+  }
+  if(status){
+   if(d.rate_limited)status.textContent='Binance rate limit · retrying in '+(d.retry_after_seconds||60)+'s';
+   else status.textContent=(all?'All Movers':'Top 20 Gainers + Top 20 Losers')+' · '+(d.ready||0)+' / '+(d.requested||0)+' ready · '+(d.coverage||0)+' cached'+(d.loading?' · processing in small batches':' · complete');
+  }
+  if(advancedDataChanged)loadMovers();
+  if(d.loading)setTimeout(pollMoversAdvanced,5000);
+  else if(d.rate_limited)setTimeout(pollMoversAdvanced,Math.max(15000,(d.retry_after_seconds||60)*1000));
+  else window._moversAdvancedRunning=false;
+ }catch(e){
+  window._moversAdvancedRunning=false;
+  if(status)status.textContent='Advanced data unavailable: '+(e.message||'request failed');
+ }
+}
+async function pollMoversAdvanced(){
+ if(!window._moversAdvancedRunning)return;
+ await requestMoversAdvanced();
+}
+async function startMoversAdvanced(all){
+ window._moversAdvanced=true;
+ window._moversAdvancedAll=!!all;
+ window._moversAdvancedRunning=true;
+ window._moversAdvancedData={};
+ const status=document.getElementById('moversAdvancedStatus');
+ const top=document.getElementById('moversAdvancedBtn'),every=document.getElementById('moversAdvancedAllBtn');
+ if(top)top.setAttribute('aria-pressed',String(!all));
+ if(every)every.setAttribute('aria-pressed',String(!!all));
+ if(status)status.textContent=all?'Starting all Movers analysis in small batches…':'Starting Top 20 Gainers + Top 20 Losers analysis…';
+ loadMovers();
+ await requestMoversAdvanced();
+}
+
+function mvFmt(v,suffix=''){return v===null||v===undefined||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString('en-US',{maximumFractionDigits:2})+suffix;}
+function mvCompact(v){if(v===null||v===undefined||!Number.isFinite(Number(v)))return '—';const n=Number(v),a=Math.abs(n);return a>=1e9?(n/1e9).toFixed(2).replace(/\.?0+$/,'')+'B':a>=1e6?(n/1e6).toFixed(2).replace(/\.?0+$/,'')+'M':a>=1e3?(n/1e3).toFixed(2).replace(/\.?0+$/,'')+'K':n.toFixed(0);}
+function mvPrice(x){const n=Number(x.price);if(!Number.isFinite(n)||n<=0)return '—';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
+function mvWords(value){return value||'No data';}
+function mvPriceValue(v){const n=Number(v);if(v===null||v===undefined||!Number.isFinite(n)||n<=0)return '—';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
+function mvPlan(a){const side=a.plan_side||'WAIT';if(side==='WAIT')return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong>WAIT</strong><small>'+mvWords(a.plan_reason||'Wait for confirmation')+'</small></div>';return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong class="'+(side==='LONG'?'up':'dn')+'">'+side+'</strong><small>Entry zone: '+mvPriceValue(a.plan_entry_low)+' – '+mvPriceValue(a.plan_entry_high)+'</small><small>Stop: '+mvPriceValue(a.plan_stop)+' · Target 1: '+mvPriceValue(a.plan_target_1)+' · Target 2: '+mvPriceValue(a.plan_target_2)+'</small><small>'+mvWords(a.plan_reason)+'</small></div>'; }
+function loadMoreMovers(){loadMovers();}
+function loadMovers(){
+ const tab=document.getElementById('tab-movers');if(tab&&tab.style.display==='none')return;
+ const m=window._movers||{gainers:[],losers:[]},advanced=!!window._moversAdvanced,data=window._moversAdvancedData||{};
+ const gainScroll=gainers.scrollLeft,lossScroll=losers.scrollLeft;
+ const mk=(arr,up)=>arr.map(x=>{
+  const a=data[x.symbol]||{},hasAnalysis=advanced&&Object.prototype.hasOwnProperty.call(data,x.symbol);
+  const cell=(label,value)=>'<span class="mv-cell"><small>'+label+'</small><b>'+value+'</b></span>';
+  return `<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${hasAnalysis?`<div class="mv-advanced">${cell('Price',mvPrice(x))}${cell('24H Volume',mvCompact(x.volume))}<div class="mv-horizons">${['1','2','3','4','7'].map(n=>cell(n+'D',mvFmt(a[n+'d_pct'],'%'))).join('')}</div>${cell('7D High / Low',mvFmt(a.high_7d)+' / '+mvFmt(a.low_7d))}${cell('20D Range / Position',mvFmt(a.range_20d_pct,'%')+' · '+mvFmt(a.range_position_pct,'%'))}${cell('ATR / RSI',mvFmt(a.atr14_pct,'%')+' / '+mvFmt(a.rsi14))}${cell('Momentum',mvWords(a.momentum))}${cell('Reversal Clue',mvWords(a.reversal))}${cell('7D Range Status',mvWords(a.range_status||'Waiting for data'))}${mvPlan(a)}</div>`:''}</div>`;
+ }).join('')||'<div class="empty">Waiting for scan…</div>';
+ gainers.innerHTML=mk(m.gainers||[],true);losers.innerHTML=mk(m.losers||[],false);
+ gainers.scrollLeft=gainScroll;losers.scrollLeft=lossScroll;
+ const more=document.getElementById('moversLoadMoreBtn');if(more)more.style.display='none';
+}
+
+async function clearAllAccountData(){
+  const password=prompt('Enter account password to clear all trade history and reset the paper account:');
+  if(password===null)return;
+  if(!confirm('Permanently delete all OPEN, PENDING and CLOSED paper trades and reset account balance?'))return;
+  try{
+    const response=await fetch('/api/account/data',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
+    const data=await response.json();
+    if(!response.ok||!data.ok){toast(data.error||'Clear failed');return;}
+    toast('All paper-trade data cleared');loadAccount();loadTrades();
+  }catch(e){toast('Clear failed: '+(e.message||'network error'));}
+}
+async function loadAccount(){const a=await(await fetch('/api/account')).json();setAcc(a);renderStats(a.stats,accStats);sOpen.textContent=a.open_trades||0;}
+async function adjustFunds(action){const input=document.getElementById('fundAmount'),amount=Number(input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}const label=action==='add'?'Add':'Remove';if(!confirm(label+' $'+fmt(amount)+' USDT '+(action==='add'?'to':'from')+' paper account?'))return;try{const r=await fetch('/api/account/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Balance adjustment failed');return;}setAcc(d.account);const account=await(await fetch('/api/account')).json();renderStats(account.stats,accStats);input.value='';toast(label+'ed $'+fmt(amount)+' USDT');loadTrades();}catch(e){toast('Balance adjustment failed: '+(e.message||'network error'));}}
+async function checkAlerts(){try{const d=await(await fetch('/api/alerts')).json();if(d.count>0){const msg=d.alerts.map(t=>`${t.hit} ${t.symbol} ${t.pnl_pct||0}%`).join(' · ');alertBar.textContent='ALERT · '+msg;alertBar.style.display='block';d.alerts.forEach(t=>{const key=t.id+t.hit;if(!spokenAlerts.has(key)){spokenAlerts.add(key);speak(`${t.symbol.replace('USDT','')} ${t.hit} hit. PnL ${t.pnl_pct} percent`);beep(4);}});}else alertBar.style.display='none';}catch(e){}}
+loadBotSettings();
+// Movers Advanced runs only after an explicit Top 20 or All Coins button click.
+setInterval(refreshAutoTradeExecutionInfo,20000);
+loadSignals();
+setInterval(()=>{if(!pinManual)loadSignals();},20000);
+setInterval(checkAlerts,10000);
+setInterval(refreshModalMarket,1500);
+// Refresh trade data in-place every 3 seconds; never reload the document.
+window.addEventListener('scroll',()=>{window._lastTradeScrollAt=Date.now();},{passive:true});
+setInterval(()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();},2000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();});
+setInterval(async()=>{const a=await(await fetch('/api/account')).json();setAcc(a);sOpen.textContent=a.open_trades||0;},8000);
+</script>
+</body>
+</html>
+"""
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 8000))
+    uvicorn.run("api:app", host="0.0.0.0", port=port, reload=False)
++fmt(Math.abs(pnl))+' USDT';
   el.style.color=pnl===null?'var(--mut)':pnl>=0?'var(--gn)':'var(--rd)';
  });
 }
