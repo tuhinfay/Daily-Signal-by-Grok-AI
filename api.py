@@ -4273,7 +4273,7 @@ async function copyPublicSignal(s){
   '⚠️ Educational setup, not a guaranteed outcome. Use your own risk management.',
   '',
   hashtags
- ].join('\\n');
+ ].join('\n');
  try{let copied=false;if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}if(!copied)throw new Error('Clipboard unavailable');toast('Signal levels copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
 }
 function cardHTML(s){
