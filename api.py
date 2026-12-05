@@ -606,6 +606,8 @@ def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
     trade["closed_indicator_snapshot"] = {
         "signal_adx": trade.get("signal_adx"),
         "signal_rsi": trade.get("signal_rsi"),
+        "signal_adx_direction": trade.get("signal_adx_direction", "FLAT"),
+        "signal_rsi_direction": trade.get("signal_rsi_direction", "FLAT"),
         "timeframe_trends": {tf: (trade.get("timeframe_trends") or {}).get(tf, "N/A") for tf in ("5m", "15m", "1h", "4h", "1d")},
         "bias_1d": trade.get("bias_1d") or "N/A",
         "bias_4h": trade.get("bias_4h") or "N/A",
@@ -646,6 +648,8 @@ def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
     trade["closed_indicator_snapshot"] = {
         "signal_adx": trade.get("signal_adx"),
         "signal_rsi": trade.get("signal_rsi"),
+        "signal_adx_direction": trade.get("signal_adx_direction", "FLAT"),
+        "signal_rsi_direction": trade.get("signal_rsi_direction", "FLAT"),
         "timeframe_trends": dict(trade.get("timeframe_trends") or {}),
         "bias_1d": trade.get("bias_1d") or "N/A",
         "bias_4h": trade.get("bias_4h") or "N/A",
@@ -734,6 +738,22 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
                 rsi_value = round(value, 1)
     except (TypeError, ValueError, KeyError, OverflowError):
         pass
+    def _direction(frame, column):
+        try:
+            if frame is None or len(frame) < 52:
+                return "FLAT"
+            completed = add_indicators(frame.iloc[:-1].copy())
+            current = float(get_latest(completed).get(column))
+            previous = float(get_prev(completed, 1).get(column))
+            if not all(value == value and abs(value) != float("inf") for value in (current, previous)):
+                return "FLAT"
+            delta = current - previous
+            threshold = 0.05 if column == "rsi" else 0.10
+            return "UP" if delta > threshold else "DOWN" if delta < -threshold else "FLAT"
+        except (TypeError, ValueError, KeyError, OverflowError):
+            return "FLAT"
+    adx_direction = _direction(frames.get("4h"), "adx")
+    rsi_direction = _direction(frames.get("1h"), "rsi")
     stamp = datetime.now(timezone.utc).isoformat()
     for position in positions:
         previous = dict(position.get("timeframe_trends") or {})
@@ -743,6 +763,8 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             position["signal_adx"] = adx_value
         if rsi_value is not None:
             position["signal_rsi"] = rsi_value
+        position["signal_adx_direction"] = adx_direction
+        position["signal_rsi_direction"] = rsi_direction
         management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
         management_frame = frames.get(management_tf)
         if management_frame is not None and len(management_frame) >= 50:
@@ -908,6 +930,8 @@ class TradeCreate(BaseModel):
     smart_trailing_timeframe: Optional[str] = "15m"
     signal_adx: Optional[float] = None
     signal_rsi: Optional[float] = None
+    signal_adx_direction: Optional[str] = None
+    signal_rsi_direction: Optional[str] = None
     timeframe_trends: Optional[Dict[str, str]] = None
     entry_timeframe: Optional[str] = None
     bias_1d: Optional[str] = None
@@ -2922,6 +2946,8 @@ def create_trade(body: TradeCreate):
         "trade_style": (str(body.trade_style).lower() if str(body.trade_style or "").lower() in ("scalp", "day", "swing") else "day"),
         "entry_timeframe": (body.entry_timeframe if body.entry_timeframe in ("5m", "15m", "1h", "4h", "1d") else {"scalp":"5m","day":"15m","swing":"1h"}.get(str(body.trade_style or "day").lower(),"15m")),
         "signal_adx": body.signal_adx, "signal_rsi": body.signal_rsi,
+        "signal_adx_direction": body.signal_adx_direction if body.signal_adx_direction in ("UP", "DOWN", "FLAT") else "FLAT",
+        "signal_rsi_direction": body.signal_rsi_direction if body.signal_rsi_direction in ("UP", "DOWN", "FLAT") else "FLAT",
         "timeframe_trends": {tf: (body.timeframe_trends or {}).get(tf, "N/A") for tf in ("5m", "15m", "1h", "4h", "1d")}, "bias_1d": body.bias_1d or "N/A", "bias_4h": body.bias_4h or "N/A",
         "qty": round(qty, 6), "margin": round(margin, 2), "notional": round(notional, 2),
         "risk_usd": round(risk_usd, 2), "liquidity": liq,
@@ -3882,12 +3908,17 @@ function trendBadge(value){
 function tradeIndicatorHTML(t){
  const snap=t.closed_indicator_snapshot||t, trends=snap.timeframe_trends||t.timeframe_trends||{};
  const adx=Number(snap.signal_adx??t.signal_adx),rsi=Number(snap.signal_rsi??t.signal_rsi);
+ const direction=v=>({UP:"↑",DOWN:"↓",FLAT:"→"})[String(v||"FLAT").toUpperCase()]||"→";
+ const directionColor=v=>String(v||"FLAT").toUpperCase()==="UP"?"var(--gn)":String(v||"FLAT").toUpperCase()==="DOWN"?"var(--rd)":"var(--gd)";
+ const adxDir=snap.signal_adx_direction||t.signal_adx_direction||"FLAT",rsiDir=snap.signal_rsi_direction||t.signal_rsi_direction||"FLAT";
  const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':'var(--gd)'):'var(--mut)';
  const rsiColor=Number.isFinite(rsi)?((rsi>=70||rsi<=30)?'var(--rd)':((rsi>=45&&rsi<=55)?'var(--gd)':'var(--gn)')):'var(--mut)';
  const frozen=t.status==='CLOSED'?' · Frozen at close '+(t.closed_indicator_snapshot_at?new Date(t.closed_indicator_snapshot_at).toLocaleString():'—')+'; data as of '+(snap.indicator_updated_at?new Date(snap.indicator_updated_at).toLocaleString():'last available refresh'):'';
  const entryTf=t.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h'}[String(t.trade_style||'day').toLowerCase()]||'15m');
- return '<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> · RSI <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> · 5M '+trendBadge(trends['5m'])+' · 15M '+trendBadge(trends['15m'])+' · 1H '+trendBadge(trends['1h'])+' · 4H '+trendBadge(trends['4h'])+' · 1D '+trendBadge(trends['1d'])+' · HTF '+trendBadge(snap.bias_1d||t.bias_1d)+' / '+trendBadge(snap.bias_4h||t.bias_4h)+frozen+'</div>';
+ const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · RSI <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b>'+frozen+'</div>';
+ return summary+timeframeHTML({timeframe_trends:trends,bias_1d:snap.bias_1d||t.bias_1d,bias_4h:snap.bias_4h||t.bias_4h,entry_timeframe:entryTf});
 }
+
 function exchangeHasPendingOrders(t){
  return Object.values(t.exchange_executions||{}).some(x=>{
   const rows=(Array.isArray(x.entry_orders)?x.entry_orders:[x]).concat(x.add_orders||[]);
@@ -3945,7 +3976,7 @@ function marketSummaryHTML(t){
 function setAcc(a){if(!a)return;sBal.textContent='$'+fmt(a.balance);sEq.textContent='$'+fmt(a.equity);sReal.textContent=(a.realized_pnl>=0?'+':'')+'$'+fmt(a.realized_pnl);sReal.className=a.realized_pnl>=0?'up':'dn';if(window.aStart){aStart.textContent='$'+fmt(a.start_balance);aBal.textContent='$'+fmt(a.balance);aEq.textContent='$'+fmt(a.equity);aReal.textContent=(a.realized_pnl>=0?'+':'')+'$'+fmt(a.realized_pnl);}}
 function renderStats(st,el){if(!st||!el)return;el.innerHTML=`
   <div class="metric"><label>Trades</label><b>${st.total_trades||0}</b></div>
-  <div class="metric"><label>Win / Loss</label><b class="up">${st.wins||0}</b> / <b class="dn">${st.losses||0}</b>${st.breakeven?` <small class="muted">· ${st.breakeven} BE</small>`:""}</div>
+  <div class="metric"><label>Win / Loss</label><b class="up">${st.wins||0}</b> / <b class="dn">${st.losses||0}</b>${st.breakeven?` <small class="muted" title="Breakeven: closed trade with zero net profit or loss">· ${st.breakeven} Breakeven</small>`:""}</div>
   <div class="metric"><label>Win rate</label><b>${st.win_rate||0}%</b></div>
   <div class="metric"><label>Total PnL</label><b class="${(st.total_pnl||0)>=0?'up':'dn'}">${(st.total_pnl||0)>=0?'+':''}$${fmt(st.total_pnl||0)}</b></div>
   <div class="metric"><label>Open</label><b>${st.open||0}</b></div>
