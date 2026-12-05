@@ -4667,6 +4667,7 @@ function drawBybitShareCard(t){
  tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),68,1070,52,'#fff','700');tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),550,1070,52,'#fff','700');
  ctx.fillStyle='#1d1f24';ctx.fillRect(0,1190,w,380);ctx.strokeStyle='#303030';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,1190);ctx.lineTo(w,1190);ctx.stroke();
  tx('Scan to join Bybit',68,1320,34,'#fff','600');
+ tx('Referral Code: AJR5EMO',780,1490,25,'#fff','700');
  const bybitQr=new Image();bybitQr.onload=()=>ctx.drawImage(bybitQr,790,1240,205,205);bybitQr.src='data:image/png;base64,${qr_b64}';
 }
 function shareFileName(){const t=window._sharingTrade||{};return (t.symbol||'trade')+'-'+(t.status||'trade').toLowerCase()+'.png';}
