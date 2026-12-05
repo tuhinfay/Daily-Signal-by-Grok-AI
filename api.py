@@ -4252,44 +4252,29 @@ async function copyPublicSignal(s){
  const base=String(s.symbol||'').toUpperCase().replace('/','').replace(':USDT','').replace(/USDT$/,'');
  const selectedStyle=(typeof style!=='undefined'&&style!=='all')?String(style).toLowerCase():'';
  const styleName=String(s.trade_style||selectedStyle||(String(s.entry_timeframe||'15m').toLowerCase()==='5m'?'scalp':String(s.entry_timeframe||'15m').toLowerCase()==='1h'?'swing':'day')).toLowerCase();
- const styleMap={scalp:'SCALPING',day:'DAY TRADING',swing:'SWING TRADING',hybrid:'HYBRID SETUP'};
+ const styleMap={scalp:'SCALP',day:'DAY TRADE',swing:'SWING',hybrid:'HYBRID'};
  const styleLabel=selectedStyle?(styleMap[selectedStyle]||selectedStyle.toUpperCase()):((s.styles||[]).length?(s.styles||[]).map(x=>styleMap[String(x).toLowerCase()]||String(x).toUpperCase()).join(' / '):(styleMap[styleName]||styleName.toUpperCase()));
  const tf=s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[styleName]||'15m');
  const price=v=>v==null||v===''?'—':fmtSymbolPrice(s.symbol,v,s.price_precision);
  const low=s.entry_zone_low??(s.entry_zone&&s.entry_zone.low)??s.entry,high=s.entry_zone_high??(s.entry_zone&&s.entry_zone.high)??s.entry;
  const aliases={BTC:'Bitcoin',ETH:'Ethereum',BNB:'BNB',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',ADA:'Cardano',LINK:'Chainlink',AVAX:'Avalanche',LTC:'Litecoin',TRX:'TRON',TON:'Toncoin',SUI:'Sui'};
  const coin=aliases[base]||base,side=String(s.side||'').toUpperCase();
- const hooks={
-  scalp:['🚨 QUICK-MOVE ALERT: THIS SETUP DESERVES YOUR ATTENTION!','⚡ A FAST MARKET MOVE MAY BE FORMING — WATCH THESE LEVELS!','🎯 SCALP WATCH: THE NEXT MOVE COULD BE INTERESTING!'],
-  day:['👀 TRADERS, KEEP THIS ONE ON YOUR RADAR!','🚨 A FRESH INTRADAY SETUP IS HERE — PLAN BEFORE YOU ACT!','📊 KEY LEVELS ARE IN: WATCH HOW PRICE REACTS NEXT!'],
-  swing:['🔥 BIGGER-MOVE WATCH: THIS SETUP IS WORTH TRACKING!','🚨 HIGHER-TIMEFRAME ALERT — THE IMPORTANT LEVELS ARE READY!','👀 PATIENCE COULD MATTER HERE: WATCH THIS MARKET SETUP!'],
-  hybrid:['⚡ HIGH-CONFLUENCE WATCHLIST ALERT — CHECK THE LEVELS!','🚨 THE MARKET IS AT AN INTERESTING SPOT — STAY READY!','🎯 A SETUP TO WATCH, NOT CHASE — PLAN YOUR LEVELS!']
- };
- const hookList=hooks[styleName]||hooks.day,hook=hookList[Math.floor(Math.random()*hookList.length)];
- const tags=[base,base+'USDT',coin.replace(/[^A-Za-z0-9]/g,''),'Crypto','CryptoTrading',coin.replace(/[^A-Za-z0-9]/g,'')+'Trading',base+'Futures','FuturesTrading','TradingSignals','TechnicalAnalysis','PriceAction','MarketUpdate','TradeSetup','RiskManagement','ChartAnalysis','MarketStructure','CryptoCommunity','AltcoinTrading','Scalping','DayTrading','SwingTrading'];
- const pool=[...new Set(tags.map(x=>x.replace(/[^A-Za-z0-9]/g,'' )).filter(Boolean))];
- for(let i=pool.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[pool[i],pool[j]]=[pool[j],pool[i]];}
- const hashtags=pool.slice(0,Math.min(16,pool.length)).map(x=>'#'+x).join(' ');
- const plan=styleName==='scalp'?'Fast-paced setup: wait for a clear trigger, keep the invalidation level in focus and consider securing partial profit at TP1.':styleName==='swing'?'Give the setup room to develop. Avoid chasing candles, respect the invalidation level and manage the position as price approaches each target.':'Let price come to your planned zone. Wait for confirmation, protect downside first and consider taking partial profit at TP1 while managing the rest toward TP2.';
+ const hashtags=[...new Set([base,base+'USDT',coin.replace(/[^A-Za-z0-9]/g,''),'Crypto','CryptoTrading',coin.replace(/[^A-Za-z0-9]/g,'')+'Trading',base+'Futures','FuturesTrading','TradingSignals','TechnicalAnalysis','PriceAction','MarketUpdate','TradeSetup','RiskManagement','ChartAnalysis','MarketStructure','CryptoCommunity','AltcoinTrading',styleName==='scalp'?'Scalping':styleName==='swing'?'SwingTrading':styleName==='day'?'DayTrading':'CryptoSetup'].map(x=>String(x).replace(/[^A-Za-z0-9]/g,'')).filter(Boolean))].map(x=>'#'+x).join(' ');
+ const plan=styleName==='scalp'?'Wait for a clear entry trigger, keep risk tight and consider securing partial profit at TP1.':styleName==='swing'?'Avoid chasing price; respect the stop level and manage the position as price approaches each target.':'Wait for entry confirmation, manage risk tightly and consider securing partial profit at TP1.';
  const out=[
-  hook,
-  '🪙 '+coin+' ('+base+'USDT)  |  '+(side==='LONG'?'🟢 LONG':'🔴 SHORT'),
-  '📈 '+styleLabel+'  ·  ENTRY TF '+String(tf).toUpperCase(),
   '📍 ENTRY ZONE: '+price(low)+(Number(high)!==Number(low)?' – '+price(high):''),
   '🛑 STOP LOSS: '+price(s.stop_loss),
+  '🎯 TP1: '+price(s.tp1),
+  '🚀 TP2: '+price(s.tp2),
+  '⚖️ TP1 R:R: '+(s.rr==null?'—':'1:'+s.rr),
   '',
-  '🎯 FIRST TARGET (TP1): '+price(s.tp1),
-  '🚀 FINAL TARGET (TP2): '+price(s.tp2),
-  '⚖️ TP1 RISK / REWARD: '+(s.rr==null?'—':'1:'+s.rr),
-  '',
-  '💡 TRADE GAME PLAN',
-  plan,
-  '',
-  '⚠️ No setup is guaranteed. Wait for confirmation and manage your own risk.',
+  '🪙 '+coin+' ('+base+'USDT) · '+(side==='LONG'?'🟢 LONG':'🔴 SHORT')+' · '+styleLabel+' · '+String(tf).toUpperCase(),
+  '💡 TRADE PLAN: '+plan,
+  '⚠️ Educational setup, not a guaranteed outcome. Use your own risk management.',
   '',
   hashtags
  ].join('\\n');
- try{let copied=false;if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}if(!copied)throw new Error('Clipboard unavailable');toast('Viral-style '+styleLabel+' signal copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
+ try{let copied=false;if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}if(!copied)throw new Error('Clipboard unavailable');toast('Signal levels copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
 }
 function cardHTML(s){
   const L=s.side==='LONG';const mp=s.market_price??s.entry;const lev=s.max_leverage;const cid='ch_'+s.symbol+'_'+(s.style||'day');
