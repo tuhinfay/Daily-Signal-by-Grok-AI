@@ -1346,3 +1346,9 @@ These checks do not guarantee exchange order acceptance or profitability. No Liv
 - Share Trade adds selectable **Daily Signal**, **Binance Futures** and **Bybit** card templates. The selected template is saved in the browser and the card values are populated from the selected trade. The Binance template uses the referral URL encoded in the supplied reference QR and referral code **1010539895**; it displays the requested profile heading **Win Rate 100% VIP Trader** as user-provided branding, not as a verified performance statistic.
 - The existing Daily Signal share-card template remains available. Binance/Bybit exchange-specific cards are presentation templates; their PnL can be estimated from the app's recorded trade values and may differ from the exchange's final realized result after fees, funding and fills.
 - These are code-only changes on `feature/multi-exchange-demo-live`. They do not update `main`, modify the VPS, access local API credentials, deploy/restart the application, or submit any exchange order.
+
+
+### Share Trade cards and leverage selection
+- Share Trade includes separate Daily Signal, Binance Futures, and Bybit card templates. The Binance template follows the supplied reference layout, including its fixed `YYYY-MM-DD HH:mm:ss` timestamp, profile image, Binance Futures mark, referral code, and QR image.
+- Exchange-linked Binance/Bybit share cards read leverage from that venue's recorded execution details when available; paper trades use the app's configured leverage.
+- Manual Add Trade keeps the numeric leverage input at `20x` by default. The adjacent `Max` checkbox is optional and requests each enabled exchange's supported maximum leverage when selected. Higher leverage increases liquidation risk.
