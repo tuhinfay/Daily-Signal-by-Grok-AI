@@ -24,6 +24,23 @@ class SignalEngine:
         except Exception:
             return default
 
+    @staticmethod
+    def _indicator_direction(frame, column):
+        """Direction of the indicator itself, not a prediction of price direction."""
+        try:
+            if frame is None or len(frame) < 52:
+                return "FLAT"
+            completed = add_indicators(frame.iloc[:-1].copy())
+            current = float(get_latest(completed).get(column))
+            previous = float(get_prev(completed, 1).get(column))
+            if not (math.isfinite(current) and math.isfinite(previous)):
+                return "FLAT"
+            threshold = 0.05 if column == "rsi" else 0.10
+            delta = current - previous
+            return "UP" if delta > threshold else "DOWN" if delta < -threshold else "FLAT"
+        except (TypeError, ValueError, KeyError, OverflowError):
+            return "FLAT"
+
     def _ema_bull(self, r):
         return self._safe(r, "ema9") > self._safe(r, "ema21") and self._safe(r, "close") > self._safe(r, "ema50")
 
@@ -369,6 +386,8 @@ class SignalEngine:
             "atr": round(float(atr), 6),
             "rsi": round(float(rsi_val), 1),
             "adx": round(float(adx_val), 1),
+            "rsi_direction": self._indicator_direction(data.get("15m" if style == "scalp" else "4h" if style == "swing" else "1h"), "rsi"),
+            "adx_direction": self._indicator_direction(data.get("1h" if style == "scalp" else "4h"), "adx"),
             "bias_1d": bias_1d,
             "bias_4h": bias_4h,
             "liquidity": liq,
