@@ -4228,13 +4228,24 @@ function updateOrderPreview(){
  },350);
 }
 function tv(sym){return 'BINANCE:'+String(sym).replace('/','').replace(':USDT','')+'.P';}
-function toggleChart(id,sym){
-  const box=document.getElementById(id);if(!box)return;
-  if(box.style.display==='block'){box.style.display='none';box.innerHTML='';return;}
-  const symbol=tv(sym);
-  const url='https://www.tradingview.com/widgetembed/?symbol='+encodeURIComponent(symbol)+'&interval=15&hidesidetoolbar=1&hidetoptoolbar=1&theme=dark&style=1&withdateranges=1&allow_symbol_change=1';
-  box.style.display='block';
-  box.innerHTML='<div class="chart-loading">Loading '+symbol+' chart…</div><iframe title="'+symbol+' TradingView chart" src="'+url+'" loading="eager" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe><div class="chart-fallback">Public indicators (open separately): <a target="_blank" rel="noopener" href="https://www.tradingview.com/script/dLATMKHJ-Trend-Reversal-Targets-BOSWaves/">Trend Reversal Targets [BOSWaves]</a> · <a target="_blank" rel="noopener" href="https://www.tradingview.com/script/r6dAP7yi/">SuperTrend</a><br>Chart not loading? <a target="_blank" rel="noopener" href="https://www.tradingview.com/chart/?symbol='+encodeURIComponent(symbol)+'">Open chart in TradingView</a></div>';
+function openSignalChart(event,sym){if(Date.now()<(window._suppressSignalChartClickUntil||0))return;const symbol=tv(sym);window.open('https://www.tradingview.com/chart/?symbol='+encodeURIComponent(symbol),'_blank','noopener');}
+function startSignalCopy(event,sym,side){if(event.button!==undefined&&event.button!==0)return;clearTimeout(window._signalCopyTimer);window._signalCopyTimer=setTimeout(()=>{const sig=(window._signalCache||{})[String(sym)+'|'+String(side)];if(!sig)return;window._suppressSignalChartClickUntil=Date.now()+900;copyPublicSignal(sig);},900);}
+function cancelSignalCopy(){clearTimeout(window._signalCopyTimer);}
+async function copyPublicSignal(s){
+ const base=String(s.symbol||'').toUpperCase().replace('/','').replace(':USDT','').replace(/USDT$/,'');
+ const styleName=String((s.trade_style||((typeof style!=='undefined'&&style!=='all')?style:null)||((s.styles||[])[0])||'day')).toLowerCase();
+ const styleLabel=({scalp:'SCALPING',day:'DAY TRADE',swing:'SWING TRADE',hybrid:'HYBRID'}[styleName]||styleName.toUpperCase());
+ const tf=s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[styleName]||'15m');
+ const price=v=>v==null||v===''?'—':fmtSymbolPrice(s.symbol,v,s.price_precision);
+ const low=s.entry_zone_low??(s.entry_zone&&s.entry_zone.low)??s.entry,high=s.entry_zone_high??(s.entry_zone&&s.entry_zone.high)??s.entry;
+ const aliases={BTC:'Bitcoin',ETH:'Ethereum',BNB:'BNB',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',ADA:'Cardano',LINK:'Chainlink',AVAX:'Avalanche',LTC:'Litecoin',TRX:'TRON',TON:'Toncoin',SUI:'Sui'};
+ const coin=aliases[base]||base;
+ const hooks={scalp:'⚡ QUICK SETUP ALERT: A short-term move is developing — watch these levels.',day:'👀 THIS COIN IS BACK ON THE RADAR: Here is the intraday trade plan.',swing:'🚨 BIGGER-TIMEFRAME SETUP TO WATCH: Key levels are mapped below.',hybrid:'⚡ HIGH-CONFLUENCE SETUP TO WATCH: Check the levels before the next move.'};
+ const tags=[base,base+'USDT',coin.replace(/[^A-Za-z0-9]/g,''),'Crypto','CryptoTrading','FuturesTrading','TradingSignals','TechnicalAnalysis','PriceAction','Altcoins','MarketUpdate','TradeSetup','RiskManagement','BinanceFutures','BybitTrading',styleName==='scalp'?'Scalping':styleName==='swing'?'SwingTrading':'DayTrading'];
+ const hashtags=[...new Set(tags.map(x=>'#'+x.replace(/[^A-Za-z0-9]/g,'')))].join(' ');
+ const plan=styleName==='scalp'?'Short-term setup. Wait for entry confirmation, manage risk tightly and secure partial profit at TP1.':styleName==='swing'?'Multi-session setup. Avoid chasing price; review higher-timeframe structure and manage the position toward the targets.':'Intraday setup. Wait for confirmation, secure partial profit at TP1 and manage the remainder toward TP2.';
+ const out=[hooks[styleName]||'👀 A NEW MARKET SETUP TO WATCH: Key levels are mapped below.','','🪙 '+coin+' ('+base+'USDT) — '+String(s.side||'').toUpperCase(),'TRADE STYLE: '+styleLabel+' · Entry TF: '+tf.toUpperCase(),'','📍 ENTRY ZONE: '+price(low)+(Number(high)!==Number(low)?' – '+price(high):''),'🛑 STOP LOSS: '+price(s.stop_loss),'🎯 TP1: '+price(s.tp1),'🚀 TP2: '+price(s.tp2),'⚖️ TP1 R:R: '+(s.rr==null?'—':'1:'+s.rr),'','TRADE PLAN: '+plan,'','⚠️ Educational market setup, not a guaranteed outcome. Use your own risk management.','',hashtags].join('\\n');
+ try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(out);}else{const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();const ok=document.execCommand('copy');ta.remove();if(!ok)throw new Error('Clipboard unavailable');}toast('Public '+styleLabel+' signal copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
 }
 function cardHTML(s){
   const L=s.side==='LONG';const mp=s.market_price??s.entry;const lev=s.max_leverage;const cid='ch_'+s.symbol+'_'+(s.style||'day');
@@ -4267,7 +4278,7 @@ function cardHTML(s){
     ${v5Structure}
     <div id="ms_${cid}">${marketStructureHTML(s.market_structure,s.price_precision)}</div>
     <div class="sub">${(s.reasons||[]).slice(0,4).join(' · ')}</div>
-    <div class="actions">${btn}<button class="btn dim" onclick="toggleChart('${cid}','${s.symbol}')">Chart</button></div>
+    <div class="actions">${btn}<button class="btn dim" onpointerdown="startSignalCopy(event,'${s.symbol}','${s.side}')" onpointerup="cancelSignalCopy()" onpointercancel="cancelSignalCopy()" onpointerleave="cancelSignalCopy()" onclick="openSignalChart(event,'${s.symbol}')">Chart · Hold to Copy</button></div>
     <div class="chartbox" id="${cid}"></div></article>`;
 }
 async function loadSignals(){
