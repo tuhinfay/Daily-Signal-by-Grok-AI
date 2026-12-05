@@ -1283,9 +1283,9 @@ These checks do not guarantee exchange order acceptance or profitability. No Liv
 - The embedded public widget cannot automatically attach arbitrary community Pine Script indicators or inherit a user's saved chart layout without TradingView account/chart permissions. The script links are therefore opened separately; the app does not add either script to its signal, Movers ranking, scoring or analysis engine.
 
 ### Movers Advanced View — readability and 7-day watch plan
-- Advanced Movers cards use a three-column 1D/2D/3D then 4D/7D layout so daily returns do not overlap on mobile.
+- Advanced Movers shows 1D/2D/3D/4D/7D returns in a compact five-column row so daily returns do not overlap on mobile.
 - 24-hour quote volume is abbreviated as K / M / B (for example 267.69M or 4.72B).
-- Current price preserves Binance USD-M ticker `lastPrice` text instead of rounding the float to two decimals; this prevents low-priced contracts from displaying as `0`.
+- Current price is formatted with up to five decimal places rather than two; this reduces low-priced contracts displaying as `0`, but does not replace Binance tick-size precision formatting.
 - Advanced labels use compact English descriptions for momentum, reversal clues and range status.
 - A separate conditional 7-day watch plan may show LONG, SHORT or WAIT with an ATR-based entry zone, invalidation stop and two reference targets. It is informational only, does not place orders, does not change Movers ranking or the Signals list, and is not a forecast. Open the coin in Signals and review the existing strategy-specific analysis before considering any trade.
 
