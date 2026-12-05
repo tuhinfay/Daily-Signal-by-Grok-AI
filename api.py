@@ -209,6 +209,8 @@ def _execute_exchange_entry(trade, notional=None, price=None):
 def _execute_exchange_entry_background(trade, notional, price):
     """Submit an already-persisted manual trade after the API response has returned."""
     try:
+        if trade.get("status") != "PENDING" or not trade.get("exchange_placing"):
+            return
         result = _execute_exchange_entry(trade, notional=notional, price=price)
         trade["exchange_placing"] = False
         if not result or not result.get("ok"):
@@ -3291,6 +3293,8 @@ async def cancel_all_pending_trades():
             for child in ((list(row.get("entry_orders") or [row]) if isinstance(row.get("entry_orders"), list) else [row]) + list(row.get("add_orders") or []))
         )
         if trade.get("status") == "PENDING" or has_pending_exchange:
+            if trade.get("exchange_placing"):
+                continue
             if trade.get("exchange_executions"):
                 result = _cancel_exchange_pending(trade)
                 if not result.get("ok"):
@@ -3317,6 +3321,8 @@ async def cancel_pending_trade(tid: str):
         for row in (t.get("exchange_executions") or {}).values()
         for child in ((list(row.get("entry_orders") or [row]) if isinstance(row.get("entry_orders"), list) else [row]) + list(row.get("add_orders") or []))
     )
+    if t.get("exchange_placing"):
+        return JSONResponse({"ok": False, "error": "Exchange order submission is still in progress; wait for its confirmation."}, status_code=409)
     if t.get("status") != "PENDING" and not has_pending_exchange:
         return JSONResponse({"ok": False, "error": "pending order not found"}, status_code=404)
     if t.get("exchange_executions"):
@@ -4370,7 +4376,8 @@ async function loadTrades(){
     setAcc(d.account);
     renderStats(d.stats,tradeStats);
     sOpen.textContent=(d.stats&&d.stats.open)||0;
-    window._tradeCache=Object.fromEntries((d.trades||[]).map(t=>[String(t.id),t]));
+    if(rejected.length){h+='<details class="trade-section"><summary class="sec" style="cursor:pointer">Exchange Rejected ('+rejected.length+')</summary>';h+=rejected.map(t=>'<div class="list-row"><div><b class="side '+(t.side==='LONG'?'L':'S')+'">'+t.side+'</b> '+t.symbol+' · REJECTED · '+String(t.exchange_execution_error||'Exchange did not accept the order').slice(0,160)+exchangeExecutionHTML(t)+'</div></div>').join('');h+='</details>';}
+  window._tradeCache=Object.fromEntries((d.trades||[]).map(t=>[String(t.id),t]));
     // Do not replace interactive controls while the user is selecting text.
     const selection=window.getSelection();
     if(selection&&!selection.isCollapsed)return;
@@ -4379,9 +4386,10 @@ async function loadTrades(){
   if(chartIsOpen||manageIsOpen)return;
   const open=(d.trades||[]).filter(t=>t.status==='OPEN');
   const pending=(d.trades||[]).filter(t=>t.status==='PENDING');
+  const rejected=(d.trades||[]).filter(t=>t.status==='REJECTED');
   const closed=(d.trades||[]).filter(t=>t.status==='CLOSED');
   let h='';
-  if(pending.length){h+='<details id="pendingOrdersDetails" class="trade-section" '+(pendingExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Pending Orders ('+pending.length+') <button class="btn bad" style="float:right" onclick="cancelAllPending(event)">Cancel All</button></summary>';h+=pending.map(t=>`<div class="list-row"><div><span><b class="side ${t.side==='LONG'?'L':'S'}">${t.side}</b> ${t.symbol} · LIMIT ${fmtSymbolPrice(t.symbol,t.limit_price,t.price_precision)} · Target $ ${fmt(t.notional)} · Qty ${t.qty} · ${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span>${exchangeExecutionHTML(t)}</div><button class="btn dim" onclick="cancelPending('${t.id}')">Cancel</button></div>`).join('');h+='</details>';}
+  if(pending.length){h+='<details id="pendingOrdersDetails" class="trade-section" '+(pendingExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Pending Orders ('+pending.length+') <button class="btn bad" style="float:right" onclick="cancelAllPending(event)">Cancel All</button></summary>';h+=pending.map(t=>`<div class="list-row"><div><span><b class="side ${t.side==='LONG'?'L':'S'}">${t.side}</b> ${t.symbol} · ${t.exchange_placing?'EXCHANGE SUBMITTING':String(t.order_type||'LIMIT')} · ${t.order_type==='LIMIT'?fmtSymbolPrice(t.symbol,t.limit_price,t.price_precision):'Market'} · Value $ ${fmt(t.notional)} · Qty ${t.qty} · ${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span>${exchangeExecutionHTML(t)}</div>${t.exchange_placing?'<button class="btn dim" disabled>Placing…</button>':'<button class="btn dim" onclick="cancelPending(\''+t.id+'\')">Cancel</button>'}</div>`).join('');h+='</details>';}
   window._tradeCache=Object.fromEntries((d.trades||[]).map(t=>[String(t.id),t]));
   if(open.length){h+='<details id="openTradesDetails" class="trade-section" '+(openExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Running Trades ('+open.length+')</summary>';h+=open.map(t=>{
     const L=t.side==='LONG';const up=(t.unrealized_pnl||0)>=0;
