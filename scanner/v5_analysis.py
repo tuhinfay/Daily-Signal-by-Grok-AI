@@ -42,9 +42,12 @@ def _supertrend_alignment(four_h: Dict, fifteen: Dict, side: str) -> float:
 def validate_v5_frames(data: Dict) -> bool:
     """Require all V5 timeframes to be recent timestamped frames from the closed-candle client."""
     intervals = {"1d": 86400, "4h": 14400, "1h": 3600, "15m": 900}
+    from .data_validator import has_consistent_intervals
     for timeframe, seconds in intervals.items():
         frame = data.get(timeframe)
-        if frame is None or len(frame) < 50 or not is_fresh(frame, seconds * 2):
+        if (frame is None or len(frame) < 50
+                or not is_fresh(frame, seconds * 2)
+                or not has_consistent_intervals(frame, seconds, lookback=100)):
             return False
     return True
 
@@ -76,19 +79,36 @@ def build_v5_evidence(data: Dict, side: str, bias_1d: str, bias_4h: str,
     regime_score = min(1.0, float(regime.get("confidence", 0)) / 70.0) if regime_match else 0.0
 
     structure_data = analyze_structure(data.get("4h"))
-    ema_bull = (_num(four_h, "ema9", 0) or 0) > (_num(four_h, "ema21", 0) or 0)
-    ema_aligned = ema_bull if direction == "LONG" else not ema_bull
-    structure_score = (0.30 if ema_aligned else 0.0) + (
-        structure_data["long_score"] if direction == "LONG" else structure_data["short_score"]
-    ) * 0.70
+    ema9, ema21 = _num(four_h, "ema9"), _num(four_h, "ema21")
+    ema_aligned = None
+    if ema9 is not None and ema21 is not None:
+        ema_bull = ema9 > ema21
+        ema_aligned = ema_bull if direction == "LONG" else not ema_bull
+    structure_base = _num(
+        structure_data,
+        "long_score" if direction == "LONG" else "short_score",
+        0.0,
+    ) or 0.0
+    # Missing EMA values do not silently become bearish; available structure is
+    # re-normalized instead of losing or gaining points from a fabricated value.
+    structure_score = (0.30 * float(ema_aligned) + 0.70 * structure_base
+                       if ema_aligned is not None else structure_base)
 
     rsi = _num(one_h, "rsi")
     macd = _num(one_h, "macd")
     macd_signal = _num(one_h, "macd_signal")
-    mom1 = (rsi is not None and ((direction == "LONG" and rsi >= 50) or (direction == "SHORT" and rsi <= 50)))
-    mom2 = (macd is not None and macd_signal is not None and
-            ((direction == "LONG" and macd > macd_signal) or (direction == "SHORT" and macd < macd_signal)))
-    momentum_score = (int(bool(mom1)) + int(bool(mom2))) / 2.0
+    momentum_observations = []
+    if rsi is not None:
+        momentum_observations.append(
+            (direction == "LONG" and rsi >= 50) or (direction == "SHORT" and rsi <= 50)
+        )
+    if macd is not None and macd_signal is not None:
+        momentum_observations.append(
+            (direction == "LONG" and macd > macd_signal) or
+            (direction == "SHORT" and macd < macd_signal)
+        )
+    momentum_score = (sum(momentum_observations) / len(momentum_observations)
+                      if momentum_observations else 0.0)
 
     vol_ratio = _num(fifteen, "vol_ratio")
     volume_score = min(1.0, max(0.0, (vol_ratio or 0.0) / 1.5)) if vol_ratio is not None else 0.0
@@ -99,7 +119,9 @@ def build_v5_evidence(data: Dict, side: str, bias_1d: str, bias_4h: str,
     rr_value = _num({"rr": rr}, "rr", 0) or 0
     atr_pct = _num(fifteen, "atr_pct")
     rr_quality = min(1.0, max(0.0, rr_value / 2.5))
-    volatility_quality = 1.0 if atr_pct is not None and 0 < atr_pct <= 3.0 else 0.5 if atr_pct is not None and atr_pct <= 5.0 else 0.0
+    volatility_quality = (1.0 if atr_pct is not None and 0 < atr_pct <= 3.0
+                          else 0.5 if atr_pct is not None and 3.0 < atr_pct <= 5.0
+                          else 0.0)
     entry_risk = 0.7 * rr_quality + 0.3 * volatility_quality
     supertrend_score = _supertrend_alignment(four_h, fifteen, direction)
 
@@ -128,30 +150,58 @@ def apply_futures_evidence(evidence: Dict[str, float], side: str,
     imbalance = _num(context, "book_imbalance_pct")
     price_change = _num(context, "price_change_1h_pct", _num(evidence, "price_change_1h_pct"))
     direction = str(side).upper()
+    if direction not in ("LONG", "SHORT"):
+        return result
     if funding is not None:
-        # Penalize crowded positioning only when funding is meaningfully one-sided.
-        crowded = (direction == "LONG" and funding >= 0.0005) or (direction == "SHORT" and funding <= -0.0005)
-        observations.append(0.0 if crowded else 1.0)
+        # Funding is a crowding/carry clue, not a directional trigger.
+        # Neutral funding is neutral evidence; only a meaningful tail changes the score.
+        crowded = (direction == "LONG" and funding >= 0.0005) or (
+            direction == "SHORT" and funding <= -0.0005
+        )
+        favorable = (direction == "LONG" and funding <= -0.0005) or (
+            direction == "SHORT" and funding >= 0.0005
+        )
+        observations.append(0.25 if crowded else 0.65 if favorable else 0.50)
     if oi_change is not None and price_change is not None:
-        # Price + OI matrix: expanding OI with directional price confirms participation;
-        # falling OI during a move is treated as weaker/covering-driven continuation.
+        # Price/OI matrix: rising OI confirms participation only when price moves
+        # with the candidate. Falling OI is weaker evidence, not confirmation.
         rising_price = price_change > 0.05
         falling_price = price_change < -0.05
         rising_oi = oi_change > 0.05
         falling_oi = oi_change < -0.05
         if direction == "LONG":
-            oi_score = 1.0 if rising_price and rising_oi else 0.0 if falling_price and rising_oi else 0.55 if rising_price and falling_oi else 0.20 if falling_price and falling_oi else 0.5
+            oi_score = (0.75 if rising_price and rising_oi else
+                        0.25 if falling_price and rising_oi else
+                        0.60 if rising_price and falling_oi else
+                        0.40 if falling_price and falling_oi else 0.50)
         else:
-            oi_score = 1.0 if falling_price and rising_oi else 0.0 if rising_price and rising_oi else 0.55 if falling_price and falling_oi else 0.20 if rising_price and falling_oi else 0.5
+            oi_score = (0.75 if falling_price and rising_oi else
+                        0.25 if rising_price and rising_oi else
+                        0.60 if falling_price and falling_oi else
+                        0.40 if rising_price and falling_oi else 0.50)
         observations.append(oi_score)
     elif oi_change is not None:
-        # Without a price direction, OI alone cannot justify a directional score.
-        observations.append(0.5)
+        # OI by itself has no directional meaning.
+        observations.append(0.50)
     if imbalance is not None:
-        observations.append(1.0 if ((direction == "LONG" and imbalance > 0) or
-                                    (direction == "SHORT" and imbalance < 0)) else 0.0)
+        # Top-of-book depth is noisy. Ignore a +/-5% neutral band and cap its
+        # influence so a thin snapshot cannot dominate the futures evidence.
+        directional_imbalance = imbalance if direction == "LONG" else -imbalance
+        if directional_imbalance >= 15.0:
+            book_score = 0.75
+        elif directional_imbalance >= 5.0:
+            book_score = 0.60
+        elif directional_imbalance > -5.0:
+            book_score = 0.50
+        elif directional_imbalance > -15.0:
+            book_score = 0.40
+        else:
+            book_score = 0.25
+        observations.append(book_score)
     if observations:
-        result["volume_futures"] = 0.5 * result.get("volume_futures", 0.0) + 0.5 * (sum(observations) / len(observations))
+        base_volume = _num(result, "volume_futures", 0.0)
+        base_volume = min(1.0, max(0.0, base_volume if base_volume is not None else 0.0))
+        result["volume_futures"] = 0.5 * base_volume + 0.5 * (sum(observations) / len(observations))
     return result
 
 

@@ -24,6 +24,28 @@ class V5AnalysisTests(unittest.TestCase):
         )
         self.assertGreater(result["volume_futures"], evidence["volume_futures"])
 
+    def test_funding_neutral_is_neutral_and_crowding_is_not_full_credit(self):
+        base = {"volume_futures": 0.5}
+        neutral = apply_futures_evidence(base, "LONG", {"funding_rate": 0.0001})
+        crowded = apply_futures_evidence(base, "LONG", {"funding_rate": 0.0008})
+        favorable = apply_futures_evidence(base, "LONG", {"funding_rate": -0.0008})
+        self.assertAlmostEqual(neutral["volume_futures"], 0.5)
+        self.assertLess(crowded["volume_futures"], neutral["volume_futures"])
+        self.assertGreater(favorable["volume_futures"], neutral["volume_futures"])
+
+    def test_small_orderbook_imbalance_is_neutral_and_large_imbalance_is_capped(self):
+        base = {"volume_futures": 0.5}
+        small = apply_futures_evidence(base, "LONG", {"book_imbalance_pct": 2.0})
+        strong = apply_futures_evidence(base, "LONG", {"book_imbalance_pct": 40.0})
+        opposed = apply_futures_evidence(base, "LONG", {"book_imbalance_pct": -40.0})
+        self.assertAlmostEqual(small["volume_futures"], 0.5)
+        self.assertAlmostEqual(strong["volume_futures"], 0.625)
+        self.assertAlmostEqual(opposed["volume_futures"], 0.375)
+
+    def test_missing_futures_observations_leave_base_score_unchanged(self):
+        baseline = {"volume_futures": 0.4}
+        self.assertEqual(apply_futures_evidence(baseline, "LONG", {})["volume_futures"], 0.4)
+
     def test_missing_spread_fails_closed(self):
         evidence = {k: 1.0 for k in (
             "market_regime", "htf_alignment", "market_structure",

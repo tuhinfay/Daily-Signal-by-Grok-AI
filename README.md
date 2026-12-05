@@ -132,6 +132,17 @@ flowchart TD
 
 ---
 
+## Signal quality, scoring and data validation
+
+- Signal scores are **confluence/quality scores, not win probabilities**. A score of 90 does not mean a 90% chance of profit. V4 and V5 use different scoring models and must not be compared as calibrated probabilities.
+- V5 derivatives evidence treats near-neutral funding as neutral, penalizes crowded positioning only beyond the existing funding threshold, and caps the contribution from order-book imbalance. Small depth imbalances inside a neutral band do not create a directional bonus.
+- Open-interest changes are interpreted together with price direction; OI by itself is not directional confirmation. Missing derivative observations do not create extra points.
+- V5 rejects frames with duplicate/out-of-order timestamps or missing intervals in the recent validation window, in addition to its existing freshness and closed-candle checks.
+- Missing EMA/momentum inputs do not silently become bearish observations. Available momentum inputs are averaged without counting unavailable indicators as bearish.
+- VWAP is a rolling-window VWAP and Volume POC is a rolling approximation; neither is a complete session-anchored VWAP or full exchange volume profile.
+- Cross-exchange recent-trade aggregation is sampled (bounded recent-trade snapshots), not a complete exchange-wide 1H/24H trade tape. It is contextual evidence only.
+- Thresholds and weights require out-of-sample/backtest and forward-paper validation including fees, funding, spread and slippage. Do not enable Live execution based only on a high displayed score.
+
 ## 3. Dashboard guide
 
 ### Signals tab
