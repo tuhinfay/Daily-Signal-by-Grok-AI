@@ -1,10 +1,16 @@
 """Tests for V5 evidence aggregation and hard execution filters."""
 import unittest
 import pandas as pd
-from scanner.v5_analysis import apply_futures_evidence, finalize_v5, validate_v5_frames, reward_risk_at_price, qualify_v5_signal
+from scanner.v5_analysis import apply_futures_evidence, finalize_v5, validate_v5_frames, reward_risk_at_price, qualify_v5_signal, _supertrend_alignment
 
 
 class V5AnalysisTests(unittest.TestCase):
+    def test_supertrend_alignment_rewards_both_timeframes_and_not_mixed_bias(self):
+        self.assertEqual(_supertrend_alignment({"supertrend_direction": 1}, {"supertrend_direction": 1}, "LONG"), 1.0)
+        self.assertEqual(_supertrend_alignment({"supertrend_direction": 1}, {"supertrend_direction": -1}, "LONG"), 0.5)
+        self.assertEqual(_supertrend_alignment({"supertrend_direction": -1}, {"supertrend_direction": -1}, "LONG"), 0.0)
+        self.assertEqual(_supertrend_alignment({"supertrend_direction": -1}, {"supertrend_direction": -1}, "SHORT"), 1.0)
+
     def test_missing_futures_data_does_not_create_futures_credit(self):
         evidence = {"volume_futures": 0.2}
         result = apply_futures_evidence(evidence, "LONG", {})
@@ -21,7 +27,7 @@ class V5AnalysisTests(unittest.TestCase):
     def test_missing_spread_fails_closed(self):
         evidence = {k: 1.0 for k in (
             "market_regime", "htf_alignment", "market_structure",
-            "momentum", "volume_futures", "entry_risk",
+            "momentum", "volume_futures", "entry_risk", "supertrend_alignment",
         )}
         scored, ok, reason = finalize_v5(
             evidence, rr=3, spread_pct=None, data_valid=True, candle_closed=True
@@ -33,7 +39,7 @@ class V5AnalysisTests(unittest.TestCase):
     def test_wide_spread_cannot_be_overridden_by_score(self):
         evidence = {k: 1.0 for k in (
             "market_regime", "htf_alignment", "market_structure",
-            "momentum", "volume_futures", "entry_risk",
+            "momentum", "volume_futures", "entry_risk", "supertrend_alignment",
         )}
         _, ok, reason = finalize_v5(
             evidence, rr=3, spread_pct=0.11, data_valid=True, candle_closed=True
@@ -57,7 +63,7 @@ class V5AnalysisTests(unittest.TestCase):
     def test_required_mark_price_and_current_rr_are_hard_filters(self):
         evidence = {k: 1.0 for k in (
             "market_regime", "htf_alignment", "market_structure",
-            "momentum", "volume_futures", "entry_risk",
+            "momentum", "volume_futures", "entry_risk", "supertrend_alignment",
         )}
         rr = reward_risk_at_price("LONG", 101, 95, 113)
         self.assertEqual(rr, 2.0)
@@ -71,7 +77,7 @@ class V5AnalysisTests(unittest.TestCase):
     def test_shared_pipeline_accepts_only_fully_qualified_signal(self):
         evidence = {k: 1.0 for k in (
             "market_regime", "htf_alignment", "market_structure",
-            "momentum", "volume_futures", "entry_risk",
+            "momentum", "volume_futures", "entry_risk", "supertrend_alignment",
         )}
         signal = {
             "side":"LONG", "entry":100, "stop_loss":95, "tp1":110,
@@ -91,7 +97,7 @@ class V5AnalysisTests(unittest.TestCase):
     def test_low_liquidity_is_rejected(self):
         evidence = {k: 1.0 for k in (
             "market_regime", "htf_alignment", "market_structure",
-            "momentum", "volume_futures", "entry_risk",
+            "momentum", "volume_futures", "entry_risk", "supertrend_alignment",
         )}
         signal = {"side":"LONG","entry":100,"stop_loss":95,"tp1":110,"atr":1,
                   "spread_pct":0.01,"volume_24h":1_000_000,"v5_data_valid":True,
@@ -103,7 +109,7 @@ class V5AnalysisTests(unittest.TestCase):
     def test_unknown_regime_fails_closed(self):
         evidence = {k: 1.0 for k in (
             "market_regime", "htf_alignment", "market_structure",
-            "momentum", "volume_futures", "entry_risk",
+            "momentum", "volume_futures", "entry_risk", "supertrend_alignment",
         )}
         signal = {"side":"LONG","entry":100,"stop_loss":95,"tp1":110,"atr":1,
                   "spread_pct":0.01,"volume_24h":20_000_000,"v5_data_valid":True,"mark_price":100,
@@ -115,7 +121,7 @@ class V5AnalysisTests(unittest.TestCase):
     def test_rr_below_two_fails(self):
         evidence = {k: 1.0 for k in (
             "market_regime", "htf_alignment", "market_structure",
-            "momentum", "volume_futures", "entry_risk",
+            "momentum", "volume_futures", "entry_risk", "supertrend_alignment",
         )}
         _, ok, reason = finalize_v5(
             evidence, rr=1.9, spread_pct=0.02, data_valid=True, candle_closed=True
