@@ -3891,7 +3891,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 </section>
 
 <div id="toast"></div>
-<div class="share-bg" id="shareBg" onclick="if(event.target===this)closeShare()"><div class="share-modal"><h3>Share Trade</h3><div class="share-preview"><canvas id="shareCanvas" width="900" height="1080"></canvas></div><div class="actions"><button class="btn dim" onclick="closeShare()">Close</button><button class="btn good" onclick="saveShareCard()">Save Image</button></div><p class="hint">Save the trade card image to your device.</p></div></div>
+<div class="share-bg" id="shareBg" onclick="if(event.target===this)closeShare()"><div class="share-modal"><h3>Share Trade</h3><label class="hint" for="shareTemplate">Share card design</label><select id="shareTemplate" onchange="changeShareTemplate()"><option value="daily">Daily Signal</option><option value="binance">Binance Futures</option><option value="bybit">Bybit</option></select><div class="share-preview"><canvas id="shareCanvas" width="900" height="1080"></canvas></div><div class="actions"><button class="btn dim" onclick="closeShare()">Close</button><button class="btn good" onclick="saveShareCard()">Save Image</button></div><p class="hint">Save the trade card image to your device.</p></div></div>
 <div class="modal-bg" id="modalBg">
   <div class="modal">
     <h3 id="mTitle">Open Trade</h3>
@@ -4553,9 +4553,10 @@ function addDcaTrade(id){
   m_order_type.value='MARKET';toggleOrderType();syncSizeMode();
   updateOrderPreview();
 }
-function shareTrade(id){const t=window._tradeCache&&window._tradeCache[String(id)];if(!t){toast('Trade details unavailable');return;}window._sharingTrade=t;shareBg.style.display='flex';drawShareCard(t);}
+function shareTrade(id){const t=window._tradeCache&&window._tradeCache[String(id)];if(!t){toast('Trade details unavailable');return;}window._sharingTrade=t;const saved=localStorage.getItem('dailySignalShareTemplate');const venues=Object.keys(t.exchange_executions||{});shareTemplate.value=saved||(venues.length===1?venues[0]:'daily');if(!['daily','binance','bybit'].includes(shareTemplate.value))shareTemplate.value='daily';shareBg.style.display='flex';drawShareCard(t);}
+function changeShareTemplate(){localStorage.setItem('dailySignalShareTemplate',shareTemplate.value);if(window._sharingTrade)drawShareCard(window._sharingTrade);}
 function closeShare(){shareBg.style.display='none';}
-function drawShareCard(t){
+function drawShareCard(t){if(shareTemplate.value==='binance'){drawBinanceShareCard(t);return;}if(shareTemplate.value==='bybit'){drawBybitShareCard(t);return;}
  const c=shareCanvas,ctx=c.getContext('2d'),w=c.width,h=c.height;
  const closed=t.status==='CLOSED',pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0)),exit=closed?(Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);
  const positive=pnl>=0,green='#16c784',red='#f6465d';
@@ -4574,6 +4575,45 @@ function drawShareCard(t){
  const openedStamp=t.created_at?new Date(t.created_at).toLocaleString():'—'; const closedStamp=t.closed_at?new Date(t.closed_at).toLocaleString():'—'; const stamp=closed?('Opened '+openedStamp+' · Closed '+closedStamp):('Opened '+openedStamp);
  ctx.strokeStyle='#25334a';ctx.beginPath();ctx.moveTo(112,925);ctx.lineTo(w-112,925);ctx.stroke();
  txt((t.hit||status)+'  ·  '+(t.margin_mode||'CROSS'),112,975,18,'#b6c4dc','600');txt(stamp||'Paper Trading',112,1018,15,'#8191ad');txt(t.exchange_executions?'EXCHANGE EXECUTION · ESTIMATED PNL':'SIMULATED PAPER TRADE · NOT AN EXCHANGE EXECUTION',112,1050,12,'#5d6e8c','600');
+}
+function drawBinanceShareCard(t){
+ const c=shareCanvas,ctx=c.getContext('2d'),w=c.width,h=c.height,closed=t.status==='CLOSED';
+ const pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0));
+ const exit=closed?(Number(t.average_close_price)||Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);
+ const positive=pnl>=0,green='#16c784',red='#f6465d';
+ ctx.fillStyle='#050505';ctx.fillRect(0,0,w,h);
+ function tx(v,x,y,z,col,weight='500'){ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';ctx.fillText(String(v),x,y);}
+ function rule(y){ctx.strokeStyle='#292929';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
+ ctx.beginPath();ctx.arc(104,120,48,0,Math.PI*2);ctx.fillStyle='#17364b';ctx.fill();tx('VIP',77,130,26,'#fff','800');
+ tx('Win Rate 100% VIP Trader',174,108,37,'#fff','800');
+ tx(new Date(closed?(t.closed_at||t.created_at):(t.created_at||Date.now())).toLocaleString(),174,158,25,'#eee');
+ const sym=String(t.symbol||'BTCUSDT').replace('/','').replace(':USDT','');
+ tx(sym+' Perpetual',58,365,48,'#fff','700');
+ const side=String(t.side||'LONG').toUpperCase();tx(side,58,430,34,side==='LONG'?green:red,'700');tx(String(t.leverage||'—')+'x',190,430,30,'#aaa');
+ tx((pnl>=0?'+':'-')+fmt(Math.abs(pnl))+' USDT',58,570,82,positive?green:red,'800');
+ const qty=Number(t.qty)||0,notional=Number(t.notional)||Number(t.entry||0)*qty,margin=Number(t.margin)||(Number(t.leverage)>0?notional/Number(t.leverage):0),pct=margin>0?pnl/margin*100:0;
+ tx((pct>=0?'+':'')+fmt(pct)+'%',58,650,52,positive?green:red,'800');
+ tx('Entry Price',58,790,30,'#999');tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),58,845,38,'#fff','600');
+ tx('Average Close Price',475,790,30,'#999');tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),475,845,38,'#fff','600');
+ rule(910);tx('◆ BINANCE FUTURES',58,985,37,'#f0b90b','800');tx('Referral Code 1010539895',86,1040,27,'#fff','500');
+ const qrImg=new Image();qrImg.onload=()=>ctx.drawImage(qrImg,690,930,160,160);qrImg.src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcCAIAAAAF2lUaAAADXklEQVR42u3dwQ6jMAyE4WW17//K3WsvSFj2BEK//1hRoBnZUyfBHJ/P5w/exV9DQFQQFUQFUUFUooKoICqICqL+Ov+uHHQcx/iFz+acO9e6Mo99dv7q/XSulRg3kSr9gqjYw1OrOb3qMR3fql73+5xT93N2/vS4iVTpF0TF3p5azfVVLznzvERdeOVa359P1Z2JcROp0i+Iir09NcGUb1Xr0SvHJ2pokQqiEhU8dZL0fOwVH63eW3q+WqSCqETFb3nqSv/oXKtTsyZ+b3rcRKr0C6JiD09N7GXt7CG64n9Xzp/4PD1uIlX6BVGxn6c+YT6zusaZOL46PneNm0iVfkFUPNdTq2uQnfNcWaesrmueHT/lhZ09TYn9UCJV+gVR8VxP7XhJ1RsS66adZ2Om9jp1xk2kgqhExfs9tVOTfR9zZQ42/Xzq1O+qfndq/lmkSr8gKm7nWNljr+MfVd9dec+J63a8X6RKvyAqnlunTu1x7XjSVH+GqbXhld+t3rNIlX5BVDy3Tu3k/U5/wU5/3WrNnX4GZmo+gKdKvyAq3umpiXe8pD2v4+udWjkxHyBSpV8QFY9i7F1vU+uOiZ77K/stTI1Jx19FqvQLouK5njpVI1Y9b6rerV7rrl4NU9cVqdIviIq969SVdVu1Bq0+qzpV+071uBCpICpR8f46dcpHr3jMVO/AznkS+5ZFKohKVPyWp1b9ZmoOdmp9NL33uPpfRB8lEBVEfSXH1D7YqpdM7XGd6ruUrh1XvudcpEq/ICr2rlMTvXw773RL++hKjxSpICpR8Vuemu7Jl9jL06mhp/YcJdZfRar0C6JiP09N+MrU2mdiTrjz7vTOuIlUEJWo2IJWD/1Ev730muvKPUor/5eIVOkXRMUedWq6X3zHR9N9BKt+3PmfoU4FUYmK93tqeq00XadO1YjlSYCb3oEjUqVfEBXP9dSpmvVpe2XT9zM1N67fL4hKVLzTU3fxyJU17tkeq6lzqlNBVKLi/Z56V+04VS8m+iVN9Y1Sp4KoRAVPvdN3O+uy1edQO55Xra1FKohKVLzfU1fO607Vc9V+TJ0at/NfwXtpQFSi4v2empibTXhYZ2013a84XfuKVOkXRMUtHHf1pIVIBVGJCqKCqCAqiAqiEhVEBVER4z9+nLlnh7jOBAAAAABJRU5ErkJggg==';
+}
+function drawBybitShareCard(t){
+ const c=shareCanvas,ctx=c.getContext('2d'),w=c.width,h=c.height,closed=t.status==='CLOSED';
+ const pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0));
+ const exit=closed?(Number(t.average_close_price)||Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);
+ const positive=pnl>=0;ctx.fillStyle='#080808';ctx.fillRect(0,0,w,h);
+ function tx(v,x,y,z,col,weight='600'){ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';ctx.fillText(String(v),x,y);}
+ tx('BYBIT',58,105,38,'#f7a600','800');tx('Daily Signal · Trade Receipt',58,150,23,'#fff');
+ tx(String(t.symbol||'—').replace('/','').replace(':USDT','')+' Perpetual',58,310,48,'#fff','800');
+ tx(String(t.side||'').toUpperCase()+' · '+String(t.leverage||'—')+'x',58,375,32,t.side==='LONG'?'#16c784':'#f6465d');
+ tx((pnl>=0?'+':'-')+fmt(Math.abs(pnl))+' USDT',58,535,76,positive?'#16c784':'#f6465d','800');
+ const qty=Number(t.qty)||0,notional=Number(t.notional)||Number(t.entry||0)*qty,margin=Number(t.margin)||(Number(t.leverage)>0?notional/Number(t.leverage):0),pct=margin>0?pnl/margin*100:0;
+ tx((pct>=0?'+':'')+fmt(pct)+'%',58,610,46,positive?'#16c784':'#f6465d','800');
+ tx('Entry Price',58,770,28,'#999');tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),58,820,36,'#fff');
+ tx('Average Close Price',475,770,28,'#999');tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),475,820,36,'#fff');
+ tx(new Date(closed?(t.closed_at||Date.now()):(t.created_at||Date.now())).toLocaleString(),58,950,22,'#aaa');
+ tx('BYBIT · '+(closed?'CLOSED':'RUNNING'),58,1030,24,'#f7a600','800');
 }
 function shareFileName(){const t=window._sharingTrade||{};return (t.symbol||'trade')+'-'+(t.status||'trade').toLowerCase()+'.png';}
 function shareSummary(){const t=window._sharingTrade||{},closed=t.status==='CLOSED',pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0)),exit=closed?(Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);return (t.symbol||'Trade')+' '+(t.side||'')+' · '+(closed?'Closed':'Running')+' · Entry '+fmtPrice(t.entry)+' · '+(closed?'Close ':'Mark ')+fmtPrice(exit)+' · PnL '+(pnl>=0?'+':'-')+'$'+fmt(Math.abs(pnl))+(t.exchange_executions?' · Exchange estimate':' · Paper trade');}
