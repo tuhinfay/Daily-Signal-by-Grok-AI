@@ -3964,7 +3964,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     </div>
   </div>
 </div>
-<div class="modal-bg" id="manageBg"><div class="manage-modal"><h3 id="manageTitle">Manage Position</h3><input type="hidden" id="manageTradeId"><div id="manageTrailFields" style="display:none"><label>Activation Price (blank = from entry)</label><input type="number" id="manageTrailActivation" step="any" placeholder="Optional"><label>Callback Rate (%) · 0.1–5</label><input type="number" id="manageTrailRate" min="0" max="5" step="0.1" value="1"><p class="hint">Analysis suggestion: <b id="manageTrailSuggestion">—</b>. The value is prefilled from the trade's trailing analysis / ATR; you can edit it manually. Trailing follows favorable mark-price movement after activation. Paper trades: set 0 to disable. Exchange-linked native trailing must be disabled directly in the exchange app.</p></div><div id="manageLevelsFields" style="display:none"><label>Stop Loss Price</label><input type="number" id="manageSL" step="any" oninput="syncLevelPct('sl','price')"><label>SL PNL % (loss magnitude)</label><input type="number" id="manageSLPct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('sl','pct')"><label>Take Profit 1 Price</label><input type="number" id="manageTP1" step="any" oninput="syncLevelPct('tp','price')"><label>TP1 PNL %</label><input type="number" id="manageTP1Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp','pct')"><label>Take Profit 2 (optional)</label><input type="number" id="manageTP2" step="any" oninput="syncLevelPct('tp2','price')"><label>TP2 PNL %</label><input type="number" id="manageTP2Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp2','pct')"><div class="hint" id="manageLevelEstimates" style="margin-top:10px;line-height:1.8"><b>Estimated USDT PnL</b><br><span id="manageSLUSDT">SL —</span> · <span id="manageTP1USDT">TP1 —</span> · <span id="manageTP2USDT">TP2 —</span><br><small>Based on current reference quantity; excludes fees, funding and slippage.</small></div></div><div class="btns"><button class="btn dim" onclick="closeManage()">Cancel</button><button class="btn good" onclick="saveManage()">Confirm</button></div></div></div>
+<div class="modal-bg" id="manageBg"><div class="manage-modal"><h3 id="manageTitle">Manage Position</h3><input type="hidden" id="manageTradeId"><div id="manageTrailFields" style="display:none"><label>Activation Price (blank = from entry)</label><input type="number" id="manageTrailActivation" step="any" placeholder="Optional"><label>Callback Rate (%) · 0.1–5</label><input type="number" id="manageTrailRate" min="0" max="5" step="0.1" value="1"><p class="hint">Analysis suggestion: <b id="manageTrailSuggestion">—</b>. Prefilled from trailing analysis / ATR; you can edit it manually. Paper trades: set 0 to disable. Exchange-linked native trailing must be disabled directly in the exchange app.</p></div><div id="manageLevelsFields" style="display:none"><label>Stop Loss Price</label><input type="number" id="manageSL" step="any" oninput="syncLevelPct('sl','price')"><label>SL PNL % (loss magnitude)</label><input type="number" id="manageSLPct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('sl','pct')"><label>Take Profit 1 Price</label><input type="number" id="manageTP1" step="any" oninput="syncLevelPct('tp','price')"><label>TP1 PNL %</label><input type="number" id="manageTP1Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp','pct')"><label>Take Profit 2 (optional)</label><input type="number" id="manageTP2" step="any" oninput="syncLevelPct('tp2','price')"><label>TP2 PNL %</label><input type="number" id="manageTP2Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp2','pct')"><div class="hint" id="manageLevelEstimates" style="margin-top:10px;line-height:1.8"><b>Estimated USDT PnL</b><br><span id="manageSLUSDT">SL —</span> · <span id="manageTP1USDT">TP1 —</span> · <span id="manageTP2USDT">TP2 —</span><br><small>Based on reference quantity; excludes fees, funding and slippage.</small></div></div><div class="btns"><button class="btn dim" onclick="closeManage()">Cancel</button><button class="btn good" onclick="saveManage()">Confirm</button></div></div></div>
 
 <script>
 let soundOn=true, voiceOn=true, style='all', lastSig='', spokenAlerts=new Set(), pinManual=false, autoScan=true;
@@ -4446,7 +4446,6 @@ async function loadTrades(){
     return `<article data-trade-id="${t.id}" class="card ${L?'L':'S'}${t.hit?' hit':''}">
       <div class="head"><div><span class="side ${L?'L':'S'}">${t.side}</span><span class="sym">${t.symbol}</span>
         <span class="tag">${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span><span class="tag">${t.margin_mode||'CROSS'}</span><span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span>
-        ${Number(t.entry)>0&&Number(t.current_price)>0?'<span class="tag '+(Number(t.current_price)>=Number(t.entry)?'up':'dn')+'" title="Raw market-price movement from average entry">Market '+(Number(t.current_price)/Number(t.entry)*100-100>=0?'+':'')+(Number(t.current_price)/Number(t.entry)*100-100).toFixed(2)+'%</span>':''}
         <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'% 24H'}</span>
         ${t.auto_trade?'<span class="tag" style="background:#164e3b;color:#6ee7b7">BOT</span>':''}
         ${t.hit?`<span class="tag" style="background:#fbbf24;color:#111">${t.hit}</span>`:''}
@@ -4561,21 +4560,46 @@ function suggestedCallbackRate(t){
  const suggested=Number(t&&t.trailing_recommendation&&t.trailing_recommendation.callback_pct);
  if(Number.isFinite(suggested)&&suggested>0)return Math.max(0.1,Math.min(5,suggested));
  const atr=Number(t&&t.management_atr),reference=Number(t&&(t.current_price||t.entry));
- if(Number.isFinite(atr)&&atr>0&&Number.isFinite(reference)&&reference>0){
-  const atrPct=atr/reference*100;
-  return Math.max(0.1,Math.min(5,Number((atrPct*1.25).toFixed(2))));
- }
+ if(Number.isFinite(atr)&&atr>0&&Number.isFinite(reference)&&reference>0)return Math.max(0.1,Math.min(5,Number((atr/reference*125).toFixed(2))/100));
  const style=String(t&&t.trade_style||'day').toLowerCase();
  return style==='scalp'?0.3:style==='swing'?0.8:0.5;
 }
-function trailPrompt(id,cur,activation){const t=(window._tradeCache||{})[String(id)]||{};manageTradeId.value=id;manageTitle.textContent='Trailing Stop';manageLevelsFields.style.display='none';manageTrailFields.style.display='block';manageTrailActivation.value=activation||'';const rate=Number(cur)>0?Math.max(0.1,Math.min(5,Number(cur))):suggestedCallbackRate(t);manageTrailRate.value=rate.toFixed(2);const hint=document.getElementById('manageTrailSuggestion');if(hint)hint.textContent=rate.toFixed(2)+'%'+(Number(t.management_atr)>0?' · ATR-based':' · analysis/style fallback');manageBg.style.display='flex';}
+function trailPrompt(id,cur,activation){
+ const t=(window._tradeCache||{})[String(id)]||{};
+ manageTradeId.value=id;manageTitle.textContent='Trailing Stop';manageLevelsFields.style.display='none';manageTrailFields.style.display='block';
+ manageTrailActivation.value=activation||'';
+ const rate=Number(cur)>0?Math.max(0.1,Math.min(5,Number(cur))):suggestedCallbackRate(t);
+ manageTrailRate.value=rate.toFixed(2);
+ const hint=document.getElementById('manageTrailSuggestion');
+ if(hint)hint.textContent=rate.toFixed(2)+'%'+(Number(t.management_atr)>0?' · ATR-based':' · analysis/style fallback');
+ manageBg.style.display='flex';
+}
 function closeManage(){manageBg.style.display='none';}
 async function saveManage(){const id=manageTradeId.value;let body={};if(manageLevelsFields.style.display!=='none'){const sl=+manageSL.value,tp1=+manageTP1.value,tp2=manageTP2.value.trim()?+manageTP2.value:null,orig=window._manageOriginalLevels||{};if(!(sl>0&&tp1>0)){toast('Enter valid Stop Loss and Take Profit');return;}if(sl!==orig.sl)body.stop_loss=sl;if(tp1!==orig.tp1)body.tp1=tp1;if((tp2??0)!==(orig.tp2??0))body.tp2=tp2;if(!Object.keys(body).length){closeManage();toast('No protection changes');return;}}else{const rate=+manageTrailRate.value;if(!Number.isFinite(rate)||rate<0||rate>5||(rate>0&&rate<0.1)){toast('Callback must be 0 or 0.1–5%');return;}body={callback_rate:rate};if(manageTrailActivation.value.trim()){const p=+manageTrailActivation.value;if(!Number.isFinite(p)||p<=0){toast('Invalid activation price');return;}body.trailing_activation_price=p;}else{body.trailing_activation_price=0;}}try{const response=await fetch('/api/trades/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await response.json();if(response.ok&&d.ok){closeManage();toast('Position protection updated');loadTrades();}else toast(d.error||'Update failed');}catch(e){toast('Could not save protection: '+(e.message||'network error'),5000);}}
-async function editLevels(id,sl,tp1,tp2){const t=(window._tradeCache||{})[String(id)]||{};manageTradeId.value=id;manageTitle.textContent='Stop Loss / Take Profit';manageTrailFields.style.display='none';manageLevelsFields.style.display='block';window._manageEntry=Number(t.entry)||0;window._manageSide=String(t.side||'LONG').toUpperCase();manageSL.value=sl;manageTP1.value=tp1;manageTP2.value=tp2||'';syncLevelPct('sl','price');syncLevelPct('tp','price');syncLevelPct('tp2','price');window._manageOriginalLevels={sl:Number(sl),tp1:Number(tp1),tp2:Number(tp2)||0};updateLevelEstimates();manageBg.style.display='flex';}
+async function editLevels(id,sl,tp1,tp2){
+ const t=(window._tradeCache||{})[String(id)]||{};manageTradeId.value=id;manageTitle.textContent='Stop Loss / Take Profit';
+ manageTrailFields.style.display='none';manageLevelsFields.style.display='block';window._manageEntry=Number(t.entry)||0;window._manageSide=String(t.side||'LONG').toUpperCase();
+ manageSL.value=sl;manageTP1.value=tp1;manageTP2.value=tp2||'';syncLevelPct('sl','price');syncLevelPct('tp','price');syncLevelPct('tp2','price');
+ window._manageOriginalLevels={sl:Number(sl),tp1:Number(tp1),tp2:Number(tp2)||0};updateLevelEstimates();manageBg.style.display='flex';
+}
 function updateLevelEstimates(){
- const t=(window._tradeCache||{})[String(manageTradeId.value)]||{},entry=Number(window._manageEntry)||Number(t.entry)||0,qty=Number(t.qty)||0,side=String(window._manageSide||t.side||'LONG').toUpperCase();
+ const t=(window._tradeCache||{})[String(manageTradeId.value)]||{};
+ const entry=Number(window._manageEntry)||Number(t.entry)||0,qty=Number(t.qty)||0,side=String(window._manageSide||t.side||'LONG').toUpperCase();
  const estimate=(price)=>{const p=Number(price);if(!(entry>0&&qty>0&&Number.isFinite(p)&&p>0))return null;return (p-entry)*qty*(side==='LONG'?1:-1);};
- [['manageSLUSDT',manageSL.value],['manageTP1USDT',manageTP1.value],['manageTP2USDT',manageTP2.value]].forEach(([id,price])=>{const el=document.getElementById(id);if(!el)return;const pnl=estimate(price);el.textContent=(id==='manageSLUSDT'?'SL ':id==='manageTP1USDT'?'TP1 ':'TP2 ')+(pnl===null?'—':(pnl>=0?'+':'−')+'
+ [['manageSLUSDT',manageSL.value],['manageTP1USDT',manageTP1.value],['manageTP2USDT',manageTP2.value]].forEach(([id,price])=>{
+  const el=document.getElementById(id);if(!el)return;const pnl=estimate(price);
+  el.textContent=(id==='manageSLUSDT'?'SL ':id==='manageTP1USDT'?'TP1 ':'TP2 ')+(pnl===null?'—':(pnl>=0?'+':'−')+'$'+fmt(Math.abs(pnl))+' USDT');
+  el.style.color=pnl===null?'var(--mut)':pnl>=0?'var(--gn)':'var(--rd)';
+ });
+}
+function syncLevelPct(kind,source){
+ const isSL=kind==='sl',isTP2=kind==='tp2',priceEl=isSL?manageSL:(isTP2?manageTP2:manageTP1),pctEl=isSL?manageSLPct:(isTP2?manageTP2Pct:manageTP1Pct),entry=Number(window._manageEntry)||0,side=window._manageSide||'LONG';
+ if(entry>0){
+  if(source==='price'){const p=Number(priceEl.value);if(p>0){const pct=side==='LONG'?(isSL?(entry-p)/entry*100:(p-entry)/entry*100):(isSL?(p-entry)/entry*100:(entry-p)/entry*100);pctEl.value=Number.isFinite(pct)?Math.max(0,pct).toFixed(3):'';}}
+  else{const pct=Number(pctEl.value);if(pct>=0){const f=pct/100,p=side==='LONG'?(isSL?entry*(1-f):entry*(1+f)):(isSL?entry*(1+f):entry*(1-f));priceEl.value=p>0?Number(p.toPrecision(10)):'';}}
+ }
+ updateLevelEstimates();
+}
 async function clearTradeHistory(){if(!confirm('Delete closed/canceled trade history? Open positions will remain.'))return;const d=await(await fetch('/api/trades/history',{method:'DELETE'})).json();if(d.ok){toast(d.deleted+' history records cleared');loadTrades();}}
 async function requestMoversAdvanced(){
  const all=!!window._moversAdvancedAll,limit=all?1000:20;
@@ -4586,7 +4610,7 @@ async function requestMoversAdvanced(){
   if(d.data)window._moversAdvancedData=Object.assign(window._moversAdvancedData||{},d.data);
   if(status){
    if(d.rate_limited)status.textContent='Binance rate limit · retrying in '+(d.retry_after_seconds||60)+'s';
-   else status.textContent=(window._moversAdvancedAll?'All Movers':'Top 20 Gainers + Top 20 Losers')+' · '+(d.ready||0)+' / '+(d.requested||0)+' ready · '+(d.coverage||0)+' cached'+(d.loading?' · loading in small batches':' · refreshes every 15m');
+   else status.textContent=(all?'All Movers':'Movers page '+(offset/20+1))+' · '+(d.ready||0)+' / '+(d.requested||0)+' ready · '+(d.coverage||0)+' cached'+(d.loading?' · loading in small batches':' · refreshes every 15m');
   }
   loadMovers();
   if(d.loading)setTimeout(pollMoversAdvanced,2500);
@@ -4629,11 +4653,7 @@ function mvPrice(x){const n=Number(x.price);if(!Number.isFinite(n)||n<=0)return 
 function mvWords(value){return value||'No data';}
 function mvPriceValue(v){const n=Number(v);if(v===null||v===undefined||!Number.isFinite(n)||n<=0)return '—';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
 function mvPlan(a){const side=a.plan_side||'WAIT';if(side==='WAIT')return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong>WAIT</strong><small>'+mvWords(a.plan_reason||'Wait for confirmation')+'</small></div>';return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong class="'+(side==='LONG'?'up':'dn')+'">'+side+'</strong><small>Entry zone: '+mvPriceValue(a.plan_entry_low)+' – '+mvPriceValue(a.plan_entry_high)+'</small><small>Stop: '+mvPriceValue(a.plan_stop)+' · Target 1: '+mvPriceValue(a.plan_target_1)+' · Target 2: '+mvPriceValue(a.plan_target_2)+'</small><small>'+mvWords(a.plan_reason)+'</small></div>'; }
-function loadMoreMovers(){
- window._moversDisplayCount=(Number(window._moversDisplayCount)||20)+20;
- if(window._moversAdvanced&&!window._moversAdvancedAll){window._moversAdvancedOffset=window._moversDisplayCount-20;requestMoversAdvanced();}
- else loadMovers();
-}
+function loadMoreMovers(){window._moversDisplayCount=(Number(window._moversDisplayCount)||20)+20;if(window._moversAdvanced&&!window._moversAdvancedAll){window._moversAdvancedOffset=window._moversDisplayCount-20;requestMoversAdvanced();}else loadMovers();}
 function loadMovers(){
  const tab=document.getElementById('tab-movers');if(tab&&tab.style.display==='none')return;
  const m=window._movers||{gainers:[],losers:[]},advanced=!!window._moversAdvanced,data=window._moversAdvancedData||{};
@@ -4649,113 +4669,6 @@ function loadMovers(){
  const more=document.getElementById('moversLoadMoreBtn');
  const total=Math.max((m.gainers||[]).length,(m.losers||[]).length);
  if(more){more.style.display=advanced&&displayCount<total?'inline-flex':'none';more.textContent='Show next '+Math.min(20,total-displayCount)+' coins';}
-}
-
-async function clearAllAccountData(){
-  const password=prompt('Enter account password to clear all trade history and reset the paper account:');
-  if(password===null)return;
-  if(!confirm('Permanently delete all OPEN, PENDING and CLOSED paper trades and reset account balance?'))return;
-  try{
-    const response=await fetch('/api/account/data',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
-    const data=await response.json();
-    if(!response.ok||!data.ok){toast(data.error||'Clear failed');return;}
-    toast('All paper-trade data cleared');loadAccount();loadTrades();
-  }catch(e){toast('Clear failed: '+(e.message||'network error'));}
-}
-async function loadAccount(){const a=await(await fetch('/api/account')).json();setAcc(a);renderStats(a.stats,accStats);sOpen.textContent=a.open_trades||0;}
-async function adjustFunds(action){const input=document.getElementById('fundAmount'),amount=Number(input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}const label=action==='add'?'Add':'Remove';if(!confirm(label+' $'+fmt(amount)+' USDT '+(action==='add'?'to':'from')+' paper account?'))return;try{const r=await fetch('/api/account/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Balance adjustment failed');return;}setAcc(d.account);const account=await(await fetch('/api/account')).json();renderStats(account.stats,accStats);input.value='';toast(label+'ed $'+fmt(amount)+' USDT');loadTrades();}catch(e){toast('Balance adjustment failed: '+(e.message||'network error'));}}
-async function checkAlerts(){try{const d=await(await fetch('/api/alerts')).json();if(d.count>0){const msg=d.alerts.map(t=>`${t.hit} ${t.symbol} ${t.pnl_pct||0}%`).join(' · ');alertBar.textContent='ALERT · '+msg;alertBar.style.display='block';d.alerts.forEach(t=>{const key=t.id+t.hit;if(!spokenAlerts.has(key)){spokenAlerts.add(key);speak(`${t.symbol.replace('USDT','')} ${t.hit} hit. PnL ${t.pnl_pct} percent`);beep(4);}});}else alertBar.style.display='none';}catch(e){}}
-loadBotSettings();
-setInterval(()=>{if(!document.hidden&&window._moversAdvanced&&document.getElementById('tab-movers')?.style.display!=='none')requestMoversAdvanced();},900000);
-setInterval(refreshAutoTradeExecutionInfo,20000);
-loadSignals();
-setInterval(()=>{if(!pinManual)loadSignals();},20000);
-setInterval(checkAlerts,10000);
-setInterval(refreshModalMarket,1500);
-// Refresh trade data in-place every 3 seconds; never reload the document.
-window.addEventListener('scroll',()=>{window._lastTradeScrollAt=Date.now();},{passive:true});
-setInterval(()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();},2000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();});
-setInterval(async()=>{const a=await(await fetch('/api/account')).json();setAcc(a);sOpen.textContent=a.open_trades||0;},8000);
-</script>
-</body>
-</html>
-"""
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 8000))
-    uvicorn.run("api:app", host="0.0.0.0", port=port, reload=False)
-+fmt(Math.abs(pnl))+' USDT');el.style.color=pnl===null?'var(--mut)':pnl>=0?'var(--gn)':'var(--rd)';});
-}
-function syncLevelPct(kind,source){const isSL=kind==='sl',isTP2=kind==='tp2',priceEl=isSL?manageSL:(isTP2?manageTP2:manageTP1),pctEl=isSL?manageSLPct:(isTP2?manageTP2Pct:manageTP1Pct),entry=Number(window._manageEntry)||0,side=window._manageSide||'LONG';if(entry>0){if(source==='price'){const p=Number(priceEl.value);if(p>0){const pct=side==='LONG'?(isSL?(entry-p)/entry*100:(p-entry)/entry*100):(isSL?(p-entry)/entry*100:(entry-p)/entry*100);pctEl.value=Number.isFinite(pct)?Math.max(0,pct).toFixed(3):'';}}else{const pct=Number(pctEl.value);if(pct>=0){const f=pct/100,p=side==='LONG'?(isSL?entry*(1-f):entry*(1+f)):(isSL?entry*(1+f):entry*(1-f));priceEl.value=p>0?Number(p.toPrecision(10)):'';}}}updateLevelEstimates();}
-async function clearTradeHistory(){if(!confirm('Delete closed/canceled trade history? Open positions will remain.'))return;const d=await(await fetch('/api/trades/history',{method:'DELETE'})).json();if(d.ok){toast(d.deleted+' history records cleared');loadTrades();}}
-async function requestMoversAdvanced(){
- const limit=window._moversAdvancedAll?1000:20;
- const status=document.getElementById('moversAdvancedStatus');
- try{
-  const r=await fetch('/api/movers/advanced?limit='+limit+'&offset=0',{cache:'no-store'}),d=await r.json();
-  if(d.data)window._moversAdvancedData=Object.assign(window._moversAdvancedData||{},d.data);
-  if(status){
-   if(d.rate_limited)status.textContent='Binance rate limit · retrying in '+(d.retry_after_seconds||60)+'s';
-   else status.textContent=(window._moversAdvancedAll?'All Movers':'Top 20 Gainers + Top 20 Losers')+' · '+(d.ready||0)+' / '+(d.requested||0)+' ready · '+(d.coverage||0)+' cached'+(d.loading?' · loading in small batches':' · refreshes every 15m');
-  }
-  loadMovers();
-  if(d.loading)setTimeout(pollMoversAdvanced,2500);
-  else if(d.rate_limited)setTimeout(pollMoversAdvanced,Math.max(15000,(d.retry_after_seconds||60)*1000));
- }catch(e){if(status)status.textContent='Advanced data unavailable: '+(e.message||'request failed');}
-}
-async function pollMoversAdvanced(){
- if(!window._moversAdvanced||document.hidden||document.getElementById('tab-movers')?.style.display==='none')return;
- await requestMoversAdvanced();
-}
-async function toggleMoversAdvanced(){
- window._moversAdvanced=!window._moversAdvanced;
- const b=document.getElementById('moversAdvancedBtn');
- if(b){b.setAttribute('aria-pressed',String(!!window._moversAdvanced));b.title=window._moversAdvanced?'Hide advanced Movers view':'Show advanced Movers view';}
- const all=document.getElementById('moversAdvancedAllBtn');
- if(all){all.disabled=!window._moversAdvanced;all.style.opacity=window._moversAdvanced?'1':'.45';}
- loadMovers();
- if(!window._moversAdvanced){const status=document.getElementById('moversAdvancedStatus');if(status)status.textContent='';return;}
- window._moversAdvancedAll=false;
- if(all){all.setAttribute('aria-pressed','false');all.textContent='All coins';}
- const status=document.getElementById('moversAdvancedStatus');
- if(status)status.textContent='Loading Top 20 Gainers + Top 20 Losers…';
- await requestMoversAdvanced();
-}
-async function toggleMoversAdvancedAll(){
- if(!window._moversAdvanced){window._moversAdvanced=true;const b=document.getElementById('moversAdvancedBtn');if(b){b.setAttribute('aria-pressed','true');b.title='Hide advanced Movers view';}}
- window._moversAdvancedAll=!window._moversAdvancedAll;
- window._moversDisplayCount=20;
- const all=document.getElementById('moversAdvancedAllBtn');
- if(all){all.setAttribute('aria-pressed',String(!!window._moversAdvancedAll));all.textContent=window._moversAdvancedAll?'Top 20':'All coins';all.disabled=false;all.style.opacity='1';}
- loadMovers();
- const status=document.getElementById('moversAdvancedStatus');
- if(status)status.textContent=window._moversAdvancedAll?'Loading all Movers gradually…':'Loading Top 20 Gainers + Top 20 Losers…';
- await requestMoversAdvanced();
-}
-
-function mvFmt(v,suffix=''){return v===null||v===undefined||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString('en-US',{maximumFractionDigits:2})+suffix;}
-function mvCompact(v){if(v===null||v===undefined||!Number.isFinite(Number(v)))return '—';const n=Number(v),a=Math.abs(n);return a>=1e9?(n/1e9).toFixed(2).replace(/\.?0+$/,'')+'B':a>=1e6?(n/1e6).toFixed(2).replace(/\.?0+$/,'')+'M':a>=1e3?(n/1e3).toFixed(2).replace(/\.?0+$/,'')+'K':n.toFixed(0);}
-function mvPrice(x){const n=Number(x.price);if(!Number.isFinite(n)||n<=0)return '—';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
-function mvWords(value){return value||'No data';}
-function mvPriceValue(v){const n=Number(v);if(v===null||v===undefined||!Number.isFinite(n)||n<=0)return '—';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
-function mvPlan(a){const side=a.plan_side||'WAIT';if(side==='WAIT')return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong>WAIT</strong><small>'+mvWords(a.plan_reason||'Wait for confirmation')+'</small></div>';return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong class="'+(side==='LONG'?'up':'dn')+'">'+side+'</strong><small>Entry zone: '+mvPriceValue(a.plan_entry_low)+' – '+mvPriceValue(a.plan_entry_high)+'</small><small>Stop: '+mvPriceValue(a.plan_stop)+' · Target 1: '+mvPriceValue(a.plan_target_1)+' · Target 2: '+mvPriceValue(a.plan_target_2)+'</small><small>'+mvWords(a.plan_reason)+'</small></div>'; }
-function loadMoreMovers(){window._moversDisplayCount=(Number(window._moversDisplayCount)||20)+20;loadMovers();}
-function loadMovers(){
- const tab=document.getElementById('tab-movers');if(tab&&tab.style.display==='none')return;
- const m=window._movers||{gainers:[],losers:[]},advanced=!!window._moversAdvanced,data=window._moversAdvancedData||{};
- const gainScroll=gainers.scrollLeft,lossScroll=losers.scrollLeft;
- const displayCount=advanced?(window._moversAdvancedAll?(Number(window._moversDisplayCount)||20):20):5;
- const mk=(arr,up)=>(advanced?arr.slice(0,displayCount):arr.slice(0,5)).map(x=>{
-  const a=data[x.symbol]||{};
-  const cell=(label,value)=>'<span class="mv-cell"><small>'+label+'</small><b>'+value+'</b></span>';
-  return `<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${advanced?`<div class="mv-advanced">${cell('Price',mvPrice(x))}${cell('24H Volume',mvCompact(x.volume))}<div class="mv-horizons">${['1','2','3','4','7'].map(n=>cell(n+'D',mvFmt(a[n+'d_pct'],'%'))).join('')}</div>${cell('7D High / Low',mvFmt(a.high_7d)+' / '+mvFmt(a.low_7d))}${cell('20D Range / Position',mvFmt(a.range_20d_pct,'%')+' · '+mvFmt(a.range_position_pct,'%'))}${cell('ATR / RSI',mvFmt(a.atr14_pct,'%')+' / '+mvFmt(a.rsi14))}${cell('Momentum',mvWords(a.momentum))}${cell('Reversal Clue',mvWords(a.reversal))}${cell('7D Range Status',mvWords(a.range_status||'Waiting for data'))}${mvPlan(a)}</div>`:''}</div>`;
- }).join('')||'<div class="empty">Waiting for scan…</div>';
- gainers.innerHTML=mk(m.gainers||[],true);losers.innerHTML=mk(m.losers||[],false);
- gainers.scrollLeft=gainScroll;losers.scrollLeft=lossScroll;
- const more=document.getElementById('moversLoadMoreBtn');
- const total=Math.max((m.gainers||[]).length,(m.losers||[]).length);
- if(more){more.style.display=advanced&&window._moversAdvancedAll&&displayCount<total?'inline-flex':'none';more.textContent='Show next '+Math.min(20,total-displayCount)+' coins';}
 }
 
 async function clearAllAccountData(){
