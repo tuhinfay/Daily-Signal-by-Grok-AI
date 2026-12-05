@@ -4668,7 +4668,7 @@ function drawBybitShareCard(t){
  function tx(v,x,y,z,col,weight='500'){ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';ctx.fillText(String(v),x,y);}
  // Recreate the supplied Bybit receipt composition: brand/name, instrument, PnL and prices over a subtle diagonal watermark.
  ctx.save();ctx.globalAlpha=.12;ctx.translate(-90,0);ctx.rotate(-.52);ctx.fillStyle='#777';ctx.font='bold 27px Arial';for(let y=-20;y<900;y+=145)for(let x=0;x<900;x+=280)ctx.fillText('BYBIT',x,y);ctx.restore();
- tx('BYBIT',35,70,36,'#fff','700');tx('I',101,70,36,'#f7a600','800');tx('Win Ratio 100% VIP Trader',80,138,23,'#fff','700');
+ tx('BYB',35,70,36,'#fff','700');tx('I',99,70,36,'#f7a600','800');tx('T',110,70,36,'#fff','700');tx('Win Ratio 100% VIP Trader',80,138,23,'#fff','700');
  const sym=String(t.symbol||'—').replace('/','').replace(':USDT','').replace(':','');
  tx(sym,37,222,37,'#fff','700');
  const side=String(t.side||'LONG').toUpperCase();ctx.fillStyle='#303238';ctx.beginPath();ctx.roundRect(225,190,162,34,17);ctx.fill();tx((side==='LONG'?'Long ':'Short ')+(lev||'—')+'.0X',240,215,23,side==='LONG'?'#00c27a':'#ff3855','600');
