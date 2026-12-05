@@ -3996,7 +3996,7 @@ function exchangeStatusLabel(s){return ({CONNECTED:'CONNECTED',NOT_CONFIGURED:'N
 function exchangeStatusClass(s){return s==='CONNECTED'?'ok':(['INVALID_API','CONNECTION_FAILED','NETWORK_ERROR','IP_RESTRICTION'].includes(s)?'bad':'warn');}
 function renderMaxLeverageLabel(){
  const host=document.getElementById('m_max_venue_badges');if(!host)return;
- const ids=window._enabledExchangeIds||[];
+ const ids=window._enabledExchangeIds||['bybit','binance'];
  if(!ids.length){host.textContent='Max';return;}
  const meta={bybit:{label:'Bybit',mark:'B',bg:'#f7a600',fg:'#111'},binance:{label:'Binance',mark:'◇',bg:'#f0b90b',fg:'#111'}};
  host.innerHTML=ids.map(id=>{const x=meta[id];return x?'<span style="display:inline-flex;align-items:center;gap:4px"><span style="display:inline-grid;place-items:center;width:16px;height:16px;border-radius:4px;background:'+x.bg+';color:'+x.fg+';font-size:11px;font-weight:900">'+x.mark+'</span>'+x.label+' <b>Max</b></span>':'<span>'+exchangeEscape(id)+' Max</span>';}).join('<span style="opacity:.45">·</span>');
