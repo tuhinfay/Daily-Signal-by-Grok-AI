@@ -4228,10 +4228,28 @@ function updateOrderPreview(){
  },350);
 }
 function tv(sym){return 'BINANCE:'+String(sym).replace('/','').replace(':USDT','')+'.P';}
-function openSignalChart(event,sym){if(Date.now()<(window._suppressSignalChartClickUntil||0))return;const symbol=tv(sym);window.open('https://www.tradingview.com/chart/?symbol='+encodeURIComponent(symbol),'_blank','noopener');}
-function toggleChart(id,sym){const symbol=tv(sym);window.open('https://www.tradingview.com/chart/?symbol='+encodeURIComponent(symbol),'_blank','noopener');}
-function startSignalCopy(event,sym,side){if(event.button!==undefined&&event.button!==0)return;clearTimeout(window._signalCopyTimer);window._signalCopyTimer=setTimeout(()=>{const sig=(window._signalCache||{})[String(sym)+'|'+String(side)];if(!sig)return;window._suppressSignalChartClickUntil=Date.now()+1200;copyPublicSignal(sig);},1200);}
-function cancelSignalCopy(){clearTimeout(window._signalCopyTimer);}
+function openSignalChart(event,sym){if(Date.now()<(window._suppressSignalChartClickUntil||0)){if(event){event.preventDefault();event.stopPropagation();}return;}const card=event&&event.currentTarget?event.currentTarget.closest('.card'):null;toggleChart(card?card.querySelector('.chartbox')?.id:'',sym);}
+function toggleChart(id,sym){
+ const box=document.getElementById(id);if(!box)return;
+ if(box.style.display==='block'){box.style.display='none';box.innerHTML='';return;}
+ const symbol=tv(sym),url='https://www.tradingview.com/widgetembed/?symbol='+encodeURIComponent(symbol)+'&interval=15&hidesidetoolbar=1&hidetoptoolbar=1&theme=dark&style=1&withdateranges=1&allow_symbol_change=1';
+ box.style.display='block';
+ box.innerHTML='<iframe title="'+symbol+' TradingView chart" src="'+url+'" loading="eager" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe><div class="chart-fallback"><a target="_blank" rel="noopener" href="https://www.tradingview.com/chart/?symbol='+encodeURIComponent(symbol)+'">Open chart in TradingView</a></div>';
+}
+function startSignalCopy(event,sym,side){
+ if(event.button!==undefined&&event.button!==0)return;
+ clearTimeout(window._signalCopyTimer);window._signalCopyDidFire=false;
+ window._signalCopyTimer=setTimeout(()=>{
+  window._signalCopyDidFire=true;window._signalCopyTimer=null;window._suppressSignalChartClickUntil=Date.now()+1800;
+  const sig=(window._signalCache||{})[String(sym)+'|'+String(side)];
+  if(sig)copyPublicSignal(sig);else toast('Signal data unavailable — refresh signals');
+ },850);
+}
+function finishSignalCopy(event){
+ if(window._signalCopyDidFire){if(event){event.preventDefault();event.stopPropagation();}window._suppressSignalChartClickUntil=Date.now()+1800;window._signalCopyDidFire=false;return;}
+ clearTimeout(window._signalCopyTimer);window._signalCopyTimer=null;
+}
+function cancelSignalCopy(){clearTimeout(window._signalCopyTimer);window._signalCopyTimer=null;window._signalCopyDidFire=false;}
 async function copyPublicSignal(s){
  const base=String(s.symbol||'').toUpperCase().replace('/','').replace(':USDT','').replace(/USDT$/,'');
  const selectedStyle=(typeof style!=='undefined'&&style!=='all')?String(style).toLowerCase():'';
@@ -4281,7 +4299,7 @@ function cardHTML(s){
     ${v5Structure}
     <div id="ms_${cid}">${marketStructureHTML(s.market_structure,s.price_precision)}</div>
     <div class="sub">${(s.reasons||[]).slice(0,4).join(' · ')}</div>
-    <div class="actions">${btn}<button class="btn dim" onpointerdown="startSignalCopy(event,'${s.symbol}','${s.side}')" onpointerup="cancelSignalCopy()" onpointercancel="cancelSignalCopy()" onpointerleave="cancelSignalCopy()" onclick="openSignalChart(event,'${s.symbol}')">Chart · Hold to Copy</button></div>
+    <div class="actions">${btn}<button type="button" class="btn dim" onpointerdown="startSignalCopy(event,'${s.symbol}','${s.side}')" onpointerup="finishSignalCopy(event)" onpointercancel="cancelSignalCopy()" onpointerleave="cancelSignalCopy()" onclick="openSignalChart(event,'${s.symbol}')">Chart</button></div>
     <div class="chartbox" id="${cid}"></div></article>`;
 }
 async function loadSignals(){
