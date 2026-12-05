@@ -41,11 +41,22 @@ class SignalEngine:
         except (TypeError, ValueError, KeyError, OverflowError):
             return "FLAT"
 
+    @staticmethod
+    def _has_values(row, *keys):
+        try:
+            return all(math.isfinite(float(row.get(key))) for key in keys)
+        except (TypeError, ValueError, AttributeError):
+            return False
+
     def _ema_bull(self, r):
-        return self._safe(r, "ema9") > self._safe(r, "ema21") and self._safe(r, "close") > self._safe(r, "ema50")
+        return (self._has_values(r, "ema9", "ema21", "ema50", "close")
+                and self._safe(r, "ema9") > self._safe(r, "ema21")
+                and self._safe(r, "close") > self._safe(r, "ema50"))
 
     def _ema_bear(self, r):
-        return self._safe(r, "ema9") < self._safe(r, "ema21") and self._safe(r, "close") < self._safe(r, "ema50")
+        return (self._has_values(r, "ema9", "ema21", "ema50", "close")
+                and self._safe(r, "ema9") < self._safe(r, "ema21")
+                and self._safe(r, "close") < self._safe(r, "ema50"))
 
     def _score_1d(self, df):
         long_p = short_p = 0
@@ -56,25 +67,27 @@ class SignalEngine:
         df = add_indicators(df)
         r = get_latest(df)
         c, e50, e200 = self._safe(r, "close"), self._safe(r, "ema50"), self._safe(r, "ema200")
-        if e50 > 0 and c > e50:
+        if c > 0 and e50 > 0 and c > e50:
             long_p += 12; lr.append("1D>EMA50"); bias = "bull"
-        elif e50 > 0:
+        elif c > 0 and e50 > 0:
             short_p += 12; sr.append("1D<EMA50"); bias = "bear"
-        if e200 > 0:
+        if c > 0 and e200 > 0:
             if c > e200:
                 long_p += 6
                 bias = bias if bias != "neutral" else "bull"
             else:
                 short_p += 6
                 bias = bias if bias != "neutral" else "bear"
-        if self._safe(r, "ema9") > self._safe(r, "ema21"):
-            long_p += 5; lr.append("1D EMA↑")
-        else:
-            short_p += 5; sr.append("1D EMA↓")
-        if self._safe(r, "macd") > self._safe(r, "macd_signal"):
-            long_p += 4
-        else:
-            short_p += 4
+        if self._has_values(r, "ema9", "ema21"):
+            if self._safe(r, "ema9") > self._safe(r, "ema21"):
+                long_p += 5; lr.append("1D EMA↑")
+            elif self._safe(r, "ema9") < self._safe(r, "ema21"):
+                short_p += 5; sr.append("1D EMA↓")
+        if self._has_values(r, "macd", "macd_signal"):
+            if self._safe(r, "macd") > self._safe(r, "macd_signal"):
+                long_p += 4
+            elif self._safe(r, "macd") < self._safe(r, "macd_signal"):
+                short_p += 4
         return long_p, short_p, lr, sr, bias
 
     def _score_4h(self, df):
@@ -88,32 +101,37 @@ class SignalEngine:
         r = get_latest(df)
         adx_val = self._safe(r, "adx")
         di_p, di_m = self._safe(r, "di_plus"), self._safe(r, "di_minus")
-        if adx_val >= config.ADX_STRONG:
+        has_adx = self._has_values(r, "adx")
+        has_di = self._has_values(r, "di_plus", "di_minus")
+        if has_adx and has_di and adx_val >= config.ADX_STRONG:
             if di_p > di_m:
                 long_p += 14; lr.append(f"4H ADX{adx_val:.0f}↑"); bias = "bull"
             else:
                 short_p += 14; sr.append(f"4H ADX{adx_val:.0f}↓"); bias = "bear"
-        elif adx_val >= config.ADX_TREND_THRESHOLD:
+        elif has_adx and has_di and adx_val >= config.ADX_TREND_THRESHOLD:
             if di_p > di_m:
                 long_p += 10; lr.append(f"4H ADX{adx_val:.0f}"); bias = "bull"
             else:
                 short_p += 10; sr.append(f"4H ADX{adx_val:.0f}"); bias = "bear"
-        else:
+        elif has_di:
             long_p += 3 if di_p > di_m else 0
-            short_p += 3 if di_m >= di_p else 0
+            short_p += 3 if di_m > di_p else 0
         if self._ema_bull(r):
             long_p += 8; lr.append("4H structure↑"); bias = "bull" if bias != "bear" else bias
         elif self._ema_bear(r):
             short_p += 8; sr.append("4H structure↓"); bias = "bear" if bias != "bull" else bias
         hist = self._safe(r, "macd_hist")
-        if self._safe(r, "macd") > self._safe(r, "macd_signal") and hist >= 0:
+        if (self._has_values(r, "macd", "macd_signal", "macd_hist")
+                and self._safe(r, "macd") > self._safe(r, "macd_signal") and hist >= 0):
             long_p += 7; lr.append("4H MACD+")
-        elif self._safe(r, "macd") < self._safe(r, "macd_signal") and hist <= 0:
+        elif (self._has_values(r, "macd", "macd_signal", "macd_hist")
+              and self._safe(r, "macd") < self._safe(r, "macd_signal") and hist <= 0):
             short_p += 7; sr.append("4H MACD-")
-        if self._safe(r, "close") > self._safe(r, "swing_high_ref"):
-            long_p += 6; lr.append("4H structure breakout↑")
-        elif self._safe(r, "close") < self._safe(r, "swing_low_ref"):
-            short_p += 6; sr.append("4H structure breakout↓")
+        if self._has_values(r, "close", "swing_high_ref", "swing_low_ref"):
+            if self._safe(r, "swing_high_ref") > 0 and self._safe(r, "close") > self._safe(r, "swing_high_ref"):
+                long_p += 6; lr.append("4H structure breakout↑")
+            elif self._safe(r, "swing_low_ref") > 0 and self._safe(r, "close") < self._safe(r, "swing_low_ref"):
+                short_p += 6; sr.append("4H structure breakout↓")
         st_dir = self._safe(r, "supertrend_direction")
         if st_dir > 0:
             long_p += 3; lr.append("4H Supertrend bullish")
@@ -140,14 +158,15 @@ class SignalEngine:
             long_p += 5; lr.append("RSI momentum↑")
         elif rsi_val <= 48 and rsi_val < rsi_prev:
             short_p += 5; sr.append("RSI momentum↓")
-        if self._safe(r, "ema9") > self._safe(r, "ema21"):
-            long_p += 7; lr.append("1H EMA↑")
-        else:
-            short_p += 7; sr.append("1H EMA↓")
+        if self._has_values(r, "ema9", "ema21"):
+            if self._safe(r, "ema9") > self._safe(r, "ema21"):
+                long_p += 7; lr.append("1H EMA↑")
+            elif self._safe(r, "ema9") < self._safe(r, "ema21"):
+                short_p += 7; sr.append("1H EMA↓")
         hist, hist_p = self._safe(r, "macd_hist"), self._safe(prev, "macd_hist")
-        if hist > 0 and hist >= hist_p:
+        if self._has_values(r, "macd_hist") and self._has_values(prev, "macd_hist") and hist > 0 and hist >= hist_p:
             long_p += 5
-        elif hist < 0 and hist <= hist_p:
+        elif self._has_values(r, "macd_hist") and self._has_values(prev, "macd_hist") and hist < 0 and hist <= hist_p:
             short_p += 5
         vol_r = self._safe(r, "vol_ratio", 1)
         if vol_r >= 1.25:
@@ -176,13 +195,13 @@ class SignalEngine:
         if atr <= 0:
             atr = None
         hist, hist_p = self._safe(r, "macd_hist"), self._safe(prev, "macd_hist")
-        if hist > 0 and hist_p <= 0:
+        if self._has_values(r, "macd_hist") and self._has_values(prev, "macd_hist") and hist > 0 and hist_p <= 0:
             long_p += 11; lr.append("15m MACD↑")
-        elif hist < 0 and hist_p >= 0:
+        elif self._has_values(r, "macd_hist") and self._has_values(prev, "macd_hist") and hist < 0 and hist_p >= 0:
             short_p += 11; sr.append("15m MACD↓")
-        elif hist > 0:
+        elif self._has_values(r, "macd_hist") and hist > 0:
             long_p += 5
-        else:
+        elif self._has_values(r, "macd_hist") and hist < 0:
             short_p += 5
         sk, sk_p = self._safe(r, "stoch_k", 50), self._safe(prev, "stoch_k", 50)
         if sk < 30 and sk > sk_p:
@@ -213,10 +232,11 @@ class SignalEngine:
                 long_p += 2; lr.append("Above Volume POC")
             elif c < poc:
                 short_p += 2; sr.append("Below Volume POC")
-        if self._safe(r, "ema9") > self._safe(r, "ema21"):
-            long_p += 4
-        else:
-            short_p += 4
+        if self._has_values(r, "ema9", "ema21"):
+            if self._safe(r, "ema9") > self._safe(r, "ema21"):
+                long_p += 4
+            elif self._safe(r, "ema9") < self._safe(r, "ema21"):
+                short_p += 4
 
         st_dir = self._safe(r, "supertrend_direction")
         if st_dir > 0:

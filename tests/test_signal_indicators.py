@@ -30,6 +30,13 @@ class IndicatorWarmupTests(unittest.TestCase):
         self.assertTrue(np.isfinite(latest["volume_poc"]))
         self.assertTrue(np.isfinite(latest["atr"]))
 
+    def test_missing_or_nonfinite_indicator_values_are_not_directional_evidence(self):
+        engine = SignalEngine()
+        self.assertFalse(engine._has_values({}, "swing_high_ref"))
+        self.assertFalse(engine._has_values({"swing_high_ref": float("nan")}, "swing_high_ref"))
+        self.assertFalse(engine._has_values({"ema9": 1.0}, "ema9", "ema21"))
+        self.assertTrue(engine._has_values({"ema9": 1.0, "ema21": 0.9}, "ema9", "ema21"))
+
     def test_short_daily_history_fails_closed_for_ema200_bias(self):
         short = self.make_ohlcv(120)
         long_score, short_score, _, _, bias = SignalEngine()._score_1d(short)
