@@ -4602,11 +4602,16 @@ function shareCardTimestamp(value){
  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
 }
 function shareVenueLeverage(t,venue){
- const ex=t&&t.exchange_executions&&t.exchange_executions[venue];
- if(ex){
-  const direct=Number(ex.leverage);if(Number.isFinite(direct)&&direct>0)return direct;
-  const rows=(Array.isArray(ex.entry_orders)?ex.entry_orders:[ex]).concat(ex.add_orders||[]);
-  for(const row of rows){const lev=Number(row&&row.leverage);if(Number.isFinite(lev)&&lev>0)return lev;}
+ const executions=t&&t.exchange_executions;
+ if(executions&&Object.keys(executions).length){
+  const ordered=[venue,...Object.keys(executions).filter(id=>id!==venue)];
+  for(const id of ordered){
+   const ex=executions[id];if(!ex)continue;
+   const direct=Number(ex.leverage);if(Number.isFinite(direct)&&direct>0)return direct;
+   const rows=(Array.isArray(ex.entry_orders)?ex.entry_orders:[ex]).concat(ex.add_orders||[]);
+   for(const row of rows){const lev=Number(row&&row.leverage);if(Number.isFinite(lev)&&lev>0)return lev;}
+  }
+  return null;
  }
  return Number(t&&t.leverage)>0?Number(t.leverage):null;
 }
