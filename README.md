@@ -1274,7 +1274,7 @@ These checks do not guarantee exchange order acceptance or profitability. No Liv
 - Signal cards and Running/Closed Trades display trend badges in this order: **5M → 15M → 1H → 4H → 1D → HTF**. Running trades refresh their timeframe trend snapshot; closed trades retain the snapshot captured at close.
 - My Trades also displays the trade's **Entry timeframe** separately from the trend badges, so the execution timeframe is clear.
 - ADX and RSI values use consistent strength/direction colors on Signals and My Trades. Liquidation rows show Long/Short amounts without exposing feed/provider names.
-- ATR is already calculated in scanner/indicators.py and used by existing signal/risk logic. Supertrend is not currently implemented; it is not silently treated as an existing indicator or added to signal scoring in this UI update.
+- ATR and Supertrend are calculated in scanner/indicators.py. Standard strategy scoring awards Supertrend direction points on the selected structure and entry frames. The Hybrid V5 score now includes a separate 8-point Supertrend alignment category, averaging 4H structure and 15M entry direction; missing/mixed evidence earns partial or zero credit rather than an assumed pass.
 
 
 ### TradingView chart and public indicators
@@ -1286,5 +1286,19 @@ These checks do not guarantee exchange order acceptance or profitability. No Liv
 - Advanced Movers cards use a three-column 1D/2D/3D then 4D/7D layout so daily returns do not overlap on mobile.
 - 24-hour quote volume is abbreviated as K / M / B (for example 267.69M or 4.72B).
 - Current price preserves Binance USD-M ticker `lastPrice` text instead of rounding the float to two decimals; this prevents low-priced contracts from displaying as `0`.
-- Advanced labels use plain-language Bengali descriptions for momentum, reversal clues and range status.
+- Advanced labels use compact English descriptions for momentum, reversal clues and range status.
 - A separate conditional 7-day watch plan may show LONG, SHORT or WAIT with an ATR-based entry zone, invalidation stop and two reference targets. It is informational only, does not place orders, does not change Movers ranking or the Signals list, and is not a forecast. Open the coin in Signals and review the existing strategy-specific analysis before considering any trade.
+
+
+### December 5 — trade controls, exchange execution and Movers performance
+
+- Running and Closed Trades now reuse the same colored timeframe chips as Signals: 5M, 15M, 1H, 4H, 1D and HTF. ADX and RSI also show an arrow for the indicator's own slope (rising, flat or falling); the arrow is not a price forecast. The indicator timeframe follows the selected Scalp/Day/Swing strategy.
+- Win/Loss statistics spell out Breakeven instead of the ambiguous abbreviation BE.
+- Manual exchange entries are persisted to My Trades immediately as Exchange Submitting and then submitted in a background task. The 2-second trade refresh reconciles the eventual exchange result; rejected entries are shown separately. The order is not described as open until the exchange response confirms it.
+- My Trades exposes a Trailing Stop control for exchange-linked positions. The app submits native Bybit/Binance trailing protection and shows the exchange acknowledgement or error. Auto Trade also attempts to install its configured native trailing stop on exchange-backed positions.
+- Exchange position summaries include venue-reported mark/entry, quantity, leverage, margin, margin mode, liquidation, SL and TP when the venue provides them. Open/recent order rows include trigger/reduce-only and fill details where available.
+- Protection boundary: Stop Loss is submitted as native exchange protection. TP1/TP2 remain app-managed partial exits in this version and require the VPS process to stay online. The UI labels them APP/VPS rather than showing a false exchange-confirmed checkmark. A native trailing acknowledgement is not a guarantee against exchange-side rejection or market gaps; verify orders in the exchange app.
+- Add Trade sizing preview uses a compact position-value / margin / quantity summary. The maximum-leverage option is shown as an ⚡ icon with an explanatory tooltip. Auto Trade now places standard trailing under Protection & Exits and separates DCA/scale controls from capital and trade limits.
+- Movers Advanced now requests only the first five gainers and first five losers. Historical candle work runs in a background thread, so opening the view does not wait for every mover; the visible leaders refresh every 15 minutes while Advanced Movers is open.
+- V5 scoring reserves 8 of 100 points for Supertrend alignment across 4H structure and 15M entry. The remaining category weights are rebalanced to keep the total at 100. A displayed 100 is a capped confluence score, not a 100% win probability; hard spread, RR, data freshness and mark-price filters still apply.
+- These updates are code-only on feature/multi-exchange-demo-live. They do not change main, the VPS .env, exchange API keys, or deploy/restart the VPS. No Live order was submitted during code validation.
