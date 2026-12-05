@@ -4718,7 +4718,7 @@ function toggleMoversAdvanced(all){
   loadMovers();
   return;
  }
- if(!window._moversAdvanced&&same&&Object.keys(window._moversAdvancedData||{}).length){
+ if(!window._moversAdvanced&&same&&(window._moversAdvancedRunning||Object.keys(window._moversAdvancedData||{}).length)){
   window._moversAdvanced=true;
   const top=document.getElementById('moversAdvancedBtn'),every=document.getElementById('moversAdvancedAllBtn');
   if(top)top.setAttribute('aria-pressed',String(!wantAll));
