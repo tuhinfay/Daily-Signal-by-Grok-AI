@@ -206,6 +206,30 @@ def _execute_exchange_entry(trade, notional=None, price=None):
     }
     return {"ok": True, "exchange_results": results}
 
+def _execute_exchange_entry_background(trade, notional, price):
+    """Submit an already-persisted manual trade after the API response has returned."""
+    try:
+        result = _execute_exchange_entry(trade, notional=notional, price=price)
+        trade["exchange_placing"] = False
+        if not result or not result.get("ok"):
+            trade["status"] = "REJECTED"
+            trade["exchange_execution_error"] = (result or {}).get("error") or "Exchange rejected the entry"
+            trade["rejected_at"] = datetime.now(timezone.utc).isoformat()
+        else:
+            trade.pop("exchange_execution_error", None)
+            _update_trade_liquidation_fields(trade)
+        trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
+        _calc_equity()
+        db.save_trades_and_account([trade], _account)
+    except Exception as exc:
+        trade["exchange_placing"] = False
+        trade["status"] = "REJECTED"
+        trade["exchange_execution_error"] = str(exc)[:240]
+        trade["rejected_at"] = datetime.now(timezone.utc).isoformat()
+        db.save_trades_and_account([trade], _account)
+        print(f"[exchange-entry-background] {trade.get('symbol')} failed: {exc}")
+
+
 def _execute_exchange_add(trade, notional, price):
     state = {"mode": trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]}
     executions = trade.get("exchange_executions") or {}
@@ -2855,7 +2879,7 @@ async def api_alerts():
 
 
 @app.post("/api/trades")
-def create_trade(body: TradeCreate):
+def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
     # Canonicalize symbols exactly like scanner/cache keys (e.g. BTC/USDT:USDT -> BTCUSDT).
     sym = _market_symbol_key(body.symbol)
     if not sym:
@@ -3172,6 +3196,18 @@ def create_trade(body: TradeCreate):
         db.save_trades_and_account(created, _account)
         return {"ok": True, "trades": created, "pending": True, "scaled": True, "account": _account}
     if active_exchanges:
+        if background_tasks is not None:
+            trade["status"] = "PENDING"
+            trade["exchange_placing"] = True
+            trade["exchange_mode"] = _get_exchange_ui_state()["mode"]
+            trade["exchange_executions"] = {}
+            _trades[tid] = trade
+            _calc_equity()
+            db.save_trades_and_account([trade], _account)
+            background_tasks.add_task(_execute_exchange_entry_background, trade, notional, entry_price)
+            return {"ok": True, "trade": trade, "pending": True, "exchange_placing": True,
+                    "account": _account, "message": "Exchange entry queued for background submission"}
+
         execution = _execute_exchange_entry(trade, notional=notional, price=entry_price)
         if not execution or not execution.get("ok"):
             return JSONResponse({"ok": False, "error": (execution or {}).get("error", "Exchange execution failed"),
@@ -3989,7 +4025,7 @@ function exchangeExecutionHTML(t){
   const children=(Array.isArray(x.entry_orders)?x.entry_orders:[x]).concat(x.add_orders||[]);
   return children.some(order=>!!(order&&order.order_id));
  });
- if(!entries.length)return '';
+ if(!entries.length)return t.exchange_placing?'<section class="exchange-execution-card"><div class="exchange-execution-head"><b>Exchange order submission</b><span class="exchange-execution-live">PLACING</span></div><div class="exchange-execution-note">Order is being submitted in the background. This card will update after the exchange responds.</div></section>':(t.exchange_execution_error?'<section class="exchange-execution-card"><b>Exchange entry rejected</b><div class="exchange-execution-note">'+String(t.exchange_execution_error).slice(0,240)+'</div></section>':'');
  const price=v=>v==null||!Number.isFinite(Number(v))||Number(v)===0?'—':fmtSymbolPrice(t.symbol,v,t.price_precision);
  const items=entries.map(([name,x])=>{
   const entry=x.actual_entry_price||x.average_price||t.entry;
@@ -4261,7 +4297,7 @@ async function submitTrade(){
     const requestUrl=dcaParent?('/api/trades/'+encodeURIComponent(dcaParent)+'/dca'):'/api/trades';
     const response=await fetch(requestUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody)});
     const d=await response.json();
-    if(response.ok&&d.ok){closeModal();toast(dcaParent?'DCA added':(d.pending?'Limit order placed':(d.auto_dca?'Auto DCA added':(d.duplicate?'Position updated':'Trade opened'))));speak(m_symbol.value.replace('USDT','')+(dcaParent?' DCA added':' opened'));if(d.account)setAcc(d.account);pinManual=false;showTab('trades');await loadTrades();loadSignals();}
+    if(response.ok&&d.ok){closeModal();toast(d.exchange_placing?'Exchange order queued · syncing':(dcaParent?'DCA added':(d.pending?'Limit order placed':(d.auto_dca?'Auto DCA added':(d.duplicate?'Position updated':'Trade opened')))));speak(m_symbol.value.replace('USDT','')+(dcaParent?' DCA added':' opened'));if(d.account)setAcc(d.account);pinManual=false;showTab('trades');await loadTrades();loadSignals();}
     else{const detail=Array.isArray(d.detail)?d.detail.map(x=>x.msg||x.loc?.join('.')).join(', '):d.detail;const venueErrors=Object.entries(d.exchange_results||{}).map(([name,row])=>name.toUpperCase()+': '+(row.reason||row.status||'REJECTED'));const message=[d.error||detail||('Order failed · HTTP '+response.status),...venueErrors.filter(x=>!(d.error||'').includes(x))].join(' — ');toast(message,8000);}
   }catch(e){console.error('submitTrade',e);toast('Order request failed: '+(e.message||'network error'),5000);}
   finally{submitBtn.disabled=false;submitBtn.textContent='Open Trade';}
