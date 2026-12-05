@@ -18,7 +18,7 @@ from scanner.risk_sizing import calculate_position_size
 from scanner.forward_validation import evaluate_forward_trades
 from scanner.indicators import add_indicators, get_latest
 from scanner.trade_management import adaptive_stop_candidate
-from scanner.movers_analysis import analyze_daily_history
+from scanner.movers_analysis import analyze_daily_history, select_mover_batch
 from scanner import db
 from scanner import exchange_manager
 from scanner import execution_manager
@@ -634,7 +634,7 @@ _market_structure_rotation = 0
 _daily_market_context_cache: Dict[str, Dict[str, Any]] = {}
 _trade_indicator_refresh_at: Dict[str, float] = {}
 _open_trade_rotation = 0
-_movers_advanced_cache: Dict[str, Any] = {"data": {}, "updated_at": 0.0, "symbols": 0, "errors": 0}
+_movers_advanced_cache: Dict[str, Any] = {"data": {}, "updated_at": 0.0, "updated_by_symbol": {}, "symbols": 0, "errors": 0, "retry_after": 0.0}
 _movers_advanced_lock = threading.Lock()
 
 
@@ -2504,15 +2504,17 @@ async def api_signals(style: str = Query("all")):
 
 
 def _movers_advanced_worker(symbols):
-    """Fetch a small visible Movers batch in the background; never block the page request."""
+    """Refresh a small historical-data batch in the background; never block a page request."""
     result = dict(_movers_advanced_cache.get("data") or {})
+    updated_by_symbol = dict(_movers_advanced_cache.get("updated_by_symbol") or {})
     errors = 0
+    rate_limited = False
     try:
         client = BinanceClient(futures=True)
         rows = list(_cache.get("gainers") or []) + list(_cache.get("losers") or [])
         for symbol in symbols:
             if client.rate_limited:
-                errors += max(0, len(symbols) - len([key for key in result if key in symbols]))
+                rate_limited = True
                 break
             try:
                 raw = client.exchange.fetch_ohlcv(client._ccxt_symbol(symbol), timeframe="1d", limit=22) or []
@@ -2521,47 +2523,81 @@ def _movers_advanced_worker(symbols):
                 if current <= 0 and completed:
                     current = float(completed[-1][4])
                 result[symbol] = analyze_daily_history(completed, current)
+                updated_by_symbol[symbol] = time_mod.time()
             except Exception as exc:
                 errors += 1
                 client._mark_rate_limit(exc)
+                if client.rate_limited:
+                    rate_limited = True
+                    break
                 result[symbol] = {"available": False, "reason": "Historical data unavailable"}
+                updated_by_symbol[symbol] = time_mod.time()
         _movers_advanced_cache.update({
-            "data": result, "updated_at": time_mod.time(),
-            "symbols": len(symbols), "errors": errors,
+            "data": result, "updated_by_symbol": updated_by_symbol,
+            "updated_at": time_mod.time(), "symbols": len(symbols), "errors": errors,
+            "retry_after": time_mod.time() + 60 if rate_limited else 0.0,
         })
     except Exception as exc:
         print(f"[movers-advanced] background batch failed: {exc}")
         _movers_advanced_cache["errors"] = int(_movers_advanced_cache.get("errors") or 0) + 1
+        _movers_advanced_cache["retry_after"] = time_mod.time() + 30
     finally:
         _movers_advanced_lock.release()
 
 
 @app.get("/api/movers/advanced")
-def api_movers_advanced(force: bool = Query(False), limit: int = Query(5, ge=1, le=10)):
-    """Return cached data immediately and refresh only the first N visible gainers/losers."""
+def api_movers_advanced(
+    force: bool = Query(False),
+    limit: int = Query(20, ge=1, le=1000),
+    offset: int = Query(0, ge=0, le=1000),
+):
+    """Return cached data immediately and refresh requested Movers in small batches."""
     now = time_mod.time()
     cached = _movers_advanced_cache
-    rows = list(_cache.get("gainers") or [])[:limit] + list(_cache.get("losers") or [])[:limit]
-    symbols = list(dict.fromkeys(str(row.get("symbol") or "").upper() for row in rows if row.get("symbol")))
-    if not force and cached.get("data") and now - float(cached.get("updated_at") or 0) < 900:
-        return {"ok": True, "cached": True, "updated_at": cached.get("updated_at"),
-                "coverage": len(cached["data"]), "errors": cached.get("errors", 0),
-                "data": cached["data"]}
+    gainers = list(_cache.get("gainers") or [])
+    losers = list(_cache.get("losers") or [])
+    symbols = select_mover_batch(gainers, losers, offset=offset, limit=limit)
+    data = cached.get("data") or {}
+    updated_by_symbol = cached.get("updated_by_symbol") or {}
+    stale = [
+        symbol for symbol in symbols
+        if force or symbol not in data or
+        now - float(updated_by_symbol.get(symbol) or 0) >= 900
+    ]
+    ready = sum(1 for symbol in symbols if symbol in data and symbol not in stale)
+    response_data = {symbol: data[symbol] for symbol in symbols if symbol in data}
+    total = max(len(gainers), len(losers))
     if not symbols:
-        return {"ok": bool(cached.get("data")), "loading": False,
-                "error": "Movers data is not ready yet", "data": cached.get("data") or {}}
+        return {"ok": bool(data), "loading": False, "error": "Movers data is not ready yet",
+                "data": {}, "coverage": len(data), "requested": 0, "ready": 0,
+                "total": total, "offset": offset, "limit": limit}
+    if not stale:
+        return {"ok": True, "loading": False, "cached": True,
+                "coverage": len(data), "requested": len(symbols), "ready": ready,
+                "total": total, "offset": offset, "limit": limit, "data": response_data}
+    retry_after = float(cached.get("retry_after") or 0)
+    if not force and now < retry_after:
+        return {"ok": bool(response_data), "loading": False, "rate_limited": True,
+                "retry_after_seconds": max(1, int(retry_after - now)),
+                "coverage": len(data), "requested": len(symbols), "ready": ready,
+                "total": total, "offset": offset, "limit": limit, "data": response_data}
     if not _movers_advanced_lock.acquire(blocking=False):
-        return {"ok": bool(cached.get("data")), "loading": True, "cached": True,
-                "coverage": len(cached.get("data") or {}), "data": cached.get("data") or {}}
+        return {"ok": bool(response_data), "loading": True, "cached": True,
+                "coverage": len(data), "requested": len(symbols), "ready": ready,
+                "total": total, "offset": offset, "limit": limit, "data": response_data}
     try:
-        worker = threading.Thread(target=_movers_advanced_worker, args=(symbols,),
+        worker_symbols = stale[:5]
+        worker = threading.Thread(target=_movers_advanced_worker, args=(worker_symbols,),
                                   name="movers-advanced-refresh", daemon=True)
         worker.start()
     except Exception:
         _movers_advanced_lock.release()
         raise
-    return {"ok": True, "loading": True, "cached": bool(cached.get("data")),
-            "coverage": len(cached.get("data") or {}), "data": cached.get("data") or {}}
+    return {"ok": True, "loading": True, "cached": bool(response_data),
+            "coverage": len(data), "requested": len(symbols), "ready": ready,
+            "total": total, "offset": offset, "limit": limit, "data": response_data}
+
+
 
 
 
@@ -3695,7 +3731,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 .modal .btns .btn{flex:1;padding:12px}
  .hint{font-size:11px;color:var(--mut);margin-top:4px}.fund-tools{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.fund-tools label{display:block;color:var(--mut);font-size:11px;margin-bottom:6px}.fund-tools input{width:100%;padding:11px;border-radius:9px;background:#080e1a;border:1px solid var(--line);color:var(--text);font-size:14px}.fund-tools .actions{margin-top:8px}.share-bg{display:none;position:fixed;inset:0;background:#000b;z-index:120;align-items:center;justify-content:center;padding:14px}.share-modal{width:min(100%,480px);max-height:94vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}.share-modal h3{font-size:15px;margin-bottom:10px}.share-preview{background:#070b14;border-radius:12px;padding:8px;text-align:center}.share-preview canvas{display:block;width:100%;height:auto;border-radius:8px}.share-modal .actions{display:flex;gap:7px;margin-top:10px}.share-modal .btn{flex:1}.history-trade{padding:12px 0;border-bottom:1px solid var(--line)}.history-trade:last-child{border-bottom:0}.history-trade .vals{margin-top:8px;column-gap:10px;row-gap:8px}.history-trade .vals .trade-time{min-width:0}.history-trade .vals .trade-time strong{font-size:12px;letter-spacing:0}.history-trade .vals>div:last-child{min-width:0;padding:0;border:0;border-radius:0;background:transparent}.history-trade .vals>div:last-child strong{color:var(--text)}.order-preview{margin-top:10px;padding:13px 14px;background:linear-gradient(135deg,#101d31,#0b1424 70%);border:1px solid #263b58;border-radius:11px;color:#eaf2ff;font-size:11px;font-weight:800;line-height:1.65;letter-spacing:.025em;overflow-wrap:anywhere;box-shadow:inset 0 1px rgba(255,255,255,.035)}.liq-preview{margin-top:7px;padding:10px 12px;border:1px solid rgba(34,211,238,.18);border-radius:10px;background:linear-gradient(135deg,rgba(10,30,46,.85),rgba(8,14,26,.95));font-size:10px;line-height:1.5;color:#9db7cb}.scale-preview{margin-top:8px;border:1px solid var(--line);border-radius:9px;overflow:hidden}.scale-row{display:grid;grid-template-columns:30px repeat(4,minmax(0,1fr));gap:4px;padding:8px 6px;border-bottom:1px solid var(--line);font-size:9px;overflow-wrap:anywhere}.scale-row:last-child{border:0}.scale-head{color:var(--cyan);font-weight:800;background:#101827}
 .sec{padding:10px 12px 4px;font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em;font-weight:700}
-.mv-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px}.mv-head .sec{margin:0}.mv-advanced-toggle{width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--muted);cursor:pointer;flex:0 0 auto}.mv-advanced-toggle[aria-pressed="true"]{color:var(--cyan);border-color:var(--cyan);background:rgba(34,211,238,.08)}
+.mv-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px}.mv-head .sec{margin:0}.mv-controls{display:flex;align-items:center;gap:6px}.mv-advanced-all{height:34px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--muted);font-size:12px;font-weight:700;cursor:pointer}.mv-advanced-all[aria-pressed="true"]{color:var(--cyan);border-color:var(--cyan);background:rgba(34,211,238,.08)}.mv-advanced-toggle{width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--muted);cursor:pointer;flex:0 0 auto}.mv-advanced-toggle[aria-pressed="true"]{color:var(--cyan);border-color:var(--cyan);background:rgba(34,211,238,.08)}
 .mv{display:flex;gap:8px;overflow-x:auto;padding:0 12px 10px}
 .mv .i{min-width:calc((100vw - 48px)/3);width:calc((100vw - 48px)/3);max-width:220px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px;box-sizing:border-box;flex:0 0 calc((100vw - 48px)/3)}
 .mv:has(.mv-advanced) .i{min-width:calc((100vw - 44px)/2);width:calc((100vw - 44px)/2);max-width:280px;flex-basis:calc((100vw - 44px)/2)}
@@ -3818,7 +3854,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 </section>
 
 <section id="tab-movers" style="display:none">
-  <div class="mv-head"><div class="sec">Movers</div><button type="button" id="moversAdvancedBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced()" aria-label="Toggle advanced Movers view" aria-pressed="false" title="Advanced View"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg></button></div>
+  <div class="mv-head"><div class="sec">Movers</div><div class="mv-controls"><button type="button" id="moversAdvancedAllBtn" class="mv-advanced-all" onclick="toggleMoversAdvancedAll()" aria-pressed="false" title="Load advanced data for all Movers">All coins</button><button type="button" id="moversAdvancedBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced()" aria-label="Toggle advanced Movers view" aria-pressed="false" title="Advanced View"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg></button></div></div>
   <div class="sec">Top gainers</div><div class="mv" id="gainers"></div>
   <div class="sec">Top losers</div><div class="mv" id="losers"></div><div class="hint" id="moversAdvancedStatus" style="padding:0 12px 10px"></div>
 </section>
@@ -4523,34 +4559,50 @@ async function saveManage(){const id=manageTradeId.value;let body={};if(manageLe
 async function editLevels(id,sl,tp1,tp2){const t=(window._tradeCache||{})[String(id)]||{};manageTradeId.value=id;manageTitle.textContent='Stop Loss / Take Profit';manageTrailFields.style.display='none';manageLevelsFields.style.display='block';window._manageEntry=Number(t.entry)||0;window._manageSide=String(t.side||'LONG').toUpperCase();manageSL.value=sl;manageTP1.value=tp1;manageTP2.value=tp2||'';syncLevelPct('sl','price');syncLevelPct('tp','price');syncLevelPct('tp2','price');window._manageOriginalLevels={sl:Number(sl),tp1:Number(tp1),tp2:Number(tp2)||0};manageBg.style.display='flex';}
 function syncLevelPct(kind,source){const isSL=kind==='sl',isTP2=kind==='tp2',priceEl=isSL?manageSL:(isTP2?manageTP2:manageTP1),pctEl=isSL?manageSLPct:(isTP2?manageTP2Pct:manageTP1Pct),entry=Number(window._manageEntry)||0,side=window._manageSide||'LONG';if(!(entry>0))return;if(source==='price'){const p=Number(priceEl.value);if(!(p>0))return;const pct=side==='LONG'?(isSL?(entry-p)/entry*100:(p-entry)/entry*100):(isSL?(p-entry)/entry*100:(entry-p)/entry*100);pctEl.value=Number.isFinite(pct)?Math.max(0,pct).toFixed(3):'';}else{const pct=Number(pctEl.value);if(!(pct>=0))return;const f=pct/100,p=side==='LONG'?(isSL?entry*(1-f):entry*(1+f)):(isSL?entry*(1+f):entry*(1-f));priceEl.value=p>0?Number(p.toPrecision(10)):'';}}
 async function clearTradeHistory(){if(!confirm('Delete closed/canceled trade history? Open positions will remain.'))return;const d=await(await fetch('/api/trades/history',{method:'DELETE'})).json();if(d.ok){toast(d.deleted+' history records cleared');loadTrades();}}
-async function pollMoversAdvanced(){
- if(!window._moversAdvanced||document.hidden||document.getElementById('tab-movers')?.style.display==='none')return;
+async function requestMoversAdvanced(){
+ const limit=window._moversAdvancedAll?1000:20;
  const status=document.getElementById('moversAdvancedStatus');
  try{
-  const r=await fetch('/api/movers/advanced?limit=5',{cache:'no-store'}),d=await r.json();
-  if(d.data)window._moversAdvancedData=d.data;
-  if(status)status.textContent=d.loading?'Updating visible Top 5 Gainers + Top 5 Losers…':('Top 5 Gainers + Top 5 Losers · '+(d.coverage||0)+' cached · refreshes every 15m');
+  const r=await fetch('/api/movers/advanced?limit='+limit+'&offset=0',{cache:'no-store'}),d=await r.json();
+  if(d.data)window._moversAdvancedData=Object.assign(window._moversAdvancedData||{},d.data);
+  if(status){
+   if(d.rate_limited)status.textContent='Binance rate limit · retrying in '+(d.retry_after_seconds||60)+'s';
+   else status.textContent=(window._moversAdvancedAll?'All Movers':'Top 20 Gainers + Top 20 Losers')+' · '+(d.ready||0)+' / '+(d.requested||0)+' ready · '+(d.coverage||0)+' cached'+(d.loading?' · loading in small batches':' · refreshes every 15m');
+  }
   loadMovers();
   if(d.loading)setTimeout(pollMoversAdvanced,2500);
+  else if(d.rate_limited)setTimeout(pollMoversAdvanced,Math.max(15000,(d.retry_after_seconds||60)*1000));
  }catch(e){if(status)status.textContent='Advanced data unavailable: '+(e.message||'request failed');}
+}
+async function pollMoversAdvanced(){
+ if(!window._moversAdvanced||document.hidden||document.getElementById('tab-movers')?.style.display==='none')return;
+ await requestMoversAdvanced();
 }
 async function toggleMoversAdvanced(){
  window._moversAdvanced=!window._moversAdvanced;
  const b=document.getElementById('moversAdvancedBtn');
  if(b){b.setAttribute('aria-pressed',String(!!window._moversAdvanced));b.title=window._moversAdvanced?'Hide advanced Movers view':'Show advanced Movers view';}
+ const all=document.getElementById('moversAdvancedAllBtn');
+ if(all){all.disabled=!window._moversAdvanced;all.style.opacity=window._moversAdvanced?'1':'.45';}
  loadMovers();
- if(!window._moversAdvanced)return;
+ if(!window._moversAdvanced){const status=document.getElementById('moversAdvancedStatus');if(status)status.textContent='';return;}
+ window._moversAdvancedAll=false;
+ if(all){all.setAttribute('aria-pressed','false');all.textContent='All coins';}
  const status=document.getElementById('moversAdvancedStatus');
- if(status)status.textContent='Loading visible Top 5 Gainers + Top 5 Losers…';
- try{
-  const r=await fetch('/api/movers/advanced?limit=5',{cache:'no-store'}),d=await r.json();
-  if(d.data)window._moversAdvancedData=d.data;
-  if(!d.ok&&!d.loading)throw new Error(d.error||'Historical data unavailable');
-  if(status)status.textContent=d.loading?'Loading historical data in background…':('Top 5 Gainers + Top 5 Losers · '+(d.coverage||0)+' cached · refreshes every 15m');
-  loadMovers();
-  if(d.loading)setTimeout(pollMoversAdvanced,2500);
- }catch(e){if(status)status.textContent='Advanced data unavailable: '+(e.message||'request failed');}
+ if(status)status.textContent='Loading Top 20 Gainers + Top 20 Losers…';
+ await requestMoversAdvanced();
 }
+async function toggleMoversAdvancedAll(){
+ if(!window._moversAdvanced){window._moversAdvanced=true;const b=document.getElementById('moversAdvancedBtn');if(b){b.setAttribute('aria-pressed','true');b.title='Hide advanced Movers view';}}
+ window._moversAdvancedAll=!window._moversAdvancedAll;
+ const all=document.getElementById('moversAdvancedAllBtn');
+ if(all){all.setAttribute('aria-pressed',String(!!window._moversAdvancedAll));all.textContent=window._moversAdvancedAll?'Top 20':'All coins';all.disabled=false;all.style.opacity='1';}
+ loadMovers();
+ const status=document.getElementById('moversAdvancedStatus');
+ if(status)status.textContent=window._moversAdvancedAll?'Loading all Movers gradually…':'Loading Top 20 Gainers + Top 20 Losers…';
+ await requestMoversAdvanced();
+}
+
 function mvFmt(v,suffix=''){return v===null||v===undefined||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString('en-US',{maximumFractionDigits:2})+suffix;}
 function mvCompact(v){if(v===null||v===undefined||!Number.isFinite(Number(v)))return '—';const n=Number(v),a=Math.abs(n);return a>=1e9?(n/1e9).toFixed(2).replace(/\.?0+$/,'')+'B':a>=1e6?(n/1e6).toFixed(2).replace(/\.?0+$/,'')+'M':a>=1e3?(n/1e3).toFixed(2).replace(/\.?0+$/,'')+'K':n.toFixed(0);}
 function mvPrice(x){const n=Number(x.price);if(!Number.isFinite(n)||n<=0)return '—';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
@@ -4561,7 +4613,7 @@ function loadMovers(){
  const tab=document.getElementById('tab-movers');if(tab&&tab.style.display==='none')return;
  const m=window._movers||{gainers:[],losers:[]},advanced=!!window._moversAdvanced,data=window._moversAdvancedData||{};
  const gainScroll=gainers.scrollLeft,lossScroll=losers.scrollLeft;
- const mk=(arr,up)=>(advanced?arr.slice(0,5):arr).map(x=>{
+ const mk=(arr,up)=>(advanced?(window._moversAdvancedAll?arr:arr.slice(0,20)):arr.slice(0,5)).map(x=>{
   const a=data[x.symbol]||{};
   const cell=(label,value)=>'<span class="mv-cell"><small>'+label+'</small><b>'+value+'</b></span>';
   return `<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${advanced?`<div class="mv-advanced">${cell('Price',mvPrice(x))}${cell('24H Volume',mvCompact(x.volume))}<div class="mv-horizons">${['1','2','3','4','7'].map(n=>cell(n+'D',mvFmt(a[n+'d_pct'],'%'))).join('')}</div>${cell('7D High / Low',mvFmt(a.high_7d)+' / '+mvFmt(a.low_7d))}${cell('20D Range / Position',mvFmt(a.range_20d_pct,'%')+' · '+mvFmt(a.range_position_pct,'%'))}${cell('ATR / RSI',mvFmt(a.atr14_pct,'%')+' / '+mvFmt(a.rsi14))}${cell('Momentum',mvWords(a.momentum))}${cell('Reversal Clue',mvWords(a.reversal))}${cell('7D Range Status',mvWords(a.range_status||'Waiting for data'))}${mvPlan(a)}</div>`:''}</div>`;
@@ -4585,7 +4637,7 @@ async function loadAccount(){const a=await(await fetch('/api/account')).json();s
 async function adjustFunds(action){const input=document.getElementById('fundAmount'),amount=Number(input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}const label=action==='add'?'Add':'Remove';if(!confirm(label+' $'+fmt(amount)+' USDT '+(action==='add'?'to':'from')+' paper account?'))return;try{const r=await fetch('/api/account/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Balance adjustment failed');return;}setAcc(d.account);const account=await(await fetch('/api/account')).json();renderStats(account.stats,accStats);input.value='';toast(label+'ed $'+fmt(amount)+' USDT');loadTrades();}catch(e){toast('Balance adjustment failed: '+(e.message||'network error'));}}
 async function checkAlerts(){try{const d=await(await fetch('/api/alerts')).json();if(d.count>0){const msg=d.alerts.map(t=>`${t.hit} ${t.symbol} ${t.pnl_pct||0}%`).join(' · ');alertBar.textContent='ALERT · '+msg;alertBar.style.display='block';d.alerts.forEach(t=>{const key=t.id+t.hit;if(!spokenAlerts.has(key)){spokenAlerts.add(key);speak(`${t.symbol.replace('USDT','')} ${t.hit} hit. PnL ${t.pnl_pct} percent`);beep(4);}});}else alertBar.style.display='none';}catch(e){}}
 loadBotSettings();
-setInterval(()=>{if(!document.hidden&&window._moversAdvanced&&document.getElementById('tab-movers')?.style.display!=='none'){fetch('/api/movers/advanced?force=true&limit=5',{cache:'no-store'}).then(r=>r.json()).then(d=>{if(d.data)window._moversAdvancedData=d.data;if(d.loading)setTimeout(pollMoversAdvanced,2500);else{loadMovers();const s=document.getElementById('moversAdvancedStatus');if(s)s.textContent='Top 5 Gainers + Top 5 Losers · refreshed';}}).catch(()=>{});}},900000);
+setInterval(()=>{if(!document.hidden&&window._moversAdvanced&&document.getElementById('tab-movers')?.style.display!=='none')requestMoversAdvanced();},900000);
 setInterval(refreshAutoTradeExecutionInfo,20000);
 loadSignals();
 setInterval(()=>{if(!pinManual)loadSignals();},20000);

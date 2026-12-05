@@ -29,3 +29,23 @@ def test_abnormal_breakout_is_flagged():
     result = analyze_daily_history(_rows(), 150.0)
     assert result["abnormal_move"] is True
     assert result["range_status"] == "Above 7D high"
+
+
+def test_mover_batch_selects_requested_page_from_both_sides_and_deduplicates():
+    from scanner.movers_analysis import select_mover_batch
+
+    gainers = [{"symbol": f"G{i}USDT"} for i in range(30)]
+    losers = [{"symbol": f"L{i}USDT"} for i in range(30)]
+    losers[0] = {"symbol": "G20USDT"}
+    assert select_mover_batch(gainers, losers, offset=0, limit=20) == (
+        [f"G{i}USDT" for i in range(20)] + [f"L{i}USDT" for i in range(1, 20)]
+    )
+    assert select_mover_batch(gainers, losers, offset=20, limit=20) == (
+        [f"G{i}USDT" for i in range(20, 30)] + [f"L{i}USDT" for i in range(20, 30)]
+    )
+
+
+def test_mover_batch_limits_large_requests_and_handles_missing_symbols():
+    from scanner.movers_analysis import select_mover_batch
+
+    assert select_mover_batch([{}, {"symbol": " btcusdt "}], [], limit=5000) == ["BTCUSDT"]

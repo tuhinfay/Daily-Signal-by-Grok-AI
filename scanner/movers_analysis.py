@@ -141,3 +141,19 @@ def analyze_daily_history(rows: Iterable[Iterable[Any]], current_price: float) -
         "candle_timezone": "UTC+6 (Bangladesh 06:00 daily boundary)",
         "history_days": len(candles),
     }
+
+
+def select_mover_batch(gainers: Iterable[Dict[str, Any]], losers: Iterable[Dict[str, Any]],
+                       offset: int = 0, limit: int = 20) -> List[str]:
+    """Select a stable, bounded page from both Movers lists without duplicate symbols."""
+    start = max(0, int(offset))
+    size = max(1, min(1000, int(limit)))
+    selected = list(gainers or [])[start:start + size] + list(losers or [])[start:start + size]
+    symbols = []
+    seen = set()
+    for row in selected:
+        symbol = str((row or {}).get("symbol") or "").strip().upper()
+        if symbol and symbol not in seen:
+            seen.add(symbol)
+            symbols.append(symbol)
+    return symbols
