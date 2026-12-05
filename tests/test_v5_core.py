@@ -36,7 +36,7 @@ class V5CoreTests(unittest.TestCase):
     def test_non_finite_spread_is_rejected(self):
         scored = score_candidate({k:1 for k in (
             "market_regime","htf_alignment","market_structure",
-            "momentum","volume_futures","entry_risk")})
+            "momentum","volume_futures","entry_risk", "supertrend_alignment")})
         ok, reason = qualify_candidate(
             scored, rr=3, data_valid=True, candle_closed=True, spread_pct=float("nan")
         )
@@ -45,7 +45,7 @@ class V5CoreTests(unittest.TestCase):
 
     def test_candle_filter_overrides_high_score(self):
         scored=score_candidate({k:1 for k in ("market_regime","htf_alignment",
-          "market_structure","momentum","volume_futures","entry_risk")})
+          "market_structure","momentum","volume_futures","entry_risk", "supertrend_alignment")})
         ok,reason=qualify_candidate(scored,rr=3,data_valid=True,candle_closed=False)
         self.assertFalse(ok); self.assertEqual(reason,"CANDLE_NOT_CLOSED")
 
