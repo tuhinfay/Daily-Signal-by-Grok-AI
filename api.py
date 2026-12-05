@@ -4233,8 +4233,10 @@ function startSignalCopy(event,sym,side){if(event.button!==undefined&&event.butt
 function cancelSignalCopy(){clearTimeout(window._signalCopyTimer);}
 async function copyPublicSignal(s){
  const base=String(s.symbol||'').toUpperCase().replace('/','').replace(':USDT','').replace(/USDT$/,'');
- const styleName=String((s.trade_style||((typeof style!=='undefined'&&style!=='all')?style:null)||((s.styles||[])[0])||'day')).toLowerCase();
- const styleLabel=({scalp:'SCALPING',day:'DAY TRADE',swing:'SWING TRADE',hybrid:'HYBRID'}[styleName]||styleName.toUpperCase());
+ const selectedStyle=(typeof style!=='undefined'&&style!=='all')?String(style).toLowerCase():'';
+ const styleName=String(s.trade_style||selectedStyle||(String(s.entry_timeframe||'15m').toLowerCase()==='5m'?'scalp':String(s.entry_timeframe||'15m').toLowerCase()==='1h'?'swing':'day')).toLowerCase();
+ const styleMap={scalp:'SCALPING',day:'DAY TRADE',swing:'SWING TRADE',hybrid:'HYBRID'};
+ const styleLabel=selectedStyle? (styleMap[selectedStyle]||selectedStyle.toUpperCase()) : ((s.styles||[]).length?(s.styles||[]).map(x=>styleMap[String(x).toLowerCase()]||String(x).toUpperCase()).join(' / '):(styleMap[styleName]||styleName.toUpperCase()));
  const tf=s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[styleName]||'15m');
  const price=v=>v==null||v===''?'—':fmtSymbolPrice(s.symbol,v,s.price_precision);
  const low=s.entry_zone_low??(s.entry_zone&&s.entry_zone.low)??s.entry,high=s.entry_zone_high??(s.entry_zone&&s.entry_zone.high)??s.entry;
@@ -4594,7 +4596,7 @@ function drawBinanceShareCard(t){
  const qty=Number(t.qty)||0,notional=Number(t.notional)||Number(t.entry||0)*qty,margin=Number(t.margin)||(Number(t.leverage)>0?notional/Number(t.leverage):0),pct=margin>0?pnl/margin*100:0;
  tx((pct>=0?'+':'')+fmt(pct)+'%',58,650,52,positive?green:red,'800');
  tx('Entry Price',58,790,30,'#999');tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),58,845,38,'#fff','600');
- tx('Average Close Price',475,790,30,'#999');tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),475,845,38,'#fff','600');
+ tx(closed?'Average Close Price':'Current Price',475,790,30,'#999');tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),475,845,38,'#fff','600');
  rule(910);tx('◆ BINANCE FUTURES',58,985,37,'#f0b90b','800');tx('Referral Code 1010539895',86,1040,27,'#fff','500');
  const qrImg=new Image();qrImg.onload=()=>ctx.drawImage(qrImg,690,930,160,160);qrImg.src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcCAIAAAAF2lUaAAADXklEQVR42u3dwQ6jMAyE4WW17//K3WsvSFj2BEK//1hRoBnZUyfBHJ/P5w/exV9DQFQQFUQFUUFUooKoICqICqL+Ov+uHHQcx/iFz+acO9e6Mo99dv7q/XSulRg3kSr9gqjYw1OrOb3qMR3fql73+5xT93N2/vS4iVTpF0TF3p5azfVVLznzvERdeOVa359P1Z2JcROp0i+Iir09NcGUb1Xr0SvHJ2pokQqiEhU8dZL0fOwVH63eW3q+WqSCqETFb3nqSv/oXKtTsyZ+b3rcRKr0C6JiD09N7GXt7CG64n9Xzp/4PD1uIlX6BVGxn6c+YT6zusaZOL46PneNm0iVfkFUPNdTq2uQnfNcWaesrmueHT/lhZ09TYn9UCJV+gVR8VxP7XhJ1RsS66adZ2Om9jp1xk2kgqhExfs9tVOTfR9zZQ42/Xzq1O+qfndq/lmkSr8gKm7nWNljr+MfVd9dec+J63a8X6RKvyAqnlunTu1x7XjSVH+GqbXhld+t3rNIlX5BVDy3Tu3k/U5/wU5/3WrNnX4GZmo+gKdKvyAq3umpiXe8pD2v4+udWjkxHyBSpV8QFY9i7F1vU+uOiZ77K/stTI1Jx19FqvQLouK5njpVI1Y9b6rerV7rrl4NU9cVqdIviIq969SVdVu1Bq0+qzpV+071uBCpICpR8f46dcpHr3jMVO/AznkS+5ZFKohKVPyWp1b9ZmoOdmp9NL33uPpfRB8lEBVEfSXH1D7YqpdM7XGd6ruUrh1XvudcpEq/ICr2rlMTvXw773RL++hKjxSpICpR8Vuemu7Jl9jL06mhp/YcJdZfRar0C6JiP09N+MrU2mdiTrjz7vTOuIlUEJWo2IJWD/1Ev730muvKPUor/5eIVOkXRMUedWq6X3zHR9N9BKt+3PmfoU4FUYmK93tqeq00XadO1YjlSYCb3oEjUqVfEBXP9dSpmvVpe2XT9zM1N67fL4hKVLzTU3fxyJU17tkeq6lzqlNBVKLi/Z56V+04VS8m+iVN9Y1Sp4KoRAVPvdN3O+uy1edQO55Xra1FKohKVLzfU1fO607Vc9V+TJ0at/NfwXtpQFSi4v2empibTXhYZ2013a84XfuKVOkXRMUtHHf1pIVIBVGJCqKCqCAqiAqiEhVEBVER4z9+nLlnh7jOBAAAAABJRU5ErkJggg==';
 }
