@@ -1349,7 +1349,7 @@ def _run_paper_auto_bot(signals):
                     if (now - datetime.fromisoformat(recent_close.replace("Z", "+00:00"))).total_seconds() < cooldown * 60: continue
                 except ValueError: pass
             if quality.get(str(sig.get("quality") or "B").upper(), 0) < min_quality: continue
-            same_symbol_open = [t for t in _trades.values() if t.get("auto_trade") and t.get("status") in ("OPEN", "PENDING") and t.get("symbol") == sym]
+            same_symbol_open = [t for t in _trades.values() if t.get("status") in ("OPEN", "PENDING") and t.get("symbol") == sym]
             if cfg.get("hedge_opposite_enabled"):
                 if any(str(t.get("side") or "").upper() == side for t in same_symbol_open): continue
             elif same_symbol_open:
@@ -4229,7 +4229,7 @@ function updateOrderPreview(){
 }
 function tv(sym){return 'BINANCE:'+String(sym).replace('/','').replace(':USDT','')+'.P';}
 function openSignalChart(event,sym){if(Date.now()<(window._suppressSignalChartClickUntil||0))return;const symbol=tv(sym);window.open('https://www.tradingview.com/chart/?symbol='+encodeURIComponent(symbol),'_blank','noopener');}
-function startSignalCopy(event,sym,side){if(event.button!==undefined&&event.button!==0)return;clearTimeout(window._signalCopyTimer);window._signalCopyTimer=setTimeout(()=>{const sig=(window._signalCache||{})[String(sym)+'|'+String(side)];if(!sig)return;window._suppressSignalChartClickUntil=Date.now()+900;copyPublicSignal(sig);},900);}
+function startSignalCopy(event,sym,side){if(event.button!==undefined&&event.button!==0)return;clearTimeout(window._signalCopyTimer);window._signalCopyTimer=setTimeout(()=>{const sig=(window._signalCache||{})[String(sym)+'|'+String(side)];if(!sig)return;window._suppressSignalChartClickUntil=Date.now()+1200;copyPublicSignal(sig);},1200);}
 function cancelSignalCopy(){clearTimeout(window._signalCopyTimer);}
 async function copyPublicSignal(s){
  const base=String(s.symbol||'').toUpperCase().replace('/','').replace(':USDT','').replace(/USDT$/,'');
@@ -4244,8 +4244,8 @@ async function copyPublicSignal(s){
  const tags=[base,base+'USDT',coin.replace(/[^A-Za-z0-9]/g,''),'Crypto','CryptoTrading','FuturesTrading','TradingSignals','TechnicalAnalysis','PriceAction','Altcoins','MarketUpdate','TradeSetup','RiskManagement','BinanceFutures','BybitTrading',styleName==='scalp'?'Scalping':styleName==='swing'?'SwingTrading':'DayTrading'];
  const hashtags=[...new Set(tags.map(x=>'#'+x.replace(/[^A-Za-z0-9]/g,'')))].join(' ');
  const plan=styleName==='scalp'?'Short-term setup. Wait for entry confirmation, manage risk tightly and secure partial profit at TP1.':styleName==='swing'?'Multi-session setup. Avoid chasing price; review higher-timeframe structure and manage the position toward the targets.':'Intraday setup. Wait for confirmation, secure partial profit at TP1 and manage the remainder toward TP2.';
- const out=[hooks[styleName]||'👀 A NEW MARKET SETUP TO WATCH: Key levels are mapped below.','','🪙 '+coin+' ('+base+'USDT) — '+String(s.side||'').toUpperCase(),'TRADE STYLE: '+styleLabel+' · Entry TF: '+tf.toUpperCase(),'','📍 ENTRY ZONE: '+price(low)+(Number(high)!==Number(low)?' – '+price(high):''),'🛑 STOP LOSS: '+price(s.stop_loss),'🎯 TP1: '+price(s.tp1),'🚀 TP2: '+price(s.tp2),'⚖️ TP1 R:R: '+(s.rr==null?'—':'1:'+s.rr),'','TRADE PLAN: '+plan,'','⚠️ Educational market setup, not a guaranteed outcome. Use your own risk management.','',hashtags].join('\\n');
- try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(out);}else{const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();const ok=document.execCommand('copy');ta.remove();if(!ok)throw new Error('Clipboard unavailable');}toast('Public '+styleLabel+' signal copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
+ const out=[hooks[styleName]||'👀 A NEW MARKET SETUP TO WATCH: Key levels are mapped below.','','🪙 '+coin+' ('+base+'USDT) — '+String(s.side||'').toUpperCase(),'TRADE STYLE: '+styleLabel+' · Entry TF: '+tf.toUpperCase(),'','📍 ENTRY ZONE: '+price(low)+(Number(high)!==Number(low)?' – '+price(high):''),'🛑 STOP LOSS: '+price(s.stop_loss),'🎯 TP1: '+price(s.tp1),'🚀 TP2: '+price(s.tp2),'⚖️ TP1 R:R: '+(s.rr==null?'—':'1:'+s.rr),'','TRADE PLAN: '+plan,'','⚠️ Educational market setup, not a guaranteed outcome. Use your own risk management.','',hashtags].join('\n');
+ try{let copied=false;if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}if(!copied)throw new Error('Clipboard unavailable');toast('Public '+styleLabel+' signal copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
 }
 function cardHTML(s){
   const L=s.side==='LONG';const mp=s.market_price??s.entry;const lev=s.max_leverage;const cid='ch_'+s.symbol+'_'+(s.style||'day');
