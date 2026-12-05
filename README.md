@@ -1288,10 +1288,12 @@ These checks do not guarantee exchange order acceptance or profitability. No Liv
 - ATR and Supertrend are calculated in scanner/indicators.py. Standard strategy scoring awards Supertrend direction points on the selected structure and entry frames. The Hybrid V5 score now includes a separate 8-point Supertrend alignment category, averaging 4H structure and 15M entry direction; missing/mixed evidence earns partial or zero credit rather than an assumed pass.
 
 
-### TradingView chart and public indicators
+### TradingView chart and signal-copy interaction
 
-- Opening a signal chart shows the TradingView embedded chart and provides direct links to the two requested public scripts: Trend Reversal Targets [BOSWaves] and SuperTrend by KivancOzbilgic.
-- The embedded public widget cannot automatically attach arbitrary community Pine Script indicators or inherit a user's saved chart layout without TradingView account/chart permissions. The script links are therefore opened separately; the app does not add either script to its signal, Movers ranking, scoring or analysis engine.
+- A normal tap on a signal's **Chart** control opens that coin's Binance USDⓈ-M Futures chart directly on TradingView.
+- Press and hold the same control for about 1.2 seconds to copy a public-ready signal post. It includes a short strategy-specific opening hook, coin name/symbol, LONG/SHORT, Scalp/Day/Swing style, entry zone, SL, TP1, TP2, TP1 R:R, a concise trade plan and coin/market-related hashtags.
+- The copied text is informational and includes a risk reminder; it does not claim a guaranteed result or fabricate a win rate.
+- The two separate community-indicator links were removed. The app does not attempt to inject community Pine Script indicators into TradingView; only **Open chart in TradingView** remains.
 
 ### Movers Advanced View — readability and 7-day watch plan
 - Advanced Movers shows 1D/2D/3D/4D/7D returns in a compact five-column row so daily returns do not overlap on mobile.
@@ -1334,3 +1336,13 @@ These checks do not guarantee exchange order acceptance or profitability. No Liv
 - Running-trade ADX/RSI refreshes in the background using completed candles, with a displayed last-update time. Closed trades retain their frozen close-time indicator snapshot. The previous-indicator lookup is explicitly imported so ADX/RSI slope directions can be calculated rather than silently falling back to FLAT.
 - Signals ADX/RSI continue to follow the scanner's completed scan cycle; the dashboard polls signals every 20 seconds but does not fabricate tick-by-tick indicator changes between scans. Completed-candle indicators change only when their source timeframe closes.
 - Movers Advanced requests page-specific 20-gainer/20-loser batches when showing the next page. All-coins mode still processes the full loaded Movers list in small background batches and renders only 20 cards per side at a time. Compact default remains five per side.
+
+
+### December 6 — opposite-side hedge entries and share-card templates
+
+- Auto Trade adds **Allow opposite-side hedge entries**. When enabled, a qualified opposite-direction signal can open a second position on the same coin while the first position remains open. Same-side duplicate entries remain blocked. Existing LONG and SHORT positions keep their own entry, SL, TP and trailing-management records.
+- In hedge mode, the bot does not close the existing side merely because an opposite signal appears. The regular opposite-signal exit option remains applicable when hedge mode is OFF.
+- The exchange execution layer submits side-specific position identifiers (Bybit `positionIdx` and Binance `positionSide`) and requests Hedge Mode. The exchange account must support and accept Hedge/Dual-Side mode; an existing venue position or account setting can prevent a mode switch. Verify the exchange's actual position mode and positions before enabling Auto Trade.
+- Share Trade adds selectable **Daily Signal**, **Binance Futures** and **Bybit** card templates. The selected template is saved in the browser and the card values are populated from the selected trade. The Binance template uses the referral URL encoded in the supplied reference QR and referral code **1010539895**; it displays the requested profile heading **Win Rate 100% VIP Trader** as user-provided branding, not as a verified performance statistic.
+- The existing Daily Signal share-card template remains available. Binance/Bybit exchange-specific cards are presentation templates; their PnL can be estimated from the app's recorded trade values and may differ from the exchange's final realized result after fees, funding and fills.
+- These are code-only changes on `feature/multi-exchange-demo-live`. They do not update `main`, modify the VPS, access local API credentials, deploy/restart the application, or submit any exchange order.
