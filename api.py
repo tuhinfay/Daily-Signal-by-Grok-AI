@@ -414,6 +414,18 @@ def _sync_exchange_execution_state():
                         row["actual_unrealized_pnl"] = pos.get("unrealized_pnl")
                         row["actual_stop_loss"] = pos.get("stop_loss")
                         row["actual_take_profit"] = pos.get("take_profit")
+                        configured_trailing = float(trade.get("callback_rate") or trade.get("trailing_pct") or 0)
+                        if configured_trailing >= 0.1 and not row.get("native_trailing") and not row.get("native_trailing_error"):
+                            try:
+                                row.update(execution_manager.update_position_trailing(
+                                    execution=row, exchange_id=exchange_id, mode=mode,
+                                    side=trade["side"], callback_rate=min(configured_trailing, 5.0),
+                                    activation_price=trade.get("trailing_activation_price") or trade.get("entry")))
+                                row["native_trailing_error"] = None
+                            except Exception as trailing_exc:
+                                row["native_trailing"] = False
+                                row["native_trailing_error"] = str(trailing_exc)[:200]
+                            trade_changed = True
                         row["leverage_verified"] = bool(pos.get("leverage") is not None and int(float(pos.get("leverage"))) == int(row.get("leverage") or 0))
                         expected_sl = float(row.get("stop_loss") or 0)
                         expected_tp = float(row.get("take_profit") or 0)
