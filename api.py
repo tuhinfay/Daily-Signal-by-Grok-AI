@@ -1409,7 +1409,24 @@ def _run_paper_auto_bot(signals):
                     trade["entry_source"] = "BOT"
                     trade["auto_dca_base_usd"] = float(cfg.get("amount_usd") or 50)
                     rate = float(cfg.get("trailing_pct") or 0)
-                    if rate >= 0.1 and not trade.get("exchange_executions"): trade["callback_rate"] = min(rate, 5.0)
+                    if rate >= 0.1:
+                        trade["callback_rate"] = min(rate, 5.0)
+                        trade["trailing_pct"] = min(rate, 5.0)
+                        if trade.get("exchange_executions"):
+                            for exchange_id, execution in (trade.get("exchange_executions") or {}).items():
+                                if execution.get("status") != "OPEN":
+                                    continue
+                                try:
+                                    execution.update(execution_manager.update_position_trailing(
+                                        execution=execution, exchange_id=exchange_id,
+                                        mode=trade.get("exchange_mode") or _get_exchange_ui_state()["mode"],
+                                        side=trade["side"], callback_rate=min(rate, 5.0),
+                                        activation_price=trade.get("entry")))
+                                    execution["native_trailing_error"] = None
+                                except Exception as trail_exc:
+                                    execution["native_trailing"] = False
+                                    execution["native_trailing_error"] = str(trail_exc)[:200]
+                        db.save_trade(trade)
                     if advanced and cfg.get("advanced_profit_lock") and not trade.get("exchange_executions"):
                         trade["callback_rate"] = float(cfg.get("advanced_profit_callback_pct") or 0.5)
                         trade["profit_lock_enabled"] = True
@@ -3343,6 +3360,28 @@ async def update_trade(tid: str, body: TradeUpdate):
             except Exception as exc:
                 failures[exchange_id] = str(exc)[:200]
                 execution["protection_update_error"] = failures[exchange_id]
+        trailing_rate = body.callback_rate if body.callback_rate is not None else body.trailing_pct
+        if trailing_rate is not None:
+            trailing_rate = max(0.0, min(float(trailing_rate), 5.0))
+            if 0 < trailing_rate < 0.1:
+                return JSONResponse({"ok": False, "error": "Callback rate must be 0 or between 0.1% and 5%"}, status_code=400)
+            if trailing_rate == 0 and any(row.get("native_trailing") for row in (t.get("exchange_executions") or {}).values()):
+                return JSONResponse({"ok": False, "error": "Native trailing protection is active. Disable it directly in the exchange app, then reconcile before changing this setting."}, status_code=409)
+            if trailing_rate > 0:
+                for exchange_id, execution in (t.get("exchange_executions") or {}).items():
+                    if execution.get("status") != "OPEN":
+                        continue
+                    try:
+                        execution.update(execution_manager.update_position_trailing(
+                            execution=execution, exchange_id=exchange_id,
+                            mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
+                            side=side, callback_rate=trailing_rate,
+                            activation_price=body.trailing_activation_price))
+                        execution["native_trailing_error"] = None
+                    except Exception as exc:
+                        execution["native_trailing"] = False
+                        execution["native_trailing_error"] = str(exc)[:200]
+                        failures[exchange_id] = execution["native_trailing_error"]
         t["exchange_protection_update_failures"] = failures
         t["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
         if failures:
