@@ -3722,8 +3722,9 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <label>Coin watchlist <small class="bot-help">Blank means all eligible coins</small></label><input id="botSymbols" placeholder="BTCUSDT, ETHUSDT, SOLUSDT">
       </div>
       <div class="bot-section">
-        <div class="bot-section-title"><span>03</span> Advanced Option</div>
-        <label>Advanced settings <select id="botAdvanced"><option value="false">OFF</option><option value="true">ON</option></select></label>
+        <div class="bot-section-title"><span>03</span> Protection & exits</div>
+        <div class="row2"><div><label>Standard trailing stop (%) <small class="bot-help">0 = off</small></label><input id="botTrail" type="number" min="0" max="5" step="0.1" value="0.8"></div><div></div></div>
+        <label>Advanced protection settings <select id="botAdvanced"><option value="false">OFF</option><option value="true">ON</option></select></label>
         <div id="botAdvancedFields" style="display:none">
         <div class="row2"><div><label>SL % override (0 = signal)</label><input id="botAdvSL" type="number" min="0" max="50" step="0.1" value="0"></div><div><label>TP1 % override (0 = signal)</label><input id="botAdvTP1" type="number" min="0" max="100" step="0.1" value="0"></div></div>
         <div class="row2"><div><label>TP2 % override (0 = signal)</label><input id="botAdvTP2" type="number" min="0" max="200" step="0.1" value="0"></div><div><label>Limit Entry Offset % (0 = market)</label><input id="botAdvOffset" type="number" min="0" max="20" step="0.1" value="0"></div></div>
@@ -3733,7 +3734,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <div class="row2"><div><label>Smart trailing mode</label><select id="botSmartTrailMode"><option value="off">OFF · use standard trailing</option><option value="atr">ATR adaptive</option><option value="supertrend">Supertrend line</option><option value="combined">ATR + Supertrend</option></select></div><div><label>Activation profit (%)</label><input id="botSmartTrailActivation" type="number" min="0.1" max="20" step="0.1" value="0.8"></div></div>
         <div class="row2"><div><label>ATR multiplier <small class="bot-help">Used in ATR / Combined modes</small></label><input id="botSmartTrailATR" type="number" min="0.5" max="6" step="0.1" value="2"></div><div><label>Indicator timeframe</label><select id="botSmartTrailTF"><option value="5m">5M</option><option value="15m" selected>15M</option><option value="1h">1H</option><option value="4h">4H</option></select></div></div>
         <small class="bot-help">Uses the last completed 15m candle. Stop only tightens; exchange-linked trades update native exchange SL and retain the last confirmed stop if an update fails. VPS monitoring must remain online for calculations.</small>
-        <div class="bot-section-title" style="margin-top:14px">DCA & Scaled Entry</div>
+        <div class="bot-section-title" style="margin-top:14px">DCA & scale management</div>
         <div class="row2"><div><label>Auto DCA / Scale</label><select id="botDcaEnabled"><option value="false">OFF</option><option value="true">ON</option></select></div><div><label>Entry gap (%)</label><input id="botDcaGap" type="number" min="0.1" max="20" step="0.1" value="1.5"></div></div>
         <div class="row2"><div><label>Maximum add orders</label><input id="botDcaMax" type="number" min="1" max="10" value="2"></div><div><label>Martingale multiplier</label><input id="botDcaMultiplier" type="number" min="1" max="5" step="0.1" value="1.5"></div></div>
         <div class="row2"><div><label>DCA reference</label><select id="botDcaReference"><option value="original" selected>Original first entry</option><option value="average">Current average entry</option><option value="last">Previous DCA fill</option></select></div><div><label>Smart catch-up</label><select id="botDcaSmart"><option value="true" selected>ON</option><option value="false">OFF</option></select></div></div>
@@ -3745,10 +3746,10 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         </div>
       </div>
       <div class="bot-section">
-        <div class="bot-section-title"><span>04</span> Position & limits</div>
+        <div class="bot-section-title"><span>04</span> Capital & trade limits</div>
         <div class="row2"><div><label>Position value (USDT)</label><input id="botAmount" type="number" min="5" max="1000000" step="any" value="50"></div><div><label>Max open bot trades</label><input id="botMaxOpen" type="number" min="1" max="100" value="2"></div></div>
         <div class="row2"><div><label>Max trades / coin / day</label><input id="botMaxSymbolDay" type="number" min="1" max="30" value="3"></div><div><label>Coin cooldown (minutes)</label><input id="botCooldown" type="number" min="0" max="1440" value="30"></div></div>
-        <div class="row2"><div><label>Daily loss limit (%)</label><input id="botDailyLoss" type="number" min="0" max="20" step="0.1" value="2"></div><div><label>Trailing stop (%) <small class="bot-help">0 = off</small></label><input id="botTrail" type="number" min="0" max="5" step="0.1" value="0.8"></div></div>
+        <div class="row2"><div><label>Daily loss limit (%)</label><input id="botDailyLoss" type="number" min="0" max="20" step="0.1" value="2"></div><div></div></div>
       </div>
       <div class="bot-safety"><label><input id="botOpposite" type="checkbox" checked> Exit if a strong opposite signal appears</label><small>Daily loss guard pauses new entries after the configured bot loss limit. Existing positions still follow their SL/TP and trailing rules.</small></div>
       <div class="bot-footer"><button class="btn good" onclick="saveBotSettings()">Save bot settings</button></div>
