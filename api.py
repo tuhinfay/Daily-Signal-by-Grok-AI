@@ -3851,7 +3851,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 </section>
 
 <section id="tab-movers" style="display:none">
-  <div class="mv-head"><div class="sec">Movers</div><div class="mv-controls"><button type="button" id="moversAdvancedAllBtn" class="mv-advanced-all" onclick="toggleMoversAdvancedAll()" aria-pressed="false" title="Load advanced data for all Movers">All coins</button><button type="button" id="moversAdvancedBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced()" aria-label="Toggle advanced Movers view" aria-pressed="false" title="Advanced View"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg></button></div></div>
+  <div class="mv-head"><div class="sec">Movers</div><div class="mv-controls"><button type="button" id="moversAdvancedBtn" class="mv-advanced-toggle" onclick="startMoversAdvanced(false)" title="Analyze only the top 20 gainers and top 20 losers">Top 20 Analysis</button><button type="button" id="moversAdvancedAllBtn" class="mv-advanced-all" onclick="startMoversAdvanced(true)" title="Analyze all Movers gradually">All Coins Analysis</button></div></div>
   <div class="sec">Top gainers</div><div class="mv" id="gainers"></div>
   <div class="sec">Top losers</div><div class="mv" id="losers"></div><div class="hint" id="moversAdvancedStatus" style="padding:0 12px 10px"></div><button type="button" id="moversLoadMoreBtn" class="mv-advanced-all" onclick="loadMoreMovers()" style="display:none;margin:0 12px 12px">Show 20 more coins</button>
 </section>
@@ -4600,8 +4600,8 @@ function syncLevelPct(kind,source){
 }
 async function clearTradeHistory(){if(!confirm('Delete closed/canceled trade history? Open positions will remain.'))return;const d=await(await fetch('/api/trades/history',{method:'DELETE'})).json();if(d.ok){toast(d.deleted+' history records cleared');loadTrades();}}
 async function requestMoversAdvanced(){
- const all=!!window._moversAdvancedAll,limit=all?1000:20;
- const offset=all?0:Math.max(0,Number(window._moversAdvancedOffset)||0);
+ if(!window._moversAdvancedRunning)return;
+ const all=!!window._moversAdvancedAll,limit=all?1000:20,offset=0;
  const status=document.getElementById('moversAdvancedStatus');
  try{
   const r=await fetch('/api/movers/advanced?limit='+limit+'&offset='+offset,{cache:'no-store'}),d=await r.json();
@@ -4616,40 +4616,31 @@ async function requestMoversAdvanced(){
   }
   if(status){
    if(d.rate_limited)status.textContent='Binance rate limit · retrying in '+(d.retry_after_seconds||60)+'s';
-   else status.textContent=(all?'All Movers':'Movers page '+(offset/20+1))+' · '+(d.ready||0)+' / '+(d.requested||0)+' ready · '+(d.coverage||0)+' cached'+(d.loading?' · loading in small batches':' · refreshes every 15m');
+   else status.textContent=(all?'All Movers':'Top 20 Gainers + Top 20 Losers')+' · '+(d.ready||0)+' / '+(d.requested||0)+' ready · '+(d.coverage||0)+' cached'+(d.loading?' · processing in small batches':' · complete');
   }
   if(advancedDataChanged)loadMovers();
   if(d.loading)setTimeout(pollMoversAdvanced,5000);
   else if(d.rate_limited)setTimeout(pollMoversAdvanced,Math.max(15000,(d.retry_after_seconds||60)*1000));
- }catch(e){if(status)status.textContent='Advanced data unavailable: '+(e.message||'request failed');}
+  else window._moversAdvancedRunning=false;
+ }catch(e){
+  window._moversAdvancedRunning=false;
+  if(status)status.textContent='Advanced data unavailable: '+(e.message||'request failed');
+ }
 }
 async function pollMoversAdvanced(){
- if(!window._moversAdvanced||document.hidden||document.getElementById('tab-movers')?.style.display==='none')return;
+ if(!window._moversAdvancedRunning)return;
  await requestMoversAdvanced();
 }
-async function toggleMoversAdvanced(){
- window._moversAdvanced=!window._moversAdvanced;
- const b=document.getElementById('moversAdvancedBtn');
- if(b){b.setAttribute('aria-pressed',String(!!window._moversAdvanced));b.title=window._moversAdvanced?'Hide advanced Movers view':'Show advanced Movers view';}
- const all=document.getElementById('moversAdvancedAllBtn');
- if(all){all.disabled=!window._moversAdvanced;all.style.opacity=window._moversAdvanced?'1':'.45';}
- loadMovers();
- if(!window._moversAdvanced){const status=document.getElementById('moversAdvancedStatus');if(status)status.textContent='';return;}
- window._moversAdvancedAll=false;window._moversAdvancedOffset=0;window._moversDisplayCount=20;
- if(all){all.setAttribute('aria-pressed','false');all.textContent='All coins';}
+async function startMoversAdvanced(all){
+ window._moversAdvanced=true;
+ window._moversAdvancedAll=!!all;
+ window._moversAdvancedRunning=true;
  const status=document.getElementById('moversAdvancedStatus');
- if(status)status.textContent='Loading Top 20 Gainers + Top 20 Losers…';
- await requestMoversAdvanced();
-}
-async function toggleMoversAdvancedAll(){
- if(!window._moversAdvanced){window._moversAdvanced=true;const b=document.getElementById('moversAdvancedBtn');if(b){b.setAttribute('aria-pressed','true');b.title='Hide advanced Movers view';}}
- window._moversAdvancedAll=!window._moversAdvancedAll;
- window._moversAdvancedOffset=0;window._moversDisplayCount=20;
- const all=document.getElementById('moversAdvancedAllBtn');
- if(all){all.setAttribute('aria-pressed',String(!!window._moversAdvancedAll));all.textContent=window._moversAdvancedAll?'Top 20':'All coins';all.disabled=false;all.style.opacity='1';}
+ const top=document.getElementById('moversAdvancedBtn'),every=document.getElementById('moversAdvancedAllBtn');
+ if(top)top.setAttribute('aria-pressed',String(!all));
+ if(every)every.setAttribute('aria-pressed',String(!!all));
+ if(status)status.textContent=all?'Starting all Movers analysis in small batches…':'Starting Top 20 Gainers + Top 20 Losers analysis…';
  loadMovers();
- const status=document.getElementById('moversAdvancedStatus');
- if(status)status.textContent=window._moversAdvancedAll?'Loading all Movers gradually…':'Loading Top 20 Gainers + Top 20 Losers…';
  await requestMoversAdvanced();
 }
 
@@ -4659,22 +4650,19 @@ function mvPrice(x){const n=Number(x.price);if(!Number.isFinite(n)||n<=0)return 
 function mvWords(value){return value||'No data';}
 function mvPriceValue(v){const n=Number(v);if(v===null||v===undefined||!Number.isFinite(n)||n<=0)return '—';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
 function mvPlan(a){const side=a.plan_side||'WAIT';if(side==='WAIT')return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong>WAIT</strong><small>'+mvWords(a.plan_reason||'Wait for confirmation')+'</small></div>';return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong class="'+(side==='LONG'?'up':'dn')+'">'+side+'</strong><small>Entry zone: '+mvPriceValue(a.plan_entry_low)+' – '+mvPriceValue(a.plan_entry_high)+'</small><small>Stop: '+mvPriceValue(a.plan_stop)+' · Target 1: '+mvPriceValue(a.plan_target_1)+' · Target 2: '+mvPriceValue(a.plan_target_2)+'</small><small>'+mvWords(a.plan_reason)+'</small></div>'; }
-function loadMoreMovers(){window._moversDisplayCount=(Number(window._moversDisplayCount)||20)+20;if(window._moversAdvanced&&!window._moversAdvancedAll){window._moversAdvancedOffset=window._moversDisplayCount-20;requestMoversAdvanced();}else loadMovers();}
+function loadMoreMovers(){loadMovers();}
 function loadMovers(){
  const tab=document.getElementById('tab-movers');if(tab&&tab.style.display==='none')return;
  const m=window._movers||{gainers:[],losers:[]},advanced=!!window._moversAdvanced,data=window._moversAdvancedData||{};
  const gainScroll=gainers.scrollLeft,lossScroll=losers.scrollLeft;
- const displayCount=advanced?(Number(window._moversDisplayCount)||20):5;
- const mk=(arr,up)=>(advanced?arr.slice(0,displayCount):arr.slice(0,5)).map(x=>{
-  const a=data[x.symbol]||{};
+ const mk=(arr,up)=>arr.map(x=>{
+  const a=data[x.symbol]||{},hasAnalysis=advanced&&Object.prototype.hasOwnProperty.call(data,x.symbol);
   const cell=(label,value)=>'<span class="mv-cell"><small>'+label+'</small><b>'+value+'</b></span>';
-  return `<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${advanced?`<div class="mv-advanced">${cell('Price',mvPrice(x))}${cell('24H Volume',mvCompact(x.volume))}<div class="mv-horizons">${['1','2','3','4','7'].map(n=>cell(n+'D',mvFmt(a[n+'d_pct'],'%'))).join('')}</div>${cell('7D High / Low',mvFmt(a.high_7d)+' / '+mvFmt(a.low_7d))}${cell('20D Range / Position',mvFmt(a.range_20d_pct,'%')+' · '+mvFmt(a.range_position_pct,'%'))}${cell('ATR / RSI',mvFmt(a.atr14_pct,'%')+' / '+mvFmt(a.rsi14))}${cell('Momentum',mvWords(a.momentum))}${cell('Reversal Clue',mvWords(a.reversal))}${cell('7D Range Status',mvWords(a.range_status||'Waiting for data'))}${mvPlan(a)}</div>`:''}</div>`;
+  return `<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${hasAnalysis?`<div class="mv-advanced">${cell('Price',mvPrice(x))}${cell('24H Volume',mvCompact(x.volume))}<div class="mv-horizons">${['1','2','3','4','7'].map(n=>cell(n+'D',mvFmt(a[n+'d_pct'],'%')).join('')}</div>${cell('7D High / Low',mvFmt(a.high_7d)+' / '+mvFmt(a.low_7d))}${cell('20D Range / Position',mvFmt(a.range_20d_pct,'%')+' · '+mvFmt(a.range_position_pct,'%'))}${cell('ATR / RSI',mvFmt(a.atr14_pct,'%')+' / '+mvFmt(a.rsi14))}${cell('Momentum',mvWords(a.momentum))}${cell('Reversal Clue',mvWords(a.reversal))}${cell('7D Range Status',mvWords(a.range_status||'Waiting for data'))}${mvPlan(a)}</div>`:''}</div>`;
  }).join('')||'<div class="empty">Waiting for scan…</div>';
  gainers.innerHTML=mk(m.gainers||[],true);losers.innerHTML=mk(m.losers||[],false);
  gainers.scrollLeft=gainScroll;losers.scrollLeft=lossScroll;
- const more=document.getElementById('moversLoadMoreBtn');
- const total=Math.max((m.gainers||[]).length,(m.losers||[]).length);
- if(more){more.style.display=advanced&&displayCount<total?'inline-flex':'none';more.textContent='Show next '+Math.min(20,total-displayCount)+' coins';}
+ const more=document.getElementById('moversLoadMoreBtn');if(more)more.style.display='none';
 }
 
 async function clearAllAccountData(){
@@ -4692,7 +4680,7 @@ async function loadAccount(){const a=await(await fetch('/api/account')).json();s
 async function adjustFunds(action){const input=document.getElementById('fundAmount'),amount=Number(input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}const label=action==='add'?'Add':'Remove';if(!confirm(label+' $'+fmt(amount)+' USDT '+(action==='add'?'to':'from')+' paper account?'))return;try{const r=await fetch('/api/account/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Balance adjustment failed');return;}setAcc(d.account);const account=await(await fetch('/api/account')).json();renderStats(account.stats,accStats);input.value='';toast(label+'ed $'+fmt(amount)+' USDT');loadTrades();}catch(e){toast('Balance adjustment failed: '+(e.message||'network error'));}}
 async function checkAlerts(){try{const d=await(await fetch('/api/alerts')).json();if(d.count>0){const msg=d.alerts.map(t=>`${t.hit} ${t.symbol} ${t.pnl_pct||0}%`).join(' · ');alertBar.textContent='ALERT · '+msg;alertBar.style.display='block';d.alerts.forEach(t=>{const key=t.id+t.hit;if(!spokenAlerts.has(key)){spokenAlerts.add(key);speak(`${t.symbol.replace('USDT','')} ${t.hit} hit. PnL ${t.pnl_pct} percent`);beep(4);}});}else alertBar.style.display='none';}catch(e){}}
 loadBotSettings();
-setInterval(()=>{if(!document.hidden&&window._moversAdvanced&&document.getElementById('tab-movers')?.style.display!=='none')requestMoversAdvanced();},900000);
+// Movers Advanced runs only after an explicit Top 20 or All Coins button click.
 setInterval(refreshAutoTradeExecutionInfo,20000);
 loadSignals();
 setInterval(()=>{if(!pinManual)loadSignals();},20000);
