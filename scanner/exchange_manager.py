@@ -187,6 +187,7 @@ def _position_summary(positions: Any) -> list[Dict[str, Any]]:
             contracts = 0.0
         if not contracts:
             continue
+        info = item.get("info") or {}
         rows.append({
             "symbol": str(item.get("symbol") or ""),
             "side": str(item.get("side") or "").upper(),
@@ -197,6 +198,11 @@ def _position_summary(positions: Any) -> list[Dict[str, Any]]:
             "position_value_usdt": abs(float(item.get("notional"))) if item.get("notional") not in (None, "") else None,
             "leverage": item.get("leverage"),
             "liquidation_price": item.get("liquidationPrice"),
+            "initial_margin": item.get("initialMargin") or item.get("initialMarginValue"),
+            "maintenance_margin": item.get("maintenanceMargin"),
+            "margin_mode": item.get("marginMode") or info.get("tradeMode") or info.get("marginMode"),
+            "stop_loss": item.get("stopLossPrice") or info.get("stopLoss") or info.get("stopLossPrice"),
+            "take_profit": item.get("takeProfitPrice") or info.get("takeProfit") or info.get("takeProfitPrice"),
         })
     return rows[:20]
 
@@ -206,14 +212,19 @@ def _order_summary(orders: Any) -> list[Dict[str, Any]]:
     for item in orders or []:
         if not isinstance(item, dict):
             continue
+        info = item.get("info") or {}
         rows.append({
             "id": str(item.get("id") or ""),
             "symbol": str(item.get("symbol") or ""),
             "side": str(item.get("side") or "").upper(),
             "type": str(item.get("type") or "").upper(),
             "price": item.get("price"),
+            "trigger_price": item.get("triggerPrice") or item.get("stopPrice") or info.get("triggerPrice") or info.get("stopPrice"),
             "amount": item.get("amount"),
             "filled": item.get("filled"),
+            "remaining": item.get("remaining"),
+            "average": item.get("average"),
+            "reduce_only": bool(item.get("reduceOnly") or info.get("reduceOnly")),
             "status": str(item.get("status") or "").upper(),
             "timestamp": item.get("timestamp"),
         })
