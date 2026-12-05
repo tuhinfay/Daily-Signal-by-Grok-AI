@@ -4635,6 +4635,7 @@ async function startMoversAdvanced(all){
  window._moversAdvanced=true;
  window._moversAdvancedAll=!!all;
  window._moversAdvancedRunning=true;
+ window._moversAdvancedData={};
  const status=document.getElementById('moversAdvancedStatus');
  const top=document.getElementById('moversAdvancedBtn'),every=document.getElementById('moversAdvancedAllBtn');
  if(top)top.setAttribute('aria-pressed',String(!all));
