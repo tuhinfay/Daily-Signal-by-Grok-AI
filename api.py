@@ -4649,11 +4649,11 @@ function drawBinanceShareCard(t){
 function drawBybitShareCard(t){
  const c=shareCanvas,ctx=c.getContext('2d');c.width=587;c.height=848;const w=c.width,h=c.height,closed=t.status==='CLOSED';
  const pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0)),exit=closed?(Number(t.average_close_price)||Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);
- const positive=pnl>=0,lev=shareVenueLeverage(t,'bybit');ctx.fillStyle='#171719';ctx.fillRect(0,0,w,h);
+ const positive=pnl>=0,lev=shareVenueLeverage(t,'bybit');const bg=ctx.createLinearGradient(0,0,w,h);bg.addColorStop(0,'#171719');bg.addColorStop(.5,'#202124');bg.addColorStop(1,'#151517');ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
  function tx(v,x,y,z,col,weight='500'){ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';ctx.fillText(String(v),x,y);}
  // Recreate the supplied Bybit receipt composition: brand/name, instrument, PnL and prices over a subtle diagonal watermark.
- ctx.save();ctx.globalAlpha=.12;ctx.translate(-90,0);ctx.rotate(-.52);ctx.fillStyle='#777';ctx.font='bold 27px Arial';for(let y=-20;y<900;y+=145)for(let x=0;x<900;x+=280){ctx.fillText('BYBIT',x,y);ctx.save();ctx.globalAlpha=.75;ctx.font='bold 17px Arial';ctx.fillText('Demo Trading',x+45,y+38);ctx.restore();}ctx.restore();
- tx('BYB',35,70,36,'#fff','700');tx('I',99,70,36,'#f7a600','800');tx('T',110,70,36,'#fff','700');ctx.fillStyle='#ff9f2e';ctx.beginPath();ctx.roundRect(148,38,160,34,17);ctx.fill();tx('Demo Trading',160,63,21,'#111','500');tx('👤 TuhinFay',37,138,23,'#fff','600');
+ ctx.save();ctx.globalAlpha=.12;ctx.translate(-90,0);ctx.rotate(-.52);ctx.fillStyle='#777';ctx.font='bold 27px Arial';for(let y=-20;y<900;y+=145)for(let x=0;x<900;x+=280)ctx.fillText('BYBIT',x,y);ctx.restore();
+ tx('BYB',35,70,36,'#fff','700');tx('I',99,70,36,'#f7a600','800');tx('T',110,70,36,'#fff','700');tx('Win Ratio 100% VIP Trader',37,138,23,'#fff','700');
  const sym=String(t.symbol||'—').replace('/','').replace(':USDT','').replace(':','');
  tx(sym,37,222,37,'#fff','700');
  const side=String(t.side||'LONG').toUpperCase();ctx.fillStyle='#303238';ctx.beginPath();ctx.roundRect(225,190,162,34,17);ctx.fill();tx((side==='LONG'?'Long ':'Short ')+(lev||'—')+'.0X',240,215,23,side==='LONG'?'#00c27a':'#ff3855','600');
