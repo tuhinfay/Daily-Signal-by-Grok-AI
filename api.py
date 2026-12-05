@@ -4659,7 +4659,7 @@ function loadMovers(){
  const tab=document.getElementById('tab-movers');if(tab&&tab.style.display==='none')return;
  const m=window._movers||{gainers:[],losers:[]},advanced=!!window._moversAdvanced,data=window._moversAdvancedData||{};
  const gainScroll=gainers.scrollLeft,lossScroll=losers.scrollLeft;
- const displayCount=advanced?(window._moversAdvancedAll?(Number(window._moversDisplayCount)||20):20):5;
+ const displayCount=advanced?(Number(window._moversDisplayCount)||20):5;
  const mk=(arr,up)=>(advanced?arr.slice(0,displayCount):arr.slice(0,5)).map(x=>{
   const a=data[x.symbol]||{};
   const cell=(label,value)=>'<span class="mv-cell"><small>'+label+'</small><b>'+value+'</b></span>';
