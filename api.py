@@ -4467,14 +4467,53 @@ async function saveManage(){const id=manageTradeId.value;let body={};if(manageLe
 async function editLevels(id,sl,tp1,tp2){const t=(window._tradeCache||{})[String(id)]||{};manageTradeId.value=id;manageTitle.textContent='Stop Loss / Take Profit';manageTrailFields.style.display='none';manageLevelsFields.style.display='block';window._manageEntry=Number(t.entry)||0;window._manageSide=String(t.side||'LONG').toUpperCase();manageSL.value=sl;manageTP1.value=tp1;manageTP2.value=tp2||'';syncLevelPct('sl','price');syncLevelPct('tp','price');syncLevelPct('tp2','price');window._manageOriginalLevels={sl:Number(sl),tp1:Number(tp1),tp2:Number(tp2)||0};manageBg.style.display='flex';}
 function syncLevelPct(kind,source){const isSL=kind==='sl',isTP2=kind==='tp2',priceEl=isSL?manageSL:(isTP2?manageTP2:manageTP1),pctEl=isSL?manageSLPct:(isTP2?manageTP2Pct:manageTP1Pct),entry=Number(window._manageEntry)||0,side=window._manageSide||'LONG';if(!(entry>0))return;if(source==='price'){const p=Number(priceEl.value);if(!(p>0))return;const pct=side==='LONG'?(isSL?(entry-p)/entry*100:(p-entry)/entry*100):(isSL?(p-entry)/entry*100:(entry-p)/entry*100);pctEl.value=Number.isFinite(pct)?Math.max(0,pct).toFixed(3):'';}else{const pct=Number(pctEl.value);if(!(pct>=0))return;const f=pct/100,p=side==='LONG'?(isSL?entry*(1-f):entry*(1+f)):(isSL?entry*(1+f):entry*(1-f));priceEl.value=p>0?Number(p.toPrecision(10)):'';}}
 async function clearTradeHistory(){if(!confirm('Delete closed/canceled trade history? Open positions will remain.'))return;const d=await(await fetch('/api/trades/history',{method:'DELETE'})).json();if(d.ok){toast(d.deleted+' history records cleared');loadTrades();}}
-async function toggleMoversAdvanced(){window._moversAdvanced=!window._moversAdvanced;const b=document.getElementById('moversAdvancedBtn');if(b){b.setAttribute('aria-pressed',String(!!window._moversAdvanced));b.title=window._moversAdvanced?'Hide advanced Movers view':'Show advanced Movers view';}loadMovers();if(!window._moversAdvanced)return;const status=document.getElementById('moversAdvancedStatus');if(status)status.textContent='Loading historical daily data…';try{const r=await fetch('/api/movers/advanced'),d=await r.json();if(d.data)window._moversAdvancedData=d.data;if(!d.ok&&!d.loading)throw new Error(d.error||'Historical data unavailable');if(status)status.textContent=d.loading?'Historical scan is still running…':('Historical coverage '+(d.coverage||0)+' coins · '+(d.errors||0)+' unavailable · cached 15m');loadMovers();}catch(e){if(status)status.textContent='Advanced data unavailable: '+(e.message||'request failed');}}
+async function pollMoversAdvanced(){
+ if(!window._moversAdvanced||document.hidden||document.getElementById('tab-movers')?.style.display==='none')return;
+ const status=document.getElementById('moversAdvancedStatus');
+ try{
+  const r=await fetch('/api/movers/advanced?limit=5',{cache:'no-store'}),d=await r.json();
+  if(d.data)window._moversAdvancedData=d.data;
+  if(status)status.textContent=d.loading?'Updating visible Top 5 Gainers + Top 5 Losers…':('Top 5 Gainers + Top 5 Losers · '+(d.coverage||0)+' cached · refreshes every 15m');
+  loadMovers();
+  if(d.loading)setTimeout(pollMoversAdvanced,2500);
+ }catch(e){if(status)status.textContent='Advanced data unavailable: '+(e.message||'request failed');}
+}
+async function toggleMoversAdvanced(){
+ window._moversAdvanced=!window._moversAdvanced;
+ const b=document.getElementById('moversAdvancedBtn');
+ if(b){b.setAttribute('aria-pressed',String(!!window._moversAdvanced));b.title=window._moversAdvanced?'Hide advanced Movers view':'Show advanced Movers view';}
+ loadMovers();
+ if(!window._moversAdvanced)return;
+ const status=document.getElementById('moversAdvancedStatus');
+ if(status)status.textContent='Loading visible Top 5 Gainers + Top 5 Losers…';
+ try{
+  const r=await fetch('/api/movers/advanced?limit=5',{cache:'no-store'}),d=await r.json();
+  if(d.data)window._moversAdvancedData=d.data;
+  if(!d.ok&&!d.loading)throw new Error(d.error||'Historical data unavailable');
+  if(status)status.textContent=d.loading?'Loading historical data in background…':('Top 5 Gainers + Top 5 Losers · '+(d.coverage||0)+' cached · refreshes every 15m');
+  loadMovers();
+  if(d.loading)setTimeout(pollMoversAdvanced,2500);
+ }catch(e){if(status)status.textContent='Advanced data unavailable: '+(e.message||'request failed');}
+}
 function mvFmt(v,suffix=''){return v===null||v===undefined||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString('en-US',{maximumFractionDigits:2})+suffix;}
 function mvCompact(v){if(v===null||v===undefined||!Number.isFinite(Number(v)))return '—';const n=Number(v),a=Math.abs(n);return a>=1e9?(n/1e9).toFixed(2).replace(/\.?0+$/,'')+'B':a>=1e6?(n/1e6).toFixed(2).replace(/\.?0+$/,'')+'M':a>=1e3?(n/1e3).toFixed(2).replace(/\.?0+$/,'')+'K':n.toFixed(0);}
 function mvPrice(x){const n=Number(x.price);if(!Number.isFinite(n)||n<=0)return '—';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
 function mvWords(value){return value||'No data';}
 function mvPriceValue(v){const n=Number(v);if(v===null||v===undefined||!Number.isFinite(n)||n<=0)return '—';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
 function mvPlan(a){const side=a.plan_side||'WAIT';if(side==='WAIT')return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong>WAIT</strong><small>'+mvWords(a.plan_reason||'Wait for confirmation')+'</small></div>';return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong class="'+(side==='LONG'?'up':'dn')+'">'+side+'</strong><small>Entry zone: '+mvPriceValue(a.plan_entry_low)+' – '+mvPriceValue(a.plan_entry_high)+'</small><small>Stop: '+mvPriceValue(a.plan_stop)+' · Target 1: '+mvPriceValue(a.plan_target_1)+' · Target 2: '+mvPriceValue(a.plan_target_2)+'</small><small>'+mvWords(a.plan_reason)+'</small></div>'; }
-function loadMovers(){const tab=document.getElementById('tab-movers');if(tab&&tab.style.display==='none')return;const m=window._movers||{gainers:[],losers:[]},advanced=!!window._moversAdvanced,data=window._moversAdvancedData||{};const mk=(arr,up)=>arr.map(x=>{const a=data[x.symbol]||{};const cell=(label,value)=>'<span class="mv-cell"><small>'+label+'</small><b>'+value+'</b></span>';return `<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${advanced?`<div class="mv-advanced">${cell('Price',mvPrice(x))}${cell('24H Volume',mvCompact(x.volume))}<div class="mv-horizons">${['1','2','3','4','7'].map(n=>cell(n+'D',mvFmt(a[n+'d_pct'],'%'))).join('')}</div>${cell('7D High / Low',mvFmt(a.high_7d)+' / '+mvFmt(a.low_7d))}${cell('20D Range / Position',mvFmt(a.range_20d_pct,'%')+' · '+mvFmt(a.range_position_pct,'%'))}${cell('ATR / RSI',mvFmt(a.atr14_pct,'%')+' / '+mvFmt(a.rsi14))}${cell('Momentum',mvWords(a.momentum))}${cell('Reversal Clue',mvWords(a.reversal))}${cell('7D Range Status',mvWords(a.range_status||'Waiting for data'))}${mvPlan(a)}</div>`:''}</div>`}).join('')||'<div class="empty">Waiting for scan…</div>';gainers.innerHTML=mk(m.gainers||[],1);losers.innerHTML=mk(m.losers||[],0);}
+function loadMovers(){
+ const tab=document.getElementById('tab-movers');if(tab&&tab.style.display==='none')return;
+ const m=window._movers||{gainers:[],losers:[]},advanced=!!window._moversAdvanced,data=window._moversAdvancedData||{};
+ const gainScroll=gainers.scrollLeft,lossScroll=losers.scrollLeft;
+ const mk=(arr,up)=>(advanced?arr.slice(0,5):arr).map(x=>{
+  const a=data[x.symbol]||{};
+  const cell=(label,value)=>'<span class="mv-cell"><small>'+label+'</small><b>'+value+'</b></span>';
+  return `<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${advanced?`<div class="mv-advanced">${cell('Price',mvPrice(x))}${cell('24H Volume',mvCompact(x.volume))}<div class="mv-horizons">${['1','2','3','4','7'].map(n=>cell(n+'D',mvFmt(a[n+'d_pct'],'%')).join('')}</div>${cell('7D High / Low',mvFmt(a.high_7d)+' / '+mvFmt(a.low_7d))}${cell('20D Range / Position',mvFmt(a.range_20d_pct,'%')+' · '+mvFmt(a.range_position_pct,'%'))}${cell('ATR / RSI',mvFmt(a.atr14_pct,'%')+' / '+mvFmt(a.rsi14))}${cell('Momentum',mvWords(a.momentum))}${cell('Reversal Clue',mvWords(a.reversal))}${cell('7D Range Status',mvWords(a.range_status||'Waiting for data'))}${mvPlan(a)}</div>`:''}</div>`;
+ }).join('')||'<div class="empty">Waiting for scan…</div>';
+ gainers.innerHTML=mk(m.gainers||[],true);losers.innerHTML=mk(m.losers||[],false);
+ gainers.scrollLeft=gainScroll;losers.scrollLeft=lossScroll;
+}
+
 async function clearAllAccountData(){
   const password=prompt('Enter account password to clear all trade history and reset the paper account:');
   if(password===null)return;
@@ -4490,6 +4529,7 @@ async function loadAccount(){const a=await(await fetch('/api/account')).json();s
 async function adjustFunds(action){const input=document.getElementById('fundAmount'),amount=Number(input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}const label=action==='add'?'Add':'Remove';if(!confirm(label+' $'+fmt(amount)+' USDT '+(action==='add'?'to':'from')+' paper account?'))return;try{const r=await fetch('/api/account/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Balance adjustment failed');return;}setAcc(d.account);const account=await(await fetch('/api/account')).json();renderStats(account.stats,accStats);input.value='';toast(label+'ed $'+fmt(amount)+' USDT');loadTrades();}catch(e){toast('Balance adjustment failed: '+(e.message||'network error'));}}
 async function checkAlerts(){try{const d=await(await fetch('/api/alerts')).json();if(d.count>0){const msg=d.alerts.map(t=>`${t.hit} ${t.symbol} ${t.pnl_pct||0}%`).join(' · ');alertBar.textContent='ALERT · '+msg;alertBar.style.display='block';d.alerts.forEach(t=>{const key=t.id+t.hit;if(!spokenAlerts.has(key)){spokenAlerts.add(key);speak(`${t.symbol.replace('USDT','')} ${t.hit} hit. PnL ${t.pnl_pct} percent`);beep(4);}});}else alertBar.style.display='none';}catch(e){}}
 loadBotSettings();
+setInterval(()=>{if(!document.hidden&&window._moversAdvanced&&document.getElementById('tab-movers')?.style.display!=='none'){fetch('/api/movers/advanced?force=true&limit=5',{cache:'no-store'}).then(r=>r.json()).then(d=>{if(d.data)window._moversAdvancedData=d.data;if(d.loading)setTimeout(pollMoversAdvanced,2500);else{loadMovers();const s=document.getElementById('moversAdvancedStatus');if(s)s.textContent='Top 5 Gainers + Top 5 Losers · refreshed';}}).catch(()=>{});}},900000);
 setInterval(refreshAutoTradeExecutionInfo,20000);
 loadSignals();
 setInterval(()=>{if(!pinManual)loadSignals();},20000);
