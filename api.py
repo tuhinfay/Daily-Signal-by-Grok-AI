@@ -2466,32 +2466,19 @@ async def api_signals(style: str = Query("all")):
     }
 
 
-@app.get("/api/movers/advanced")
-def api_movers_advanced(force: bool = Query(False)):
-    """Fetch historical daily candles only when the user opens Movers Advanced View."""
-    now = time_mod.time()
-    cached = _movers_advanced_cache
-    if not force and cached.get("data") and now - float(cached.get("updated_at") or 0) < 900:
-        return {"ok": True, "cached": True, "updated_at": cached.get("updated_at"),
-                "coverage": len(cached["data"]), "errors": cached.get("errors", 0),
-                "data": cached["data"]}
-    if not _movers_advanced_lock.acquire(blocking=False):
-        return {"ok": bool(cached.get("data")), "loading": True, "cached": True,
-                "coverage": len(cached.get("data") or {}), "data": cached.get("data") or {}}
+def _movers_advanced_worker(symbols):
+    """Fetch a small visible Movers batch in the background; never block the page request."""
+    result = dict(_movers_advanced_cache.get("data") or {})
+    errors = 0
     try:
-        rows = list(_cache.get("gainers") or []) + list(_cache.get("losers") or [])
-        symbols = list(dict.fromkeys(str(row.get("symbol") or "").upper() for row in rows if row.get("symbol")))
-        if not symbols:
-            return {"ok": False, "error": "Movers data is not ready yet", "data": {}}
         client = BinanceClient(futures=True)
-        result, errors = {}, 0
+        rows = list(_cache.get("gainers") or []) + list(_cache.get("losers") or [])
         for symbol in symbols:
             if client.rate_limited:
-                errors += len(symbols) - len(result)
+                errors += max(0, len(symbols) - len([key for key in result if key in symbols]))
                 break
             try:
                 raw = client.exchange.fetch_ohlcv(client._ccxt_symbol(symbol), timeframe="1d", limit=22) or []
-                # Binance returns the still-forming final candle; only completed BD 06:00-boundary candles count.
                 completed = raw[:-1] if len(raw) > 1 else []
                 current = next((float(row.get("price") or 0) for row in rows if row.get("symbol") == symbol), 0)
                 if current <= 0 and completed:
@@ -2501,12 +2488,44 @@ def api_movers_advanced(force: bool = Query(False)):
                 errors += 1
                 client._mark_rate_limit(exc)
                 result[symbol] = {"available": False, "reason": "Historical data unavailable"}
-        _movers_advanced_cache.update({"data": result, "updated_at": time_mod.time(),
-                                       "symbols": len(symbols), "errors": errors})
-        return {"ok": True, "cached": False, "updated_at": _movers_advanced_cache["updated_at"],
-                "coverage": len(result), "errors": errors, "data": result}
+        _movers_advanced_cache.update({
+            "data": result, "updated_at": time_mod.time(),
+            "symbols": len(symbols), "errors": errors,
+        })
+    except Exception as exc:
+        print(f"[movers-advanced] background batch failed: {exc}")
+        _movers_advanced_cache["errors"] = int(_movers_advanced_cache.get("errors") or 0) + 1
     finally:
         _movers_advanced_lock.release()
+
+
+@app.get("/api/movers/advanced")
+def api_movers_advanced(force: bool = Query(False), limit: int = Query(5, ge=1, le=10)):
+    """Return cached data immediately and refresh only the first N visible gainers/losers."""
+    now = time_mod.time()
+    cached = _movers_advanced_cache
+    rows = list(_cache.get("gainers") or [])[:limit] + list(_cache.get("losers") or [])[:limit]
+    symbols = list(dict.fromkeys(str(row.get("symbol") or "").upper() for row in rows if row.get("symbol")))
+    if not force and cached.get("data") and now - float(cached.get("updated_at") or 0) < 900:
+        return {"ok": True, "cached": True, "updated_at": cached.get("updated_at"),
+                "coverage": len(cached["data"]), "errors": cached.get("errors", 0),
+                "data": cached["data"]}
+    if not symbols:
+        return {"ok": bool(cached.get("data")), "loading": False,
+                "error": "Movers data is not ready yet", "data": cached.get("data") or {}}
+    if not _movers_advanced_lock.acquire(blocking=False):
+        return {"ok": bool(cached.get("data")), "loading": True, "cached": True,
+                "coverage": len(cached.get("data") or {}), "data": cached.get("data") or {}}
+    try:
+        worker = threading.Thread(target=_movers_advanced_worker, args=(symbols,),
+                                  name="movers-advanced-refresh", daemon=True)
+        worker.start()
+    except Exception:
+        _movers_advanced_lock.release()
+        raise
+    return {"ok": True, "loading": True, "cached": bool(cached.get("data")),
+            "coverage": len(cached.get("data") or {}), "data": cached.get("data") or {}}
+
 
 
 @app.get("/api/auto-trade")
