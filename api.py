@@ -4642,9 +4642,9 @@ function drawBinanceShareCard(t){
  tx('Entry Price',68,940,38,'#888','400');tx(closed?'Average Close Price':'Current Price',550,940,38,'#888','400');
  tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),68,1005,47,'#fff','500');tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),550,1005,47,'#fff','500');
  rule(1155);
- // Binance brand mark: precise diamond geometry in the official yellow brand color.
+ // Binance brand mark: use the standard five-diamond brand path on a 24x24 grid.
  ctx.save();ctx.translate(72,1228);ctx.scale(2.35,2.35);ctx.fillStyle='#F0B90B';
- const bp=new Path2D('M16.624 4.62 12 0 7.376 4.62 12 9.243z M3.262 7.358 0 10.62 3.262 13.882 6.524 10.62z M20.738 7.358 17.476 10.62 20.738 13.882 24 10.62z M12 11.38 8.738 14.642 12 17.904 15.262 14.642z M7.376 16.62 12 21.243 16.624 16.62 13.362 13.358 12 14.72 10.638 13.358z');
+ const bp=new Path2D('m7.068 12l-2.03 2.03L3.003 12l2.03-2.03zm4.935-4.935l3.482 3.483l2.03-2.03L12.003 3L6.485 8.518l2.03 2.03zm6.964 2.905L16.937 12l2.03 2.03l2.03-2.03zm-6.964 6.965L8.52 13.452l-2.03 2.03L12.003 21l5.512-5.518l-2.03-2.03zm0-2.905l2.03-2.03l-2.03-2.03L9.967 12z');
  ctx.fill(bp);ctx.restore();
  tx('BINANCE',132,1265,40,'#F0B90B','700');tx('FUTURES',132,1320,43,'#fff','500');
  tx('Referral Code 1010539895',132,1400,35,'#fff','400');
