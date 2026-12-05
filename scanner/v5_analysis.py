@@ -30,6 +30,14 @@ def _frame_row(data, timeframe):
         return {}
 
 
+def _supertrend_alignment(four_h: Dict, fifteen: Dict, side: str) -> float:
+    """Average directional Supertrend agreement across 4H structure and 15M entry."""
+    expected = 1 if str(side).upper() == "LONG" else -1
+    directions = (_num(four_h, "supertrend_direction"), _num(fifteen, "supertrend_direction"))
+    # Missing timeframe evidence earns no credit; it is never assumed neutral/aligned.
+    return sum(1.0 for value in directions if value is not None and (1 if value > 0 else -1 if value < 0 else 0) == expected) / 2.0
+
+
 
 def validate_v5_frames(data: Dict) -> bool:
     """Require all V5 timeframes to be recent timestamped frames from the closed-candle client."""
@@ -93,6 +101,7 @@ def build_v5_evidence(data: Dict, side: str, bias_1d: str, bias_4h: str,
     rr_quality = min(1.0, max(0.0, rr_value / 2.5))
     volatility_quality = 1.0 if atr_pct is not None and 0 < atr_pct <= 3.0 else 0.5 if atr_pct is not None and atr_pct <= 5.0 else 0.0
     entry_risk = 0.7 * rr_quality + 0.3 * volatility_quality
+    supertrend_score = _supertrend_alignment(four_h, fifteen, direction)
 
     return {
         "market_regime": regime_score,
@@ -101,6 +110,7 @@ def build_v5_evidence(data: Dict, side: str, bias_1d: str, bias_4h: str,
         "momentum": momentum_score,
         "volume_futures": volume_score,
         "entry_risk": entry_risk,
+        "supertrend_alignment": supertrend_score,
         "price_change_1h_pct": price_change_1h_pct,
         "structure_detail": structure_data,
         "regime_detail": regime,
