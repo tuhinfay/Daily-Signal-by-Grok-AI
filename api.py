@@ -4229,6 +4229,7 @@ function updateOrderPreview(){
 }
 function tv(sym){return 'BINANCE:'+String(sym).replace('/','').replace(':USDT','')+'.P';}
 function openSignalChart(event,sym){if(Date.now()<(window._suppressSignalChartClickUntil||0))return;const symbol=tv(sym);window.open('https://www.tradingview.com/chart/?symbol='+encodeURIComponent(symbol),'_blank','noopener');}
+function toggleChart(id,sym){const symbol=tv(sym);window.open('https://www.tradingview.com/chart/?symbol='+encodeURIComponent(symbol),'_blank','noopener');}
 function startSignalCopy(event,sym,side){if(event.button!==undefined&&event.button!==0)return;clearTimeout(window._signalCopyTimer);window._signalCopyTimer=setTimeout(()=>{const sig=(window._signalCache||{})[String(sym)+'|'+String(side)];if(!sig)return;window._suppressSignalChartClickUntil=Date.now()+1200;copyPublicSignal(sig);},1200);}
 function cancelSignalCopy(){clearTimeout(window._signalCopyTimer);}
 async function copyPublicSignal(s){
