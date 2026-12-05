@@ -2,6 +2,7 @@
 import unittest
 import pandas as pd
 from scanner.v5_analysis import apply_futures_evidence, finalize_v5, validate_v5_frames, reward_risk_at_price, qualify_v5_signal, _supertrend_alignment
+from scanner.data_validator import has_consistent_intervals
 
 
 class V5AnalysisTests(unittest.TestCase):
@@ -68,6 +69,16 @@ class V5AnalysisTests(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertEqual(reason, "SPREAD_TOO_WIDE")
+
+    def test_recent_candle_window_rejects_gaps_duplicates_and_unsorted_rows(self):
+        now = pd.Timestamp.now(tz="UTC")
+        index = pd.date_range(end=now - pd.Timedelta(minutes=1), periods=8, freq="15min")
+        frame = pd.DataFrame({"close": [100.0] * 8}, index=index)
+        self.assertTrue(has_consistent_intervals(frame, 900))
+        self.assertFalse(has_consistent_intervals(frame.drop(index=index[4]), 900))
+        duplicated = pd.concat([frame, frame.iloc[[-1]]]).sort_index()
+        self.assertFalse(has_consistent_intervals(duplicated, 900))
+        self.assertFalse(has_consistent_intervals(frame.iloc[::-1], 900))
 
     def test_v5_requires_recent_timestamped_frames(self):
         now = pd.Timestamp.now(tz="UTC")
