@@ -3315,15 +3315,12 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
             existing_trade["unrealized_pnl"] = round((existing_trade["entry"] - current_mark) * combined_qty, 4)
             existing_trade["pnl_pct"] = round(((existing_trade["entry"] - current_mark) / existing_trade["entry"]) * 100 * lev, 3)
         existing_trade["position_mode"] = "HEDGE"
-        for position in _trades.values():
-            if position.get("status") == "OPEN": _update_trade_liquidation_fields(position)
+        _update_trade_liquidation_fields(existing_trade)
         _calc_equity()
         db.save_trades_and_account([existing_trade], _account)
         return {"ok": True, "trade": existing_trade, "duplicate": True, "auto_dca": True, "account": _account}
     _update_trade_liquidation_fields(trade)
     _trades[tid] = trade
-    for position in _trades.values():
-        if position.get("status") == "OPEN": _update_trade_liquidation_fields(position)
     print(f"[trades] opened {tid} {sym} {side} entry={entry_price} qty={trade['qty']}")
     _calc_equity()
     db.save_trades_and_account([trade], _account)
@@ -4352,7 +4349,7 @@ async function submitTrade(){
     const requestUrl=dcaParent?('/api/trades/'+encodeURIComponent(dcaParent)+'/dca'):'/api/trades';
     const response=await fetch(requestUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody)});
     const d=await response.json();
-    if(response.ok&&d.ok){closeModal();toast(d.exchange_placing?'Exchange order queued · syncing':(dcaParent?'DCA added':(d.pending?'Limit order placed':(d.auto_dca?'Auto DCA added':(d.duplicate?'Position updated':'Trade opened')))));speak(m_symbol.value.replace('USDT','')+(dcaParent?' DCA added':' opened'));if(d.account)setAcc(d.account);pinManual=false;showTab('trades');await loadTrades();loadSignals();}
+    if(response.ok&&d.ok){closeModal();toast(d.exchange_placing?'Exchange order queued · syncing':(dcaParent?'DCA added':(d.pending?'Limit order placed':(d.auto_dca?'Auto DCA added':(d.duplicate?'Position updated':'Trade opened')))));speak(m_symbol.value.replace('USDT','')+(dcaParent?' DCA added':' opened'));if(d.account)setAcc(d.account);pinManual=false;showTab('trades');void loadTrades();void loadSignals();}
     else{const detail=Array.isArray(d.detail)?d.detail.map(x=>x.msg||x.loc?.join('.')).join(', '):d.detail;const venueErrors=Object.entries(d.exchange_results||{}).map(([name,row])=>name.toUpperCase()+': '+(row.reason||row.status||'REJECTED'));const message=[d.error||detail||('Order failed · HTTP '+response.status),...venueErrors.filter(x=>!(d.error||'').includes(x))].join(' — ');toast(message,8000);}
   }catch(e){console.error('submitTrade',e);toast('Order request failed: '+(e.message||'network error'),5000);}
   finally{submitBtn.disabled=false;submitBtn.textContent='Open Trade';}
@@ -4608,13 +4605,21 @@ async function requestMoversAdvanced(){
  const status=document.getElementById('moversAdvancedStatus');
  try{
   const r=await fetch('/api/movers/advanced?limit='+limit+'&offset='+offset,{cache:'no-store'}),d=await r.json();
-  if(d.data)window._moversAdvancedData=Object.assign(window._moversAdvancedData||{},d.data);
+  let advancedDataChanged=false;
+  if(d.data){
+   const cache=window._moversAdvancedData||(window._moversAdvancedData={});
+   for(const [symbol,analysis] of Object.entries(d.data)){
+    if(JSON.stringify(cache[symbol])!==JSON.stringify(analysis)){
+     cache[symbol]=analysis;advancedDataChanged=true;
+    }
+   }
+  }
   if(status){
    if(d.rate_limited)status.textContent='Binance rate limit · retrying in '+(d.retry_after_seconds||60)+'s';
    else status.textContent=(all?'All Movers':'Movers page '+(offset/20+1))+' · '+(d.ready||0)+' / '+(d.requested||0)+' ready · '+(d.coverage||0)+' cached'+(d.loading?' · loading in small batches':' · refreshes every 15m');
   }
-  loadMovers();
-  if(d.loading)setTimeout(pollMoversAdvanced,2500);
+  if(advancedDataChanged)loadMovers();
+  if(d.loading)setTimeout(pollMoversAdvanced,5000);
   else if(d.rate_limited)setTimeout(pollMoversAdvanced,Math.max(15000,(d.retry_after_seconds||60)*1000));
  }catch(e){if(status)status.textContent='Advanced data unavailable: '+(e.message||'request failed');}
 }
