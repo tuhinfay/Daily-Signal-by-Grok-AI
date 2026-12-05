@@ -4647,6 +4647,7 @@ function drawBinanceShareCard(t){
  ctx.fill(bp);ctx.restore();
  tx('BINANCE',132,1265,40,'#F0B90B','700');tx('FUTURES',132,1320,43,'#fff','500');
  tx('Scan to join Binance',132,1370,28,'#d5d9df','500');
+ tx('Referral: 1010539895',795,1440,25,'#fff','600');
  const qrImg=new Image();qrImg.onload=()=>ctx.drawImage(qrImg,810,1205,190,190);qrImg.src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcCAIAAAAF2lUaAAADXklEQVR42u3dwQ6jMAyE4WW17//K3WsvSFj2BEK//1hRoBnZUyfBHJ/P5w/exV9DQFQQFUQFUUFUooKoICqICqL+Ov+uHHQcx/iFz+acO9e6Mo99dv7q/XSulRg3kSr9gqjYw1OrOb3qMR3fql73+5xT93N2/vS4iVTpF0TF3p5azfVVLznzvERdeOVa359P1Z2JcROp0i+Iir09NcGUb1Xr0SvHJ2pokQqiEhU8dZL0fOwVH63eW3q+WqSCqETFb3nqSv/oXKtTsyZ+b3rcRKr0C6JiD09N7GXt7CG64n9Xzp/4PD1uIlX6BVGxn6c+YT6zusaZOL46PneNm0iVfkFUPNdTq2uQnfNcWaesrmueHT/lhZ09TYn9UCJV+gVR8VxP7XhJ1RsS66adZ2Om9jp1xk2kgqhExfs9tVOTfR9zZQ42/Xzq1O+qfndq/lmkSr8gKm7nWNljr+MfVd9dec+J63a8X6RKvyAqnlunTu1x7XjSVH+GqbXhld+t3rNIlX5BVDy3Tu3k/U5/wU5/3WrNnX4GZmo+gKdKvyAq3umpiXe8pD2v4+udWjkxHyBSpV8QFY9i7F1vU+uOiZ77K/stTI1Jx19FqvQLouK5njpVI1Y9b6rerV7rrl4NU9cVqdIviIq969SVdVu1Bq0+qzpV+071uBCpICpR8f46dcpHr3jMVO/AznkS+5ZFKohKVPyWp1b9ZmoOdmp9NL33uPpfRB8lEBVEfSXH1D7YqpdM7XGd6ruUrh1XvudcpEq/ICr2rlMTvXw773RL++hKjxSpICpR8Vuemu7Jl9jL06mhp/YcJdZfRar0C6JiP09N+MrU2mdiTrjz7vTOuIlUEJWo2IJWD/1Ev730muvKPUor/5eIVOkXRMUedWq6X3zHR9N9BKt+3PmfoU4FUYmK93tqeq00XadO1YjlSYCb3oEjUqVfEBXP9dSpmvVpe2XT9zM1N67fL4hKVLzTU3fxyJU17tkeq6lzqlNBVKLi/Z56V+04VS8m+iVN9Y1Sp4KoRAVPvdN3O+uy1edQO55Xra1FKohKVLzfU1fO607Vc9V+TJ0at/NfwXtpQFSi4v2empibTXhYZ2013a84XfuKVOkXRMUtHHf1pIVIBVGJCqKCqCAqiAqiEhVEBVER4z9+nLlnh7jOBAAAAABJRU5ErkJggg==';
 }
 function drawBybitShareCard(t){
@@ -4665,7 +4666,7 @@ function drawBybitShareCard(t){
  tx('Entry Price',68,1010,40,'#999');tx(closed?'Average Close Price':'Current Price',550,1010,40,'#999');
  tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),68,1070,52,'#fff','700');tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),550,1070,52,'#fff','700');
  ctx.fillStyle='#1d1f24';ctx.fillRect(0,1190,w,380);ctx.strokeStyle='#303030';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,1190);ctx.lineTo(w,1190);ctx.stroke();
- tx('Scan to join Bybit',68,1320,34,'#fff','600');tx('Referral Code: AJR5EMO',68,1400,37,'#fff','700');
+ tx('Scan to join Bybit',68,1320,34,'#fff','600');
  const bybitQr=new Image();bybitQr.onload=()=>ctx.drawImage(bybitQr,790,1240,205,205);bybitQr.src='data:image/png;base64,${qr_b64}';
 }
 function shareFileName(){const t=window._sharingTrade||{};return (t.symbol||'trade')+'-'+(t.status||'trade').toLowerCase()+'.png';}
