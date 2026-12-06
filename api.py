@@ -4582,41 +4582,33 @@ async function copyPublicSignal(s){
  const base=String(s.symbol||'').toUpperCase().replace('/','').replace(':USDT','').replace(/USDT$/,'').replace(/[^A-Z0-9]/g,'');
  const selectedStyle=(typeof style!=='undefined'&&style!=='all')?String(style).toLowerCase():'';
  const styleName=String(s.trade_style||selectedStyle||(String(s.entry_timeframe||'15m').toLowerCase()==='5m'?'scalp':String(s.entry_timeframe||'15m').toLowerCase()==='1h'?'swing':'day')).toLowerCase();
- const styleMap={scalp:'SCALP',day:'DAY TRADE',swing:'SWING',hybrid:'HYBRID'};
- const styleLabel=selectedStyle?(styleMap[selectedStyle]||selectedStyle.toUpperCase()):((s.styles||[]).length?(s.styles||[]).map(x=>styleMap[String(x).toLowerCase()]||String(x).toUpperCase()).join(' / '):(styleMap[styleName]||styleName.toUpperCase()));
- const tf=s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[styleName]||'15m');
+ const styleMap={scalp:'SCALPING TRADE',day:'DAY TRADE',swing:'SWING TRADE',hybrid:'HYBRID TRADE'};
+ const styleLabel=styleMap[styleName]||styleName.toUpperCase()+' TRADE';
+ const tf=String(s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[styleName]||'15m')).toUpperCase();
  const price=v=>v==null||v===''?'—':fmtSymbolPrice(s.symbol,v,s.price_precision);
- const low=s.entry_zone_low??(s.entry_zone&&s.entry_zone.low)??s.entry,high=s.entry_zone_high??(s.entry_zone&&s.entry_zone.high)??s.entry;
- const aliases={BTC:'Bitcoin',ETH:'Ethereum',BNB:'BNB',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',ADA:'Cardano',LINK:'Chainlink',AVAX:'Avalanche',LTC:'Litecoin',TRX:'TRON',TON:'Toncoin',SUI:'Sui'};
- const coin=aliases[base]||base,side=String(s.side||'').toUpperCase(),long=side==='LONG';
+ const entry=s.entry??s.entry_zone_low??(s.entry_zone&&s.entry_zone.low);
+ const aliases={BTC:'Bitcoin',ETH:'Ethereum',BNB:'BNB',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',ADA:'Cardano',LINK:'Chainlink',AVAX:'Avalanche',LTC:'Litecoin',TRX:'TRON',TON:'Toncoin',SUI:'Sui',CKB:'NervosNetwork'};
+ const coin=String(s.coin_name||s.base_asset_name||aliases[base]||base).trim();
+ const side=String(s.side||'').toUpperCase(),long=side==='LONG';
  const rr1=s.rr==null?'—':'1:'+s.rr,rr2=s.rr2==null?'—':'1:'+s.rr2;
- const plan=styleName==='scalp'?'Wait for a clear trigger inside the entry zone. Avoid chasing a fast move.':styleName==='swing'?'Let the setup develop near the planned zone. Review the invalidation level before holding through volatility.':'Wait for price confirmation around the planned zone. Avoid chasing; reassess if the setup is invalidated.';
- const tags=['#'+base,'#'+base+'USDT','#'+base+'Setup'];
+ const reasons=Array.isArray(s.reasons)?s.reasons.map(x=>String(x).trim()).filter(Boolean).slice(0,2):[];
+ const analysis=reasons.length?reasons.join('; '):'Signal setup generated from the configured market filters. Wait for price confirmation near the planned entry.';
+ const slug=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+ const tags=[...new Set(['#'+base,'#'+slug(coin),'#CryptoTrading'])].filter(x=>x.length>1).slice(0,4);
  const out=[
-  '✦ '+coin+'  |  '+base+'/USDT',
-  (long?'🟢':'🔴')+' '+side+' SETUP  ·  '+styleLabel+'  ·  '+String(tf).toUpperCase(),
-  '━━━━━━━━━━━━━━━━━━',
-  '📍 ENTRY ZONE',
-  price(low)+(Number(high)!==Number(low)?'  –  '+price(high):''),
+  coin+' ('+base+'USDT) '+(long?'🟢 LONG':'🔴 SHORT')+' SIGNAL · '+styleLabel,
+  '🎯 Entry: '+price(entry)+' (Follow ⏱️ '+tf+' 📊 Candle)',
+  '🛡️ Stop Loss: '+price(s.stop_loss),
+  '🥇 TP1: '+price(s.tp1),
+  '🥈 TP2: '+price(s.tp2),
+  '⚖️ Risk/Reward: TP1 '+rr1+(s.rr2==null?'':' · TP2 '+rr2),
+  '📊 Analysis: '+analysis,
+  '🔔 Follow for daily market analysis, crypto insights and trading signals.',
+  '⚠️ Analysis only · Manage risk carefully.',
   '',
-  '🛡️ RISK LEVEL',
-  'Stop Loss  ·  '+price(s.stop_loss),
-  '',
-  '🎯 PROFIT TARGETS',
-  'TP 1  ·  '+price(s.tp1),
-  'TP 2  ·  '+price(s.tp2),
-  '',
-  '⚖️ RISK / REWARD',
-  'TP1 '+rr1+'   |   TP2 '+rr2,
-  '',
-  '🧭 TRADE PLAN',
-  plan,
-  '',
-  'ℹ️ Setup levels are reference points, not a promise. Confirm price action and manage risk independently.',
-  '',
-  '🔖 '+tags.join('  ')
+  tags.join(' ')
  ].join('\n');
- try{let copied=false;if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}if(!copied)throw new Error('Clipboard unavailable');toast('Premium public post copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
+ try{let copied=false;if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}if(!copied)throw new Error('Clipboard unavailable');toast('Public signal post copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
 }
 function cardHTML(s){
   const L=s.side==='LONG';const mp=s.market_price??s.entry;const lev=s.max_leverage;const cid='ch_'+s.symbol+'_'+(s.style||'day');
