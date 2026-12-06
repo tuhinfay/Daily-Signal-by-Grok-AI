@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily Signal by Tuhinfay — auto-scan, SQLite, live trades"""
 
-from fastapi import FastAPI, Query, BackgroundTasks, Request
+from fastapi import FastAPI, Query, BackgroundTasks, Request, UploadFile, File, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Optional, Dict, Any, List
@@ -700,9 +700,26 @@ def test_social_publishing_connection(body: Dict[str, Any]):
 
 
 @app.post("/api/social-publishing/publish")
-def publish_social_post(body: Dict[str, Any]):
+async def publish_social_post(
+    platform: str = Form(...),
+    text: str = Form(...),
+    attachment: UploadFile | None = File(default=None),
+):
     try:
-        return social_publishing.publish_text(str(body.get("platform") or "").lower(), str(body.get("text") or ""))
+        image_bytes = None
+        filename = "attachment.png"
+        content_type = "image/png"
+        if attachment and attachment.filename:
+            content_type = str(attachment.content_type or "").lower()
+            if content_type not in ("image/jpeg", "image/png", "image/webp", "image/gif"):
+                return JSONResponse({"ok": False, "error": "Only JPG, PNG, WEBP or GIF image attachments are supported"}, status_code=400)
+            image_bytes = await attachment.read(8 * 1024 * 1024 + 1)
+            if len(image_bytes) > 8 * 1024 * 1024:
+                return JSONResponse({"ok": False, "error": "Image attachment must be 8 MB or smaller"}, status_code=413)
+            filename = os.path.basename(attachment.filename) or "attachment"
+            if not image_bytes:
+                return JSONResponse({"ok": False, "error": "Selected image is empty"}, status_code=400)
+        return social_publishing.publish_post(platform, text, image_bytes, filename, content_type)
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     except Exception as exc:
@@ -4123,7 +4140,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <div class="social-platform"><div class="social-platform-head"><b>Manual Public Post</b><span class="hint">Publishes immediately</span></div>
           <label>Platform</label><select id="social_manual_platform"><option value="telegram">Telegram</option><option value="facebook">Facebook Page</option><option value="binance_square">Binance Square</option></select>
           <label>Post text</label><textarea id="social_manual_text" rows="5" maxlength="12000" placeholder="Write the post you want to publish..."></textarea>
-          <div class="actions"><button class="btn good" onclick="publishManualSocialPost()">Publish Now</button><span id="socialManualStatus" class="hint">This action publishes a real post.</span></div></div>
+          <label>Image attachment (optional · JPG / PNG / WEBP / GIF · max 8 MB)</label><input type="file" id="social_manual_attachment" accept="image/jpeg,image/png,image/webp,image/gif">
+          <div class="actions"><button class="btn good" onclick="publishManualSocialPost()">Publish Now</button><span id="socialManualStatus" class="hint">Text-only or image + caption. This action publishes a real post.</span></div></div>
         <div class="social-platform"><div class="social-platform-head"><b>Telegram</b><label><input type="checkbox" id="social_telegram_enabled"> Enable</label></div>
         <div class="row2"><label><input type="checkbox" id="social_telegram_signals"> Auto-post signals</label><label><input type="checkbox" id="social_telegram_results"> Auto-post closed trades</label></div>
         <label>Closed trade filter</label><select id="social_telegram_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
@@ -4556,11 +4574,13 @@ async function testSocialCredentials(platform){
  }catch(e){status.textContent=e.message||'Connection failed';}
 }
 async function publishManualSocialPost(){
- const platform=socialField('social_manual_platform').value,text=socialField('social_manual_text').value.trim(),status=socialField('socialManualStatus');
+ const platform=socialField('social_manual_platform').value,text=socialField('social_manual_text').value.trim(),status=socialField('socialManualStatus'),file=socialField('social_manual_attachment')?.files?.[0];
  if(!text){status.textContent='Write post text first';return;}
- if(!confirm('Publish this post now to '+platform.replace('_',' ')+'? This will create a real post.'))return;
- status.textContent='Publishing…';
- try{const r=await fetch('/api/social-publishing/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({platform,text})}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Publishing failed');
+ if(file&&file.size>8*1024*1024){status.textContent='Image must be 8 MB or smaller';return;}
+ if(!confirm('Publish this '+(file?'image + text':'text')+' post now to '+platform.replace('_',' ')+'? This will create a real post.'))return;
+ status.textContent='Uploading image and publishing…';
+ try{const form=new FormData();form.append('platform',platform);form.append('text',text);if(file)form.append('attachment',file,file.name);
+  const r=await fetch('/api/social-publishing/publish',{method:'POST',body:form}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Publishing failed');
   status.textContent='Published · '+(d.post_id||'post ID unavailable')+(d.url?' · '+d.url:'');toast('Post published successfully');
  }catch(e){status.textContent=e.message||'Publishing failed';}
 }
