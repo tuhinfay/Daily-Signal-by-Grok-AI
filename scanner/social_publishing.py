@@ -34,7 +34,7 @@ def _fernet() -> Fernet:
                 raw = Fernet.generate_key().decode("ascii")
                 fd = os.open(str(_KEY_FILE), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "w", encoding="ascii") as handle:
-                    handle.write(raw + "\\n")
+                    handle.write(raw + "\n")
     try:
         return Fernet(raw.encode("ascii"))
     except Exception as exc:
@@ -246,11 +246,11 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
             side = str(payload.get("side") or "").upper()
             symbol = str(payload.get("symbol") or "Market")
             if event_type == "signal":
-                text = f"{symbol} {side} SIGNAL\\nEntry: {payload.get('entry', '—')}\\nStop Loss: {payload.get('stop_loss', '—')}\\nTP1: {payload.get('tp1', '—')}\\nTP2: {payload.get('tp2', '—')}\\nScore: {payload.get('score', '—')}\\nAnalysis only · Manage risk carefully."
+                text = f"{symbol} {side} SIGNAL\nEntry: {payload.get('entry', '—')}\nStop Loss: {payload.get('stop_loss', '—')}\nTP1: {payload.get('tp1', '—')}\nTP2: {payload.get('tp2', '—')}\nScore: {payload.get('score', '—')}\nAnalysis only · Manage risk carefully."
             elif event_type == "closed":
-                text = f"TRADE CLOSED · {symbol} {side}\\nEntry: {payload.get('entry', '—')} · Exit: {payload.get('close_price', '—')}\\nRealized PnL: {float(payload.get('realized_pnl') or 0):+.2f} USDT\\nResult: {payload.get('hit', 'Closed')}\\nHistorical result, not a promise of future performance."
+                text = f"TRADE CLOSED · {symbol} {side}\nEntry: {payload.get('entry', '—')} · Exit: {payload.get('close_price', '—')}\nRealized PnL: {float(payload.get('realized_pnl') or 0):+.2f} USDT\nResult: {payload.get('hit', 'Closed')}\nHistorical result, not a promise of future performance."
             else:
-                text = f"LIVE PnL UPDATE · {symbol} {side}\\nEntry: {payload.get('entry', '—')} · Mark: {payload.get('current_price', '—')}\\nUnrealized PnL: {float(payload.get('unrealized_pnl') or 0):+.2f} USDT\\nOpen trade · PnL is not realized."
+                text = f"LIVE PnL UPDATE · {symbol} {side}\nEntry: {payload.get('entry', '—')} · Mark: {payload.get('current_price', '—')}\nUnrealized PnL: {float(payload.get('unrealized_pnl') or 0):+.2f} USDT\nOpen trade · PnL is not realized."
             result = publish_text(platform, text)
             state[event_key] = now.isoformat()
             daily.update({"date": today, "count": int(daily.get("count") or 0) + 1, "last": now.isoformat()})
