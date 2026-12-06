@@ -4485,7 +4485,7 @@ async function loadExchanges(force=false){
     refreshAutoTradeExecutionInfo();
     if(warning)warning.textContent=(d.mode==='live'?'LIVE MODE: real account data is shown. This screen does not place orders. Switching modes disables all exchange toggles.':'DEMO MODE: separate Demo/Testnet API credentials are required. Switching modes disables all exchange toggles.');
     grid.innerHTML=Object.entries(d.exchanges||{}).map(([id,x])=>{
-      const bal=x.balance?'<div class="exchange-balance"><div><em>Total USDT</em><b>'+fmt(x.balance.total)+'</b></div><div><em>Available</em><b>'+fmt(x.balance.free)+'</b></div><div><em>Used</em><b>'+fmt(x.balance.used)+'</b></div></div>':'';
+      const bal=x.balance?'<div class="exchange-balance"><div><em>Total USDT</em><b>'+fmt(x.balance.total)+'</b></div><div><em>Available</em><b>'+fmt(x.balance.free)+'</b></div><div><em>Used</em><b>'+fmt(x.balance.used)+'</b></div><small class="hint" style="grid-column:1/-1">Exchange-reported balance · Trading fees already reflected by the exchange</small></div>':'';
       const positions=(x.positions||[]).map(p=>{
         const side=String(p.side||'').toUpperCase(),long=side==='LONG';
         const rawPnl=Number(p.unrealized_pnl),pnl=Number.isFinite(rawPnl)?rawPnl:0;
