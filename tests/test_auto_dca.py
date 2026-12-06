@@ -59,6 +59,30 @@ class AutoDcaTriggerPlanTests(unittest.TestCase):
             self.position(), 95.0, self.cfg(dca_range_max_pct=3.0))
         self.assertIsNone(plan)
 
+    def test_profitable_trailing_stop_is_labeled_as_tp_trailing(self):
+        label, trailed = api._classify_trailing_exit_hit(
+            "SL", "LONG", 100.0, 95.0, 102.0, True, False, False)
+        self.assertEqual(label, "TP_TRAILING")
+        self.assertTrue(trailed)
+
+    def test_losing_trailing_stop_is_labeled_as_sl_trailing(self):
+        label, trailed = api._classify_trailing_exit_hit(
+            "SL", "LONG", 100.0, 95.0, 97.0, True, False, False)
+        self.assertEqual(label, "SL_TRAILING")
+        self.assertTrue(trailed)
+
+    def test_trailing_tp1_keeps_tp_label_with_trailing_suffix(self):
+        label, trailed = api._classify_trailing_exit_hit(
+            "TP1", "SHORT", 100.0, 105.0, 98.0, True, False, False)
+        self.assertEqual(label, "TP1_TRAILING")
+        self.assertTrue(trailed)
+
+    def test_regular_sl_is_not_mislabeled_as_trailing(self):
+        label, trailed = api._classify_trailing_exit_hit(
+            "SL", "LONG", 100.0, 95.0, 95.0, False, False, False)
+        self.assertEqual(label, "SL")
+        self.assertFalse(trailed)
+
     def test_pending_exchange_dca_blocks_duplicate_trigger(self):
         self.assertIsNone(api._auto_dca_trigger_plan(
             self.position(auto_dca_pending=True), 98.0, self.cfg()))
