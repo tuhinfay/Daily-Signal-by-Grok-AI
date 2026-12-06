@@ -431,7 +431,7 @@ def _sync_exchange_execution_state():
     changed = 0
     for trade in list(_trades.values()):
         executions = trade.get("exchange_executions") or {}
-        if not executions or trade.get("status") not in ("OPEN", "PENDING"):
+        if not executions or trade.get("status") not in ("OPEN", "PENDING", "CLOSED"):
             continue
         mode = trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]
         trade_changed = False
@@ -489,33 +489,52 @@ def _sync_exchange_execution_state():
                     else:
                         row["missing_position_checks"] = int(row.get("missing_position_checks") or 0) + 1
                         if row["missing_position_checks"] >= 2:
-                            try:
-                                close_summary = execution_manager.fetch_position_close_summary(
-                                    execution=row, exchange_id=exchange_id, mode=mode,
-                                    side=trade["side"], entry_price=row.get("actual_entry_price") or row.get("average_price"))
-                                row["close_history_checked_at"] = datetime.now(timezone.utc).isoformat()
-                                if close_summary.get("available"):
-                                    row.update({
-                                        "status": "CLOSED", "close_reason": "EXCHANGE_POSITION_CLOSED",
-                                        "closed_at": datetime.now(timezone.utc).isoformat(),
-                                        "actual_close_price": close_summary.get("close_price"),
-                                        "actual_closed_amount": close_summary.get("closed_amount"),
-                                        "gross_realized_pnl": close_summary.get("gross_realized_pnl"),
-                                        "trading_fees": close_summary.get("trading_fees"),
-                                        "funding_pnl": close_summary.get("funding_pnl"),
-                                        "net_realized_pnl": close_summary.get("net_realized_pnl"),
-                                        "accounting_status": close_summary.get("accounting_status"),
-                                    })
-                                else:
+                            last_checked = row.get("close_history_checked_at")
+                            should_retry_history = True
+                            if last_checked:
+                                try:
+                                    should_retry_history = (datetime.now(timezone.utc) - datetime.fromisoformat(last_checked)).total_seconds() >= 10
+                                except Exception:
+                                    should_retry_history = True
+                            row["status"] = "CLOSED"
+                            row["close_reason"] = "EXCHANGE_POSITION_CLOSED"
+                            row.setdefault("closed_at", datetime.now(timezone.utc).isoformat())
+                            if should_retry_history:
+                                try:
+                                    close_summary = execution_manager.fetch_position_close_summary(
+                                        execution=row, exchange_id=exchange_id, mode=mode,
+                                        side=trade["side"], entry_price=row.get("actual_entry_price") or row.get("average_price"))
+                                    row["close_history_checked_at"] = datetime.now(timezone.utc).isoformat()
+                                    if close_summary.get("available"):
+                                        row.update({
+                                            "actual_close_price": close_summary.get("close_price"),
+                                            "actual_closed_amount": close_summary.get("closed_amount"),
+                                            "gross_realized_pnl": close_summary.get("gross_realized_pnl"),
+                                            "trading_fees": close_summary.get("trading_fees"),
+                                            "funding_pnl": close_summary.get("funding_pnl"),
+                                            "net_realized_pnl": close_summary.get("net_realized_pnl"),
+                                            "accounting_status": close_summary.get("accounting_status"),
+                                            "close_history_pending": False,
+                                        })
+                                    else:
+                                        row["close_history_pending"] = True
+                                        row["close_history_error"] = close_summary.get("reason") or "Closing fills not returned yet"
+                                except Exception as history_exc:
                                     row["close_history_pending"] = True
-                                    row["close_history_error"] = close_summary.get("reason") or "Closing fills not returned yet"
-                            except Exception as history_exc:
-                                row["close_history_pending"] = True
-                                row["close_history_error"] = str(history_exc)[:180]
+                                    row["close_history_error"] = str(history_exc)[:180]
                     trade_changed = True
             except Exception as exc:
                 row["last_sync_error"] = str(exc)[:200]
                 trade_changed = True
+        active_positions = [x for x in executions.values() if x.get("status") == "OPEN" and x.get("actual_position_amount") and x.get("actual_entry_price")]
+        if active_positions:
+            total_qty = sum(float(x.get("actual_position_amount") or 0) for x in active_positions)
+            total_cost = sum(float(x.get("actual_position_amount") or 0) * float(x.get("actual_entry_price") or 0) for x in active_positions)
+            if total_qty > 0:
+                trade["entry"] = round(total_cost / total_qty, 12)
+                trade["qty"] = round(total_qty, 12)
+                trade["notional"] = round(total_cost, 8)
+                trade["exchange_entry_synced"] = True
         states = [x.get("status") for x in executions.values()]
         if "OPEN" in states:
             trade["status"] = "OPEN"
@@ -531,7 +550,20 @@ def _sync_exchange_execution_state():
             if trade["status"] == "CLOSED" and not trade.get("closed_at"):
                 _freeze_trade_market_context(trade)
                 trade["closed_at"] = datetime.now(timezone.utc).isoformat()
-                trade["close_price"] = float(trade.get("current_price") or trade.get("entry") or 0)
+                close_rows = [x for x in executions.values() if x.get("status") == "CLOSED"]
+                prices = [(float(x.get("actual_closed_amount") or 0), float(x.get("actual_close_price") or 0)) for x in close_rows if float(x.get("actual_closed_amount") or 0) > 0 and float(x.get("actual_close_price") or 0) > 0]
+                total_closed = sum(q for q, _ in prices)
+                if total_closed > 0:
+                    trade["close_price"] = round(sum(q * p for q, p in prices) / total_closed, 12)
+                net_rows = [x.get("net_realized_pnl") for x in close_rows]
+                if close_rows and all(v is not None for v in net_rows):
+                    trade["realized_pnl"] = round(sum(float(v) for v in net_rows), 8)
+                    trade["pnl_source"] = "exchange_fills_fees_funding"
+                    trade["pnl_sync_pending"] = False
+                else:
+                    trade["realized_pnl"] = None
+                    trade["pnl_sync_pending"] = True
+                    trade["pnl_source"] = "exchange_close_history_pending"
                 trade["hit"] = trade.get("hit") or "EXCHANGE_POSITION_CLOSED"
                 trade["unrealized_pnl"] = 0.0
         if trade_changed:
