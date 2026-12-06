@@ -436,13 +436,35 @@ def execute_add(*, execution: dict, exchange_id: str, mode: str, symbol: str, si
         state = fetch_position_state(execution={**execution, "symbol": market_symbol},
                                      exchange_id=exchange_id, mode=mode, side=wanted,
                                      client_factory=lambda _exchange, _mode: client)
-        return {"status": "OPEN" if state.get("found") else "PENDING",
-                "order_id": order_id, "symbol": market_symbol, "filled_amount": filled,
-                "average_price": average, "filled_notional": round(filled * contract_size * float(average), 8),
-                "actual_position_amount": state.get("contracts"),
-                "actual_entry_price": state.get("entry_price"), "actual_mark_price": state.get("mark_price"),
-                "leverage": state.get("leverage") or leverage, "exchange_status": status,
-                "requested_notional": round(float(notional_usd), 8), "created_at": _now()}
+        result = {"status": "OPEN" if state.get("found") else "PENDING",
+                  "order_id": order_id, "symbol": market_symbol, "filled_amount": filled,
+                  "average_price": average, "filled_notional": round(filled * contract_size * float(average), 8),
+                  "actual_position_amount": state.get("contracts"),
+                  "actual_entry_price": state.get("entry_price"), "actual_mark_price": state.get("mark_price"),
+                  "leverage": state.get("leverage") or leverage, "exchange_status": status,
+                  "requested_notional": round(float(notional_usd), 8), "created_at": _now()}
+        if state.get("found") and float(execution.get("stop_loss") or 0) > 0:
+            try:
+                result.update(update_position_stop(
+                    execution={**execution, "symbol": market_symbol}, exchange_id=exchange_id,
+                    mode=mode, side=wanted, stop_loss=float(execution["stop_loss"])))
+                result["dca_protection_verified"] = True
+            except Exception as protection_exc:
+                # Never mislabel a filled DCA as rejected; surface the protection
+                # repair failure for immediate operator attention.
+                result["dca_protection_verified"] = False
+                result["dca_protection_error"] = str(protection_exc)[:200]
+        if state.get("found") and execution.get("native_trailing"):
+            try:
+                result.update(update_position_trailing(
+                    execution={**execution, "symbol": market_symbol}, exchange_id=exchange_id,
+                    mode=mode, side=wanted,
+                    callback_rate=float(execution.get("native_trailing_callback_rate") or 0.5),
+                    activation_price=execution.get("native_trailing_activation_price")))
+            except Exception as trailing_exc:
+                result["dca_trailing_verified"] = False
+                result["dca_trailing_error"] = str(trailing_exc)[:200]
+        return result
     finally:
         try: client.close()
         except Exception: pass
