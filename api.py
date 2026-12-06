@@ -242,6 +242,15 @@ def _execute_exchange_entry(trade, notional=None, price=None):
     trade["leverage_verified_by_exchange"] = {key: False for key in results}
     trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
     successful = [x for x in results.values() if x.get("status") in ("OPEN", "PENDING")]
+    filled_rows = [x for x in successful if float(x.get("filled_amount") or 0) > 0 and float(x.get("average_price") or 0) > 0]
+    filled_qty = sum(float(x.get("filled_amount") or 0) for x in filled_rows)
+    filled_cost = sum(float(x.get("filled_notional") or 0) for x in filled_rows)
+    if filled_qty > 0 and filled_cost > 0:
+        trade["entry"] = round(filled_cost / filled_qty, 12)
+        trade["qty"] = round(filled_qty, 12)
+        trade["notional"] = round(filled_cost, 8)
+        trade["filled_at"] = datetime.now(timezone.utc).isoformat()
+        trade["exchange_entry_synced"] = True
     if not successful:
         details = "; ".join(
             f"{exchange_id.upper()}: {row.get('reason') or row.get('status') or 'REJECTED'}"
