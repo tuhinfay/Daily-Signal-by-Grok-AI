@@ -4655,7 +4655,9 @@ function exchangeExecutionHTML(t){
    '<span><small>Trailing Stop</small><strong style="color:'+trailColor+'">'+trail+'</strong></span>'+
    '<span><small>Leverage</small><strong>'+(x.actual_leverage||x.leverage||'—')+'x '+(x.leverage_verified?'✓':'')+'</strong></span>'+
    '</div><div class="exchange-execution-lines">Position '+(x.actual_position_amount?fmt(x.actual_position_amount):'—')+' · Order $'+fmt(x.actual_notional||x.filled_notional||0)+' · Margin $'+fmt(x.margin_required||0)+' · Liq '+price(x.actual_liquidation_price)+' · uPnL '+(x.actual_unrealized_pnl==null?'—':fmt(x.actual_unrealized_pnl))+'</div>'+
-   (x.reason?'<div class="exchange-execution-note">'+String(x.reason).slice(0,180)+'</div>':'')+'</div>';
+   (x.reason?'<div class="exchange-execution-note">'+String(x.reason).slice(0,180)+'</div>':'')+
+   (x.dca_protection_error?'<div class="exchange-execution-note" style="color:var(--rd)">DCA Stop Loss update needs attention: '+String(x.dca_protection_error).slice(0,180)+'</div>':'')+
+   (x.dca_trailing_error?'<div class="exchange-execution-note" style="color:var(--rd)">DCA trailing update needs attention: '+String(x.dca_trailing_error).slice(0,180)+'</div>':'')+'</div>';
  }).join('');
  const stale=entries.some(([name,x])=>x.stale_protection_order_ids&&x.stale_protection_order_ids.length);
  return '<section class="exchange-execution-card"><div class="exchange-execution-head"><span class="exchange-execution-mark">↗</span><div><b>'+String(t.exchange_mode||'').toUpperCase()+' · Exchange-linked position</b><small>Venue-reported values · protection state per exchange</small></div><span class="exchange-execution-live">LINKED</span></div>'+items+'<div class="exchange-execution-note">SL is submitted as native exchange protection. TP1/TP2 are app-managed partial exits and require the VPS to stay online; they are not native exchange orders. Trailing shows SET only after the exchange API acknowledges it. Verify protection directly in the exchange app.</div>'+(stale&&t.status==='CLOSED'?'<button class="btn dim" style="margin-top:8px" onclick="reconcileProtection(\''+t.id+'\')">Reconcile Protection Orders</button>':'')+'</section>';
