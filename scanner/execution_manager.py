@@ -809,11 +809,12 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
             matched.append(fill)
             fee = fill.get("fee") or {}
             fee_cost = fee.get("cost") if isinstance(fee, dict) else None
+            fee_currency = str((fee.get("currency") if isinstance(fee, dict) else None) or info.get("commissionAsset") or "").upper()
             if fee_cost is None:
                 fee_cost = info.get("commission")
             if fee_cost is None:
                 fee_cost = info.get("execFee")
-            if fee_cost is None:
+            if fee_cost is None or (fee_currency and fee_currency not in ("USDT", "USD")):
                 fee_known = False
             else:
                 try: fees += abs(float(fee_cost))
