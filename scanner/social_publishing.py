@@ -382,7 +382,55 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
             side = str(payload.get("side") or "").upper()
             symbol = str(payload.get("symbol") or "Market")
             if event_type == "signal":
-                text = f"{symbol} {side} SIGNAL\nEntry: {payload.get('entry', '—')}\nStop Loss: {payload.get('stop_loss', '—')}\nTP1: {payload.get('tp1', '—')}\nTP2: {payload.get('tp2', '—')}\nScore: {payload.get('score', '—')}\nAnalysis only · Manage risk carefully."
+                base = symbol.upper().replace("/", "").replace(":USDT", "")
+                if base.endswith("USDT"):
+                    base = base[:-4]
+                base = "".join(ch for ch in base if ch.isalnum())
+                style_name = str(payload.get("trade_style") or "").lower()
+                if not style_name:
+                    tf_hint = str(payload.get("entry_timeframe") or "15m").lower()
+                    style_name = "scalp" if tf_hint == "5m" else "swing" if tf_hint == "1h" else "day"
+                style_label = {"scalp": "SCALPING", "scalping": "SCALPING",
+                               "day": "DAY", "swing": "SWING", "hybrid": "DAY"}.get(style_name, "DAY")
+                tf = str(payload.get("entry_timeframe") or
+                         {"scalp": "5m", "scalping": "5m", "day": "15m",
+                          "swing": "1h", "hybrid": "15m"}.get(style_name, "15m")).upper()
+
+                def signal_price(value: Any) -> str:
+                    if value is None or value == "":
+                        return "—"
+                    try:
+                        number = float(value)
+                        precision = payload.get("price_precision")
+                        if precision is not None:
+                            return f"{number:.{max(0, min(12, int(precision))}f}"
+                        return f"{number:.12f}".rstrip("0").rstrip(".")
+                    except (TypeError, ValueError):
+                        return str(value)
+
+                entry = payload.get("entry")
+                if entry is None:
+                    entry = payload.get("entry_zone_low")
+                if entry is None and isinstance(payload.get("entry_zone"), dict):
+                    entry = payload["entry_zone"].get("low")
+                rr1 = payload.get("rr")
+                rr2 = payload.get("rr2")
+                rr_line = "⚖️ Risk/Reward: TP1 " + ("—" if rr1 is None else "1:" + str(rr1))
+                if rr2 is not None:
+                    rr_line += " & TP2 1:" + str(rr2)
+                direction = "🟢 LONG" if side == "LONG" else "🔴 SHORT"
+                lines = [
+                    base + "USDT " + direction + " SIGNAL · " + style_label,
+                    "🎯 Entry: " + signal_price(entry) + " (Follow " + tf + " Candle)",
+                    "🛡️ Stop Loss: " + signal_price(payload.get("stop_loss")),
+                    "🥇 TP1: " + signal_price(payload.get("tp1")),
+                    "🥈 TP2: " + signal_price(payload.get("tp2")),
+                    rr_line,
+                    "📣 Follow me for daily market analysis, crypto insights and trading signals.",
+                    "",
+                    "#" + base if base else "",
+                ]
+                text = "\n".join(line for line in lines if line or line == "")
             elif event_type == "closed":
                 text = f"TRADE CLOSED · {symbol} {side}\nEntry: {payload.get('entry', '—')} · Exit: {payload.get('close_price', '—')}\nRealized PnL: {float(payload.get('realized_pnl') or 0):+.2f} USDT\nResult: {payload.get('hit', 'Closed')}\nHistorical result, not a promise of future performance."
             else:
