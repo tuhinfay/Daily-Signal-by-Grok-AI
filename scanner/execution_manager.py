@@ -383,6 +383,70 @@ def _cancel_order_if_open(client: Any, order_id: str, symbol: str) -> bool:
         return False
 
 
+
+def execute_add(*, execution: dict, exchange_id: str, mode: str, symbol: str, side: str,
+                notional_usd: float, reference_price: float, client_factory=None) -> dict:
+    """Fast market DCA into an existing hedge-side position without resetting leverage."""
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    client = client_factory(exchange_id, mode)
+    try:
+        client.load_markets()
+        market_symbol, market = _symbol_for_market(client, symbol)
+        wanted = str(side).upper()
+        positions = client.fetch_positions([market_symbol])
+        position = next((p for p in positions or [] if str(p.get("symbol")) == market_symbol
+                         and str(p.get("side") or "").upper() == wanted
+                         and float(p.get("contracts") or 0) > 0), None)
+        if not position:
+            raise RuntimeError("EXCHANGE_POSITION_NOT_FOUND_FOR_DCA")
+        leverage = float(position.get("leverage") or execution.get("leverage") or 1)
+        free = _free_usdt(client, exchange_id)
+        required = float(notional_usd) / max(1.0, leverage) + float(notional_usd) * 0.001
+        if free + 1e-9 < required:
+            raise RuntimeError(f"INSUFFICIENT_EXCHANGE_BALANCE_FOR_DCA (need {required:.4f}; available {free:.4f} USDT)")
+        contract_size = float(market.get("contractSize") or 1)
+        raw_amount = (float(notional_usd) / float(reference_price)) / contract_size
+        amount = float(client.amount_to_precision(market_symbol, raw_amount))
+        if amount <= 0:
+            raise RuntimeError("DCA_AMOUNT_ROUNDED_TO_ZERO")
+        order_side = "buy" if wanted == "LONG" else "sell"
+        order = client.create_order(market_symbol, "market", order_side, amount, None,
+                                    _position_params(exchange_id, wanted, "CROSS"))
+        order_id = str(order.get("id") or "")
+        if not order_id:
+            raise RuntimeError("EXCHANGE_RETURNED_NO_DCA_ORDER_ID")
+        status = str(order.get("status") or "").lower()
+        filled = float(order.get("filled") or 0)
+        if filled <= 0:
+            try:
+                order = _fetch_order(client, order_id, market_symbol)
+                status = str(order.get("status") or "").lower()
+                filled = float(order.get("filled") or 0)
+            except Exception as exc:
+                return {"status": "PENDING", "order_id": order_id, "symbol": market_symbol,
+                        "reason": "DCA_ORDER_CREATED_STATUS_UNCONFIRMED: " + str(exc)[:160],
+                        "created_at": _now(), "requested_notional": round(float(notional_usd), 8)}
+        if filled <= 0:
+            return {"status": "PENDING", "order_id": order_id, "symbol": market_symbol,
+                    "exchange_status": status, "created_at": _now(),
+                    "requested_notional": round(float(notional_usd), 8)}
+        average = order.get("average") or order.get("price") or reference_price
+        state = fetch_position_state(execution={**execution, "symbol": market_symbol},
+                                     exchange_id=exchange_id, mode=mode, side=wanted,
+                                     client_factory=lambda _exchange, _mode: client)
+        return {"status": "OPEN" if state.get("found") else "PENDING",
+                "order_id": order_id, "symbol": market_symbol, "filled_amount": filled,
+                "average_price": average, "filled_notional": round(filled * contract_size * float(average), 8),
+                "actual_position_amount": state.get("contracts"),
+                "actual_entry_price": state.get("entry_price"), "actual_mark_price": state.get("mark_price"),
+                "leverage": state.get("leverage") or leverage, "exchange_status": status,
+                "requested_notional": round(float(notional_usd), 8), "created_at": _now()}
+    finally:
+        try: client.close()
+        except Exception: pass
+
 def cancel_entry_order(*, exchange_id: str, mode: str, symbol: str, order_id: str, client_factory=None) -> dict:
     if client_factory is None:
         from scanner.exchange_manager import create_exchange
