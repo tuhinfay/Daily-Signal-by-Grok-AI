@@ -327,9 +327,15 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
     except Exception:
         return {}
     now = datetime.now(timezone.utc)
+    event_at = now
+    if event_type == "signal" and payload.get("_social_event_created_at"):
+        try:
+            event_at = datetime.fromisoformat(str(payload["_social_event_created_at"]).replace("Z", "+00:00")).astimezone(timezone.utc)
+        except Exception:
+            event_at = now
     try:
         from zoneinfo import ZoneInfo
-        bd_now = now.astimezone(ZoneInfo("Asia/Dhaka"))
+        bd_now = event_at.astimezone(ZoneInfo("Asia/Dhaka"))
     except Exception:
         bd_now = now.astimezone(timezone.utc)
     today = bd_now.strftime("%Y-%m-%d")
@@ -519,4 +525,7 @@ def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
             worker = threading.Thread(target=_event_worker, name="social-publishing-worker", daemon=True)
             worker.start()
             _WORKER_STARTED = True
-        _EVENT_QUEUE.put((str(event_type), dict(payload or {})))
+        queued_payload = dict(payload or {})
+        if str(event_type).lower() == "signal":
+            queued_payload.setdefault("_social_event_created_at", datetime.now(timezone.utc).isoformat())
+        _EVENT_QUEUE.put((str(event_type), queued_payload))
