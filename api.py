@@ -608,7 +608,9 @@ def _social_publishing_defaults():
         "running_max_loss_usdt": 0.0, "running_post_mode": "once",
         "daily_limit": 20, "min_gap_minutes": 5}
         for name in ("telegram", "facebook", "binance_square")},
-        "referral_code": "", "result_delay_minutes": 2, "manual_approval": True}
+        "referral_code": "", "result_delay_minutes": 2, "manual_approval": True,
+        "signal_time_filter_enabled": False, "signal_time_mode": "ranges",
+        "signal_time_ranges": [], "signal_time_hours": [], "coin_daily_limit": 1}
 
 
 def _get_social_publishing_settings():
@@ -634,6 +636,18 @@ def _get_social_publishing_settings():
         defaults["referral_code"] = str(saved.get("referral_code") or "")[:80]
         defaults["result_delay_minutes"] = max(0, min(60, int(saved.get("result_delay_minutes", 2))))
         defaults["manual_approval"] = bool(saved.get("manual_approval", True))
+        defaults["signal_time_filter_enabled"] = bool(saved.get("signal_time_filter_enabled", False))
+        defaults["signal_time_mode"] = saved.get("signal_time_mode") if saved.get("signal_time_mode") in ("ranges", "hours") else "ranges"
+        defaults["coin_daily_limit"] = max(1, min(100, int(saved.get("coin_daily_limit", 1))))
+        ranges = saved.get("signal_time_ranges") if isinstance(saved.get("signal_time_ranges"), list) else []
+        clean_ranges = []
+        import re
+        for row in ranges[:24]:
+            if isinstance(row, dict) and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(row.get("from") or "")) and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(row.get("to") or "")):
+                if row["from"] != row["to"]: clean_ranges.append({"from": row["from"], "to": row["to"]})
+        defaults["signal_time_ranges"] = clean_ranges
+        hours = saved.get("signal_time_hours") if isinstance(saved.get("signal_time_hours"), list) else []
+        defaults["signal_time_hours"] = sorted({int(h) for h in hours if str(h).isdigit() and 0 <= int(h) <= 23})
     except Exception: pass
     return defaults
 
@@ -673,6 +687,20 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     try: clean["result_delay_minutes"] = max(0, min(60, int(body.get("result_delay_minutes", 2))))
     except (ValueError, TypeError): clean["result_delay_minutes"] = 2
     clean["manual_approval"] = bool(body.get("manual_approval", True))
+    clean["signal_time_filter_enabled"] = bool(body.get("signal_time_filter_enabled", False))
+    clean["signal_time_mode"] = body.get("signal_time_mode") if body.get("signal_time_mode") in ("ranges", "hours") else "ranges"
+    try: clean["coin_daily_limit"] = max(1, min(100, int(body.get("coin_daily_limit", 1))))
+    except (ValueError, TypeError): clean["coin_daily_limit"] = 1
+    import re
+    clean["signal_time_ranges"] = []
+    for row in (body.get("signal_time_ranges") if isinstance(body.get("signal_time_ranges"), list) else [])[:24]:
+        if not isinstance(row, dict): continue
+        start, end = str(row.get("from") or ""), str(row.get("to") or "")
+        if not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", start) or not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", end) or start == end:
+            return JSONResponse({"ok": False, "error": "Use valid 24-hour time ranges; start and end cannot match."}, status_code=400)
+        clean["signal_time_ranges"].append({"from": start, "to": end})
+    hours = body.get("signal_time_hours") if isinstance(body.get("signal_time_hours"), list) else []
+    clean["signal_time_hours"] = sorted({int(h) for h in hours if str(h).isdigit() and 0 <= int(h) <= 23})
     db.set_meta("social_publishing_settings", json.dumps(clean, separators=(",", ":")))
     credentials = social_publishing.credential_status()
     return {"ok": True, "settings": clean, "publishing_ready": {name: bool(row.get("configured")) for name, row in credentials.items()}}
@@ -4126,6 +4154,16 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="social-publishing-body">
         <div class="exchange-warning">Set a separate profit/loss filter for each platform. Automatic posts run only after a platform is enabled and its credentials are connected.</div>
         <div class="social-credential-note"><span>🔐</span><div><b>Secure API Connections</b><small>Credentials are encrypted before being saved to the app database. Secret values are never returned to the browser. Keep the local .social_credentials.key file with your database backup; do not commit it to GitHub.</small></div></div>
+        <details class="social-platform" id="socialAdvancedSignalSettings">
+          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">⚙️ Advanced · Smart Signal Posting</summary>
+          <div class="hint">Live-only posting. Signals found outside your selected hours are skipped, never queued.</div>
+          <label><input type="checkbox" id="social_signal_time_enabled"> Enable smart posting time filter</label>
+          <label>Schedule type</label><select id="social_signal_time_mode" onchange="toggleSocialSignalTimeMode()"><option value="ranges">Custom time ranges</option><option value="hours">Select individual hours</option></select>
+          <div id="socialSignalRangesBox"><label>Time ranges · one range per row (Bangladesh time, UTC+6)</label><textarea id="social_signal_time_ranges" rows="3" placeholder="12:00-14:00&#10;19:00-22:00"></textarea><span class="hint">Example: 12:00-14:00 and 19:00-22:00. Overnight ranges are supported, e.g. 22:00-02:00.</span></div>
+          <div id="socialSignalHoursBox" style="display:none"><label>Select allowed hours (Bangladesh time)</label><div id="social_signal_hours" class="row2" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:7px"></div></div>
+          <label>Maximum automatic signal posts per coin per Bangladesh day</label><input type="number" id="social_coin_daily_limit" min="1" max="100" value="1">
+          <span class="hint">Default is 1 per coin per day. Manual posts are not counted. Duplicate/retry events do not increase the count.</span>
+        </details>
         <div class="social-platform"><div class="social-platform-head"><b>Telegram API</b><span id="social_telegram_credential_status" class="hint">Not connected</span></div>
           <div class="row2"><div><label>Bot Token</label><input type="password" id="social_telegram_bot_token" autocomplete="new-password" placeholder="Paste Telegram bot token"></div><div><label>Chat ID / Channel @username</label><input id="social_telegram_chat_id" placeholder="@yourchannel or chat ID"></div></div>
           <div class="actions"><button class="btn dim" onclick="saveSocialCredentials('telegram')">Save Telegram API</button><button class="btn dim" onclick="testSocialCredentials('telegram')">Test Connection</button></div></div>
@@ -4555,6 +4593,12 @@ async function loadSocialPublishingSettings(){
    }}
   socialField('social_referral_code').value=c.referral_code||'';socialField('social_result_delay').value=c.result_delay_minutes??2;
   socialField('social_manual_approval').checked=c.manual_approval!==false;
+  socialField('social_signal_time_enabled').checked=!!c.signal_time_filter_enabled;
+  socialField('social_signal_time_mode').value=c.signal_time_mode||'ranges';
+  socialField('social_signal_time_ranges').value=(c.signal_time_ranges||[]).map(x=>x.from+'-'+x.to).join('\\n');
+  socialField('social_coin_daily_limit').value=c.coin_daily_limit??1;
+  const hourBox=socialField('social_signal_hours');if(hourBox){hourBox.innerHTML=Array.from({length:24},(_,h)=>'<label style="display:flex;align-items:center;gap:5px"><input type="checkbox" value="'+h+'" '+((c.signal_time_hours||[]).includes(h)?'checked':'')+'> '+String(h).padStart(2,'0')+':00</label>').join('');}
+  toggleSocialSignalTimeMode();
   for(const [name,row] of Object.entries(d.credentials||{})){const el=socialField('social_'+name+'_credential_status');if(el)el.textContent=row.configured?'Credentials saved · encrypted':'Not configured';}
  }catch(e){}
 }
@@ -4584,7 +4628,14 @@ async function publishManualSocialPost(){
   status.textContent='Published · '+(d.post_id||'post ID unavailable')+(d.url?' · '+d.url:'');toast('Post published successfully');
  }catch(e){status.textContent=e.message||'Publishing failed';}
 }
+function toggleSocialSignalTimeMode(){
+ const mode=socialField('social_signal_time_mode')?.value||'ranges';
+ const ranges=socialField('socialSignalRangesBox'),hours=socialField('socialSignalHoursBox');
+ if(ranges)ranges.style.display=mode==='ranges'?'grid':'none';
+ if(hours)hours.style.display=mode==='hours'?'grid':'none';
+}
 async function saveSocialPublishingSettings(){
+
  const platforms={};for(const name of ['telegram','facebook','binance_square']){
   const get=k=>socialField('social_'+name+'_'+k);
   platforms[name]={enabled:get('enabled').checked,signals_enabled:get('signals').checked,results_enabled:get('results').checked,result_filter:get('filter').value,
@@ -4592,7 +4643,13 @@ async function saveSocialPublishingSettings(){
    running_filter:get('running_filter').value,running_min_profit_usdt:Number(get('running_min_profit').value||0),running_max_loss_usdt:Number(get('running_max_loss').value||0),
    running_post_mode:get('running_post_mode').value,daily_limit:Number(get('daily_limit').value||20),min_gap_minutes:Number(get('gap').value||5)};
  }
- const body={platforms,referral_code:socialField('social_referral_code').value,result_delay_minutes:Number(socialField('social_result_delay').value||2),manual_approval:socialField('social_manual_approval').checked};
+ const rangeText=socialField('social_signal_time_ranges').value;
+ const ranges=rangeText.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean).map(line=>{const m=line.match(/^(\\d{2}:\\d{2})\\s*-\\s*(\\d{2}:\\d{2})$/);return m?{from:m[1],to:m[2]}:null;});
+ if(ranges.length!==rangeText.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean).length){status.textContent='Invalid time range. Use HH:MM-HH:MM.';return;}
+ const body={platforms,referral_code:socialField('social_referral_code').value,result_delay_minutes:Number(socialField('social_result_delay').value||2),manual_approval:socialField('social_manual_approval').checked,
+  signal_time_filter_enabled:socialField('social_signal_time_enabled').checked,signal_time_mode:socialField('social_signal_time_mode').value,
+  signal_time_ranges:ranges,signal_time_hours:[...socialField('social_signal_hours').querySelectorAll('input:checked')].map(x=>Number(x.value)),
+  coin_daily_limit:Number(socialField('social_coin_daily_limit').value||1)};
  const status=socialField('socialPublishingStatus');status.textContent='Saving…';
  try{const r=await fetch('/api/social-publishing/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();
   if(!r.ok||!d.ok)throw new Error(d.error||'Save failed');status.textContent='Publishing preferences saved';toast('Publishing preferences saved');
