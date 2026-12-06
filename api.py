@@ -2325,6 +2325,29 @@ def _open_trade_symbols():
     })
 
 
+def _classify_trailing_exit_hit(trigger: Optional[str], side: str, entry: float,
+                               initial_stop: float, current_stop: float,
+                               trailing_active: bool, smart_trailing_active: bool,
+                               tp1_filled: bool) -> tuple[Optional[str], bool]:
+    """Label exits caused by a moved trailing/profit-lock stop without guessing."""
+    if not trigger:
+        return trigger, False
+    moved = False
+    if initial_stop > 0 and current_stop > 0:
+        tolerance = max(1e-12, initial_stop * 1e-9)
+        moved = (current_stop > initial_stop + tolerance) if side == "LONG" else (current_stop < initial_stop - tolerance)
+    else:
+        moved = bool(trailing_active or smart_trailing_active or tp1_filled)
+    if not moved:
+        return trigger, False
+    if trigger == "SL":
+        profitable_stop = current_stop > entry if side == "LONG" else current_stop < entry
+        return ("TP_TRAILING" if profitable_stop else "SL_TRAILING"), True
+    if trigger in ("TP1", "TP2"):
+        return trigger + "_TRAILING", True
+    return trigger, False
+
+
 def _apply_trade_price(symbol: str, price: float) -> bool:
     changed = False
     symbol = str(symbol).upper().replace("/", "").split(":")[0]
@@ -2583,17 +2606,11 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
 
         initial_stop = float(t.get("initial_stop_loss") or 0)
         current_stop = float(t.get("stop_loss") or 0)
-        if initial_stop > 0 and current_stop > 0:
-            trailing_stop_moved = (current_stop > initial_stop + max(1e-12, initial_stop * 1e-9)) if side == "LONG" else (current_stop < initial_stop - max(1e-12, initial_stop * 1e-9))
-        else:
-            trailing_stop_moved = bool(t.get("trailing_active") or t.get("smart_trailing_last_stop") or t.get("tp1_filled"))
-        hit_label = trigger
-        if trigger == "SL" and trailing_stop_moved:
-            stop_is_profit = current_stop > entry if side == "LONG" else current_stop < entry
-            hit_label = "TP_TRAILING" if stop_is_profit else "SL_TRAILING"
-            t["trailing_exit"] = True
-        elif trigger in ("TP1", "TP2") and trailing_stop_moved:
-            hit_label = trigger + "_TRAILING"
+        hit_label, trailing_exit = _classify_trailing_exit_hit(
+            trigger, side, entry, initial_stop, current_stop,
+            bool(t.get("trailing_active")), bool(t.get("smart_trailing_last_stop")),
+            bool(t.get("tp1_filled")))
+        if trailing_exit:
             t["trailing_exit"] = True
 
         if trigger == "TP1":
