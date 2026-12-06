@@ -4966,7 +4966,7 @@ async function submitTrade(){
     const requestUrl=dcaParent?('/api/trades/'+encodeURIComponent(dcaParent)+'/dca'):'/api/trades';
     const response=await fetch(requestUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody)});
     const d=await response.json();
-    if(response.ok&&d.ok){closeModal();toast(d.exchange_placing?'Exchange order queued · syncing':(dcaParent?'DCA added':(d.pending?'Limit order placed':(d.auto_dca?'Auto DCA added':(d.duplicate?'Position updated':'Trade opened')))));speak(m_symbol.value.replace('USDT','')+(dcaParent?' DCA added':' opened'));if(d.account)setAcc(d.account);pinManual=false;showTab('trades');}
+    if(response.ok&&d.ok){closeModal();toast(d.exchange_placing?'Exchange order queued · syncing':(d.pending?(dcaParent?'DCA submitted · waiting for exchange fill':'Limit order placed'):(dcaParent?'DCA added':(d.auto_dca?'Auto DCA added':(d.duplicate?'Position updated':'Trade opened')))));speak(m_symbol.value.replace('USDT','')+(dcaParent?(d.pending?' DCA submitted':' DCA added'):' opened'));if(d.account)setAcc(d.account);pinManual=false;showTab('trades');}
     else{const detail=Array.isArray(d.detail)?d.detail.map(x=>x.msg||x.loc?.join('.')).join(', '):d.detail;const venueErrors=Object.entries(d.exchange_results||{}).map(([name,row])=>name.toUpperCase()+': '+(row.reason||row.status||'REJECTED'));const message=[d.error||detail||('Order failed · HTTP '+response.status),...venueErrors.filter(x=>!(d.error||'').includes(x))].join(' — ');toast(message,8000);}
   }catch(e){console.error('submitTrade',e);toast('Order request failed: '+(e.message||'network error'),5000);}
   finally{submitBtn.disabled=false;submitBtn.textContent='Open Trade';}
