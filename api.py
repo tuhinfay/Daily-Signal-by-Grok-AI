@@ -1552,6 +1552,51 @@ def _auto_trade_result_payload(result):
     return {"ok": False, "error": f"Trade creation returned an unreadable response ({status_code or type(result).__name__})"}, status_code
 
 
+def _auto_dca_trigger_plan(position: Dict[str, Any], mark: float, cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return a validated DCA trigger plan for one position, independent of its coin."""
+    try:
+        mark = float(mark or 0)
+        entry = float(position.get("entry") or 0)
+        side = str(position.get("side") or "").upper()
+        adds = int(position.get("dca_count") or 0)
+        if mark <= 0 or entry <= 0 or side not in ("LONG", "SHORT"):
+            return None
+        gap = max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
+        max_adds = max(1, min(int(cfg.get("dca_max_orders") or 2), 10))
+        if adds >= max_adds or position.get("auto_dca_pending"):
+            return None
+        history = position.get("dca_history") or []
+        ref_mode = str(cfg.get("dca_reference_mode") or "original").lower()
+        if ref_mode not in ("original", "average", "last"):
+            ref_mode = "original"
+        original = float(position.get("original_entry") or (history[0].get("price") if history else entry) or entry)
+        step = max(1, int(position.get("dca_next_step") or (adds + 1)))
+        if ref_mode == "original":
+            anchor, threshold = original, gap * step
+        elif ref_mode == "average":
+            anchor, threshold = entry, gap
+        else:
+            anchor = float(history[-1].get("price") or entry) if history else entry
+            threshold = gap
+        if anchor <= 0:
+            return None
+        triggered = mark <= anchor * (1 - threshold) if side == "LONG" else mark >= anchor * (1 + threshold)
+        if bool(cfg.get("dca_smart_catchup", True)) and ref_mode != "original" and position.get("dca_wait_rearm"):
+            recovered = mark >= anchor * (1 - threshold) if side == "LONG" else mark <= anchor * (1 + threshold)
+            if recovered:
+                position["dca_wait_rearm"] = False
+            return None
+        adverse_pct = ((original - mark) / original * 100.0) if side == "LONG" else ((mark - original) / original * 100.0)
+        range_min = max(0.0, float(cfg.get("dca_range_min_pct") or 0))
+        range_max = max(0.0, float(cfg.get("dca_range_max_pct") or 0))
+        if not triggered or adverse_pct < range_min or (range_max and adverse_pct > range_max):
+            return None
+        return {"step": step, "adds": adds, "original": original, "ref_mode": ref_mode,
+                "anchor": anchor, "adverse_pct": adverse_pct, "gap": gap}
+    except (TypeError, ValueError, OverflowError, IndexError, AttributeError):
+        return None
+
+
 def _store_auto_trade_runtime(runtime):
     global _auto_trade_runtime
     payload = dict(runtime)
@@ -1614,37 +1659,14 @@ def _run_paper_auto_bot(signals):
                 mark = float(_cache.get("prices", {}).get(position.get("symbol")) or position.get("current_price") or 0)
                 entry0 = float(position.get("entry") or 0)
                 if mark <= 0 or entry0 <= 0: continue
-                history = position.get("dca_history") or []
                 side0 = str(position.get("side") or "").upper()
-                if side0 not in ("LONG", "SHORT"):
-                    position["last_dca_rejection"] = "Invalid position side; expected LONG or SHORT"
-                    position["last_dca_rejection_at"] = now.isoformat()
-                    db.save_trade(position)
+                plan = _auto_dca_trigger_plan(position, mark, cfg)
+                if not plan:
                     continue
-                if position.get("auto_dca_pending"):
-                    continue
-                ref_mode = str(cfg.get("dca_reference_mode") or "original").lower()
-                original = float(position.get("original_entry") or (history[0].get("price") if history else entry0) or entry0)
-                step = max(1, int(position.get("dca_next_step") or (adds + 1)))
-                if ref_mode == "original":
-                    anchor = original
-                    threshold = gap * step
-                elif ref_mode == "average":
-                    anchor = entry0
-                    threshold = gap
-                else:
-                    anchor = float(history[-1].get("price") or entry0) if history else entry0
-                    threshold = gap
-                triggered = mark <= anchor * (1-threshold) if side0 == "LONG" else mark >= anchor * (1+threshold)
-                if bool(cfg.get("dca_smart_catchup", True)) and ref_mode != "original" and position.get("dca_wait_rearm"):
-                    recovered = mark >= anchor * (1-threshold) if side0 == "LONG" else mark <= anchor * (1+threshold)
-                    if recovered:
-                        position["dca_wait_rearm"] = False
-                    triggered = False
-                dca_reference = original
-                adverse_pct = ((dca_reference-mark)/dca_reference*100.0) if side0 == "LONG" and dca_reference > 0 else ((mark-dca_reference)/dca_reference*100.0) if dca_reference > 0 else 0.0
-                range_min = max(0.0, float(cfg.get("dca_range_min_pct") or 0)); range_max = max(0.0, float(cfg.get("dca_range_max_pct") or 0))
-                if not triggered or adverse_pct < range_min or (range_max and adverse_pct > range_max): continue
+                step = plan["step"]
+                original = plan["original"]
+                ref_mode = plan["ref_mode"]
+                adverse_pct = plan["adverse_pct"]
                 base_notional = float(position.get("auto_dca_base_usd") or cfg.get("amount_usd") or 50)
                 add_notional = base_notional * (multiplier ** adds)
                 lev0 = max(1, int(position.get("leverage") or 1))
