@@ -560,7 +560,10 @@ def update_exchange_settings(body: Dict[str, Any]):
 
 def _social_publishing_defaults():
     return {"platforms": {name: {"enabled": False, "signals_enabled": False, "results_enabled": False,
-        "result_filter": "all", "min_profit_usdt": 0.0, "max_loss_usdt": 0.0, "daily_limit": 20, "min_gap_minutes": 5}
+        "result_filter": "all", "min_profit_usdt": 0.0, "max_loss_usdt": 0.0,
+        "running_enabled": False, "running_filter": "all", "running_min_profit_usdt": 0.0,
+        "running_max_loss_usdt": 0.0, "running_post_mode": "once",
+        "daily_limit": 20, "min_gap_minutes": 5}
         for name in ("telegram", "facebook", "binance_square")},
         "referral_code": "", "result_delay_minutes": 2, "manual_approval": True}
 
@@ -575,13 +578,15 @@ def _get_social_publishing_settings():
             item = raw.get(name) if isinstance(raw.get(name), dict) else {}
             merged = {**base, **item}
             if merged.get("result_filter") not in ("all", "profit", "loss"): merged["result_filter"] = "all"
+            if merged.get("running_filter") not in ("all", "profit", "loss"): merged["running_filter"] = "all"
+            if merged.get("running_post_mode") not in ("once", "update"): merged["running_post_mode"] = "once"
             for key, low, high in (("daily_limit", 1, 500), ("min_gap_minutes", 0, 1440)):
                 try: merged[key] = max(low, min(high, int(merged.get(key, base[key]))))
                 except (ValueError, TypeError): merged[key] = base[key]
-            for key in ("min_profit_usdt", "max_loss_usdt"):
+            for key in ("min_profit_usdt", "max_loss_usdt", "running_min_profit_usdt", "running_max_loss_usdt"):
                 try: merged[key] = max(0.0, min(1e12, float(merged.get(key, 0) or 0)))
                 except (ValueError, TypeError): merged[key] = 0.0
-            for key in ("enabled", "signals_enabled", "results_enabled"): merged[key] = bool(merged.get(key))
+            for key in ("enabled", "signals_enabled", "results_enabled", "running_enabled"): merged[key] = bool(merged.get(key))
             defaults["platforms"][name] = merged
         defaults["referral_code"] = str(saved.get("referral_code") or "")[:80]
         defaults["result_delay_minutes"] = max(0, min(60, int(saved.get("result_delay_minutes", 2))))
@@ -605,16 +610,21 @@ def save_social_publishing_settings(body: Dict[str, Any]):
         merged = {**base, **item}
         if merged.get("result_filter") not in ("all", "profit", "loss"):
             return JSONResponse({"ok": False, "error": "Invalid closed-trade filter: " + name}, status_code=400)
+        if merged.get("running_filter") not in ("all", "profit", "loss") or merged.get("running_post_mode") not in ("once", "update"):
+            return JSONResponse({"ok": False, "error": "Invalid running-trade publishing option: " + name}, status_code=400)
         try:
             merged["daily_limit"] = max(1, min(500, int(merged.get("daily_limit", 20))))
             merged["min_gap_minutes"] = max(0, min(1440, int(merged.get("min_gap_minutes", 5))))
             merged["min_profit_usdt"] = max(0.0, min(1e12, float(merged.get("min_profit_usdt", 0) or 0)))
             merged["max_loss_usdt"] = max(0.0, min(1e12, float(merged.get("max_loss_usdt", 0) or 0)))
+            merged["running_min_profit_usdt"] = max(0.0, min(1e12, float(merged.get("running_min_profit_usdt", 0) or 0)))
+            merged["running_max_loss_usdt"] = max(0.0, min(1e12, float(merged.get("running_max_loss_usdt", 0) or 0)))
         except (ValueError, TypeError):
             return JSONResponse({"ok": False, "error": "Invalid publishing limits: " + name}, status_code=400)
         clean["platforms"][name] = {key: merged[key] for key in ("enabled", "signals_enabled", "results_enabled",
-            "result_filter", "min_profit_usdt", "max_loss_usdt", "daily_limit", "min_gap_minutes")}
-        for key in ("enabled", "signals_enabled", "results_enabled"): clean["platforms"][name][key] = bool(clean["platforms"][name][key])
+            "result_filter", "min_profit_usdt", "max_loss_usdt", "running_enabled", "running_filter",
+            "running_min_profit_usdt", "running_max_loss_usdt", "running_post_mode", "daily_limit", "min_gap_minutes")}
+        for key in ("enabled", "signals_enabled", "results_enabled", "running_enabled"): clean["platforms"][name][key] = bool(clean["platforms"][name][key])
     clean["referral_code"] = str(body.get("referral_code") or "")[:80]
     try: clean["result_delay_minutes"] = max(0, min(60, int(body.get("result_delay_minutes", 2))))
     except (ValueError, TypeError): clean["result_delay_minutes"] = 2
@@ -3970,14 +3980,32 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <div class="social-platform"><div class="social-platform-head"><b>Telegram</b><label><input type="checkbox" id="social_telegram_enabled"> Enable</label></div>
         <div class="row2"><label><input type="checkbox" id="social_telegram_signals"> Auto-post signals</label><label><input type="checkbox" id="social_telegram_results"> Auto-post closed trades</label></div>
         <label>Closed trade filter</label><select id="social_telegram_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
+        <div class="social-running"><b>Running Trade Auto-post</b>
+        <label><input type="checkbox" id="social_telegram_running_enabled"> Auto-post while trade is running</label>
+        <label>Running trade filter</label><select id="social_telegram_running_filter"><option value="all">All running trades</option><option value="profit">Profit only · PnL above 0</option><option value="loss">Loss only · PnL below 0</option></select>
+        <div class="row2"><div><label>Minimum running profit (USDT)</label><input type="number" id="social_telegram_running_min_profit" min="0" step="any" value="0"></div><div><label>Maximum running loss (USDT)</label><input type="number" id="social_telegram_running_max_loss" min="0" step="any" value="0"></div></div>
+        <label>Post behavior</label><select id="social_telegram_running_post_mode"><option value="once">Post once when condition first matches</option><option value="update">Post updates when PnL changes</option></select>
+        <span class="hint">Running posts must be labeled LIVE PnL, never shown as closed profit. Thresholds use current unrealized PnL.</span></div>
         <div class="row2"><div><label>Minimum profit (USDT)</label><input type="number" id="social_telegram_min_profit" min="0" step="any" value="0"></div><div><label>Maximum loss (USDT)</label><input type="number" id="social_telegram_max_loss" min="0" step="any" value="0"></div></div>
         <div class="row2"><div><label>Daily post limit</label><input type="number" id="social_telegram_daily_limit" min="1" max="500" value="20"></div><div><label>Minimum gap (minutes)</label><input type="number" id="social_telegram_gap" min="0" max="1440" value="5"></div></div></div><div class="social-platform"><div class="social-platform-head"><b>Facebook Page</b><label><input type="checkbox" id="social_facebook_enabled"> Enable</label></div>
         <div class="row2"><label><input type="checkbox" id="social_facebook_signals"> Auto-post signals</label><label><input type="checkbox" id="social_facebook_results"> Auto-post closed trades</label></div>
         <label>Closed trade filter</label><select id="social_facebook_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
+        <div class="social-running"><b>Running Trade Auto-post</b>
+        <label><input type="checkbox" id="social_facebook_running_enabled"> Auto-post while trade is running</label>
+        <label>Running trade filter</label><select id="social_facebook_running_filter"><option value="all">All running trades</option><option value="profit">Profit only · PnL above 0</option><option value="loss">Loss only · PnL below 0</option></select>
+        <div class="row2"><div><label>Minimum running profit (USDT)</label><input type="number" id="social_facebook_running_min_profit" min="0" step="any" value="0"></div><div><label>Maximum running loss (USDT)</label><input type="number" id="social_facebook_running_max_loss" min="0" step="any" value="0"></div></div>
+        <label>Post behavior</label><select id="social_facebook_running_post_mode"><option value="once">Post once when condition first matches</option><option value="update">Post updates when PnL changes</option></select>
+        <span class="hint">Running posts must be labeled LIVE PnL, never shown as closed profit. Thresholds use current unrealized PnL.</span></div>
         <div class="row2"><div><label>Minimum profit (USDT)</label><input type="number" id="social_facebook_min_profit" min="0" step="any" value="0"></div><div><label>Maximum loss (USDT)</label><input type="number" id="social_facebook_max_loss" min="0" step="any" value="0"></div></div>
         <div class="row2"><div><label>Daily post limit</label><input type="number" id="social_facebook_daily_limit" min="1" max="500" value="20"></div><div><label>Minimum gap (minutes)</label><input type="number" id="social_facebook_gap" min="0" max="1440" value="5"></div></div></div><div class="social-platform"><div class="social-platform-head"><b>Binance Square</b><label><input type="checkbox" id="social_binance_square_enabled"> Enable</label></div>
         <div class="row2"><label><input type="checkbox" id="social_binance_square_signals"> Auto-post signals</label><label><input type="checkbox" id="social_binance_square_results"> Auto-post closed trades</label></div>
         <label>Closed trade filter</label><select id="social_binance_square_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
+        <div class="social-running"><b>Running Trade Auto-post</b>
+        <label><input type="checkbox" id="social_binance_square_running_enabled"> Auto-post while trade is running</label>
+        <label>Running trade filter</label><select id="social_binance_square_running_filter"><option value="all">All running trades</option><option value="profit">Profit only · PnL above 0</option><option value="loss">Loss only · PnL below 0</option></select>
+        <div class="row2"><div><label>Minimum running profit (USDT)</label><input type="number" id="social_binance_square_running_min_profit" min="0" step="any" value="0"></div><div><label>Maximum running loss (USDT)</label><input type="number" id="social_binance_square_running_max_loss" min="0" step="any" value="0"></div></div>
+        <label>Post behavior</label><select id="social_binance_square_running_post_mode"><option value="once">Post once when condition first matches</option><option value="update">Post updates when PnL changes</option></select>
+        <span class="hint">Running posts must be labeled LIVE PnL, never shown as closed profit. Thresholds use current unrealized PnL.</span></div>
         <div class="row2"><div><label>Minimum profit (USDT)</label><input type="number" id="social_binance_square_min_profit" min="0" step="any" value="0"></div><div><label>Maximum loss (USDT)</label><input type="number" id="social_binance_square_max_loss" min="0" step="any" value="0"></div></div>
         <div class="row2"><div><label>Daily post limit</label><input type="number" id="social_binance_square_daily_limit" min="1" max="500" value="20"></div><div><label>Minimum gap (minutes)</label><input type="number" id="social_binance_square_gap" min="0" max="1440" value="5"></div></div></div>
         <div class="social-platform"><b>Bybit / ByX</b><span class="hint">Official public publishing API support is not yet verified.</span></div>
@@ -4351,7 +4379,7 @@ function socialField(id){return document.getElementById(id);}
 async function loadSocialPublishingSettings(){
  try{const r=await fetch('/api/social-publishing/settings',{cache:'no-store'}),d=await r.json();if(!r.ok||!d.ok)return;
   const c=d.settings||{};for(const [name,p] of Object.entries(c.platforms||{})){
-   for(const [key,value] of Object.entries({enabled:p.enabled,signals:p.signals_enabled,results:p.results_enabled,filter:p.result_filter,min_profit:p.min_profit_usdt,max_loss:p.max_loss_usdt,daily_limit:p.daily_limit,gap:p.min_gap_minutes})){
+   for(const [key,value] of Object.entries({enabled:p.enabled,signals:p.signals_enabled,results:p.results_enabled,filter:p.result_filter,min_profit:p.min_profit_usdt,max_loss:p.max_loss_usdt,running_enabled:p.running_enabled,running_filter:p.running_filter,running_min_profit:p.running_min_profit_usdt,running_max_loss:p.running_max_loss_usdt,running_post_mode:p.running_post_mode,daily_limit:p.daily_limit,gap:p.min_gap_minutes})){
     const el=socialField('social_'+name+'_'+key);if(el)el.type==='checkbox'?el.checked=!!value:el.value=value??'';
    }}
   socialField('social_referral_code').value=c.referral_code||'';socialField('social_result_delay').value=c.result_delay_minutes??2;
@@ -4362,7 +4390,9 @@ async function saveSocialPublishingSettings(){
  const platforms={};for(const name of ['telegram','facebook','binance_square']){
   const get=k=>socialField('social_'+name+'_'+k);
   platforms[name]={enabled:get('enabled').checked,signals_enabled:get('signals').checked,results_enabled:get('results').checked,result_filter:get('filter').value,
-   min_profit_usdt:Number(get('min_profit').value||0),max_loss_usdt:Number(get('max_loss').value||0),daily_limit:Number(get('daily_limit').value||20),min_gap_minutes:Number(get('gap').value||5)};
+   min_profit_usdt:Number(get('min_profit').value||0),max_loss_usdt:Number(get('max_loss').value||0),running_enabled:get('running_enabled').checked,
+   running_filter:get('running_filter').value,running_min_profit_usdt:Number(get('running_min_profit').value||0),running_max_loss_usdt:Number(get('running_max_loss').value||0),
+   running_post_mode:get('running_post_mode').value,daily_limit:Number(get('daily_limit').value||20),min_gap_minutes:Number(get('gap').value||5)};
  }
  const body={platforms,referral_code:socialField('social_referral_code').value,result_delay_minutes:Number(socialField('social_result_delay').value||2),manual_approval:socialField('social_manual_approval').checked};
  const status=socialField('socialPublishingStatus');status.textContent='Saving…';
