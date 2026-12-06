@@ -4582,32 +4582,26 @@ async function copyPublicSignal(s){
  const base=String(s.symbol||'').toUpperCase().replace('/','').replace(':USDT','').replace(/USDT$/,'').replace(/[^A-Z0-9]/g,'');
  const selectedStyle=(typeof style!=='undefined'&&style!=='all')?String(style).toLowerCase():'';
  const styleName=String(s.trade_style||selectedStyle||(String(s.entry_timeframe||'15m').toLowerCase()==='5m'?'scalp':String(s.entry_timeframe||'15m').toLowerCase()==='1h'?'swing':'day')).toLowerCase();
- const styleMap={scalp:'SCALPING TRADE',day:'DAY TRADE',swing:'SWING TRADE',hybrid:'HYBRID TRADE'};
- const styleLabel=styleMap[styleName]||styleName.toUpperCase()+' TRADE';
+ const styleMap={scalp:'SCALPING',day:'DAY',swing:'SWING',hybrid:'DAY'};
+ const styleLabel=styleMap[styleName]||'DAY';
  const tf=String(s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[styleName]||'15m')).toUpperCase();
  const price=v=>v==null||v===''?'—':fmtSymbolPrice(s.symbol,v,s.price_precision);
  const entry=s.entry??s.entry_zone_low??(s.entry_zone&&s.entry_zone.low);
- const aliases={BTC:'Bitcoin',ETH:'Ethereum',BNB:'BNB',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',ADA:'Cardano',LINK:'Chainlink',AVAX:'Avalanche',LTC:'Litecoin',TRX:'TRON',TON:'Toncoin',SUI:'Sui',CKB:'NervosNetwork'};
- const coin=String(s.coin_name||s.base_asset_name||aliases[base]||base).trim();
  const side=String(s.side||'').toUpperCase(),long=side==='LONG';
  const rr1=s.rr==null?'—':'1:'+s.rr,rr2=s.rr2==null?'—':'1:'+s.rr2;
- const reasons=Array.isArray(s.reasons)?s.reasons.map(x=>String(x).trim()).filter(Boolean).slice(0,2):[];
- const analysis=reasons.length?reasons.join('; '):'Signal setup generated from the configured market filters. Wait for price confirmation near the planned entry.';
- const slug=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
- const tags=[...new Set(['#'+base,'#'+slug(coin),'#CryptoTrading'])].filter(x=>x.length>1).slice(0,4);
+ const rrLine='⚖️ Risk/Reward: TP1 '+rr1+(s.rr2==null?'':' & TP2 '+rr2);
+ const tags=base?'#'+base:'';
  const out=[
-  coin+' ('+base+'USDT) '+(long?'🟢 LONG':'🔴 SHORT')+' SIGNAL · '+styleLabel,
-  '🎯 Entry: '+price(entry)+' (Follow ⏱️ '+tf+' 📊 Candle)',
+  base+'USDT '+(long?'🟢 LONG':'🔴 SHORT')+' SIGNAL · '+styleLabel,
+  '🎯 Entry: '+price(entry)+' (Follow '+tf+' Candle)',
   '🛡️ Stop Loss: '+price(s.stop_loss),
   '🥇 TP1: '+price(s.tp1),
   '🥈 TP2: '+price(s.tp2),
-  '⚖️ Risk/Reward: TP1 '+rr1+(s.rr2==null?'':' · TP2 '+rr2),
-  '📊 Analysis: '+analysis,
-  '🔔 Follow for daily market analysis, crypto insights and trading signals.',
-  '⚠️ Analysis only · Manage risk carefully.',
+  rrLine,
+  '📣 Follow me for daily market analysis, crypto insights and trading signals.',
   '',
-  tags.join(' ')
- ].join('\n');
+  tags
+ ].filter((line,i,arr)=>line!==''||i===arr.length-2).join('\n');
  try{let copied=false;if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}if(!copied)throw new Error('Clipboard unavailable');toast('Public signal post copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
 }
 function cardHTML(s){
@@ -4983,6 +4977,8 @@ function drawBinanceShareCard(t){
    c.width=2242;c.height=3072;ctx.scale(2,2);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.clearRect(0,0,1121,1536);ctx.drawImage(bg,0,0,1121,1536);
    const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(18,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
    const name='Win Ratio 100% VIP Trader';
+   // Keep the original Binance template image untouched; align the one-line trader name
+   // in the existing profile-header text slot beside the profile picture.
    tx(name,202,140,43,'#fff','700',850);
    tx(shareCardTimestamp(closed?(t.closed_at||t.created_at):(t.created_at||Date.now())),202,274,29,'#e8e8e8','400');
    const sym=String(t.symbol||'BTCUSDT').replace('/','').replace(':USDT','').replace(':','');
