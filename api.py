@@ -415,7 +415,7 @@ def _apply_tp1_exchange_profit_lock(trade):
             execution["profit_lock_stop_verified"] = True
         except Exception as exc:
             execution["profit_lock_stop_verified"] = False
-            execution["profit_lock_error"] = str(exc)[:220]
+            execution["profit_lock_error"] = social_publishing.safe_error(exc)
             failures[exchange_id] = execution["profit_lock_error"]
     trade["tp1_profit_lock_price"] = stop_price
     trade["tp1_exchange_stop_verified"] = not failures and all(
@@ -686,7 +686,7 @@ def save_social_publishing_credentials(body: Dict[str, Any]):
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     except Exception as exc:
-        return JSONResponse({"ok": False, "error": str(exc)[:220]}, status_code=500)
+        return JSONResponse({"ok": False, "error": social_publishing.safe_error(exc)}, status_code=500)
 
 
 @app.post("/api/social-publishing/test")
@@ -696,7 +696,7 @@ def test_social_publishing_connection(body: Dict[str, Any]):
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     except Exception as exc:
-        return JSONResponse({"ok": False, "error": str(exc)[:220]}, status_code=400)
+        return JSONResponse({"ok": False, "error": social_publishing.safe_error(exc)}, status_code=400)
 
 
 @app.post("/api/social-publishing/publish")
@@ -706,7 +706,7 @@ def publish_social_post(body: Dict[str, Any]):
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     except Exception as exc:
-        return JSONResponse({"ok": False, "error": str(exc)[:220]}, status_code=400)
+        return JSONResponse({"ok": False, "error": social_publishing.safe_error(exc)}, status_code=400)
 
 
 @app.post("/api/exchanges/{exchange_id}/agreement-blocks/clear")
@@ -1479,7 +1479,7 @@ def _run_paper_auto_bot(signals):
                                 mode=position.get("exchange_mode") or _get_exchange_ui_state()["mode"],
                                 side=side0, stop_loss=float(position["stop_loss"])))
                         except Exception as exc:
-                            position["dca_protection_error"] = str(exc)[:220]
+                            position["dca_protection_error"] = social_publishing.safe_error(exc)
                 _update_trade_liquidation_fields(position)
                 db.save_trade(position)
         bot_closed_today = [t for t in _trades.values() if t.get("auto_trade") and t.get("status") == "CLOSED" and str(t.get("closed_at") or "").startswith(today.isoformat())]
@@ -2172,7 +2172,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                                     mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
                                     side=side, stop_loss=float(t["stop_loss"])))
                             except Exception as exc:
-                                t["dca_protection_error"] = str(exc)[:220]
+                                t["dca_protection_error"] = social_publishing.safe_error(exc)
                     print(f"[trade-dca] {t.get('symbol')} add {adds+1} @ {price}")
         if t.get("tp1_filled") and t.get("exchange_executions") and not t.get("tp1_exchange_stop_verified"):
             last_lock_attempt = t.get("tp1_profit_lock_last_attempt")
@@ -2270,7 +2270,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                                 side=side, callback_rate=callback, activation_price=activation or entry))
                             execution.pop("native_trailing_error", None)
                         except Exception as exc:
-                            execution["native_trailing_error"] = str(exc)[:220]
+                            execution["native_trailing_error"] = social_publishing.safe_error(exc)
 
         previous_hit = t.get("hit")
         if side == "LONG":
@@ -2376,7 +2376,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                             side=side, callback_rate=float(t.get("callback_rate") or 0.3),
                             activation_price=float(t.get("trailing_activation_price") or price)))
                     except Exception as exc:
-                        execution["native_trailing_error"] = str(exc)[:220]
+                        execution["native_trailing_error"] = social_publishing.safe_error(exc)
             remaining_pnl = (price - entry) * remaining_qty if side == "LONG" else (entry - price) * remaining_qty
             t["unrealized_pnl"] = round(remaining_pnl, 4)
         elif trigger == "SL":
