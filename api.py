@@ -293,12 +293,13 @@ def _execute_exchange_entry_background(trade, notional, price):
         print(f"[exchange-entry-background] {trade.get('symbol')} failed: {exc}")
 
 
-def _execute_exchange_add(trade, notional, price):
+def _execute_exchange_add(trade, notional, price, auto_dca=False):
     state = {"mode": trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]}
     executions = trade.get("exchange_executions") or {}
     enabled = [key for key, row in executions.items() if row.get("status") == "OPEN"]
     if not enabled:
         return {"ok": False, "error": "No exchange position is currently open for DCA"}
+    batch_id = f"{trade.get('id') or trade.get('symbol')}:{datetime.now(timezone.utc).timestamp():.6f}"
     def _one(exchange_id):
         parent = executions[exchange_id]
         return exchange_id, execution_manager.execute_add(
@@ -311,6 +312,9 @@ def _execute_exchange_add(trade, notional, price):
     accepted = []
     for exchange_id, row in results.items():
         parent = executions[exchange_id]
+        row["dca_batch_id"] = batch_id
+        row["auto_dca"] = bool(auto_dca)
+        row["dca_counted"] = False
         parent.setdefault("add_orders", []).append(row)
         if row.get("status") == "OPEN":
             parent["actual_position_amount"] = row.get("actual_position_amount")
@@ -327,7 +331,7 @@ def _execute_exchange_add(trade, notional, price):
         elif row.get("status") == "PENDING":
             accepted.append(exchange_id)
     trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
-    return {"ok": bool(accepted), "results": results,
+    return {"ok": bool(accepted), "results": results, "batch_id": batch_id,
             "pending": any(x.get("status") == "PENDING" for x in results.values()),
             "error": None if accepted else "DCA rejected by all active exchanges"}
 
@@ -603,6 +607,44 @@ def _sync_exchange_execution_state():
                 trade["qty"] = round(total_qty, 12)
                 trade["notional"] = round(total_cost, 8)
                 trade["exchange_entry_synced"] = True
+        pending_batch = trade.get("auto_dca_pending_batch_id")
+        if pending_batch:
+            batch_children = [child for venue in executions.values()
+                              for child in (venue.get("add_orders") or [])
+                              if child.get("auto_dca") and child.get("dca_batch_id") == pending_batch]
+            if batch_children and all(child.get("status") != "PENDING" for child in batch_children):
+                filled_children = [child for child in batch_children
+                                   if child.get("status") == "OPEN" and float(child.get("filled_amount") or 0) > 0]
+                before_qty = float(trade.get("auto_dca_pending_before_qty") or 0)
+                before_entry = float(trade.get("auto_dca_pending_before_entry") or trade.get("entry") or 0)
+                after_qty = float(trade.get("qty") or 0)
+                after_entry = float(trade.get("entry") or 0)
+                add_qty = max(0.0, after_qty - before_qty)
+                add_cost = max(0.0, after_qty * after_entry - before_qty * before_entry)
+                if filled_children and add_qty > 1e-12:
+                    fill_price = add_cost / add_qty if add_cost > 0 else (
+                        sum(float(x.get("filled_notional") or 0) for x in filled_children) /
+                        max(1e-12, sum(float(x.get("filled_amount") or 0) for x in filled_children)))
+                    trade["dca_count"] = int(trade.get("dca_count") or 0) + 1
+                    trade.setdefault("dca_history", []).append({
+                        "price": round(fill_price, 12), "qty": round(add_qty, 8),
+                        "notional": round(add_cost or sum(float(x.get("filled_notional") or 0) for x in filled_children), 8),
+                        "margin": round((add_cost or 0) / max(1, float(trade.get("leverage") or 1)), 8),
+                        "created_at": datetime.now(timezone.utc).isoformat(), "auto": True, "exchange": True,
+                    })
+                    for child in batch_children:
+                        child["dca_counted"] = True
+                    trade.pop("last_dca_rejection", None)
+                    trade.pop("last_dca_rejection_at", None)
+                elif not filled_children:
+                    trade["last_dca_rejection"] = "; ".join(
+                        str(x.get("reason") or x.get("status") or "DCA not filled") for x in batch_children)[:240]
+                    trade["last_dca_rejection_at"] = datetime.now(timezone.utc).isoformat()
+                trade["auto_dca_pending"] = False
+                trade.pop("auto_dca_pending_batch_id", None)
+                trade.pop("auto_dca_pending_before_qty", None)
+                trade.pop("auto_dca_pending_before_entry", None)
+                trade_changed = True
         states = [x.get("status") for x in executions.values()]
         if "OPEN" in states:
             trade["status"] = "OPEN"
