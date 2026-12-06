@@ -681,6 +681,96 @@ def fetch_position_state(*, execution: dict, exchange_id: str, mode: str, side: 
         try: client.close()
         except Exception: pass
 
+
+def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str, side: str,
+                                 entry_price: float | None = None, client_factory=None) -> dict:
+    """Read exchange fills/fees after a position disappears; never invent a close price."""
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    client = client_factory(exchange_id, mode)
+    try:
+        client.load_markets()
+        market_symbol, market = _symbol_for_market(client, execution.get("symbol") or execution.get("requested_symbol") or "")
+        since = None
+        stamp = execution.get("created_at") or execution.get("opened_at")
+        if stamp:
+            try:
+                since = int(datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp() * 1000)
+            except Exception:
+                since = None
+        fetch_trades = getattr(client, "fetch_my_trades", None)
+        if not callable(fetch_trades):
+            return {"available": False, "reason": "EXCHANGE_TRADE_HISTORY_UNSUPPORTED"}
+        fills = fetch_trades(market_symbol, since, 1000) or []
+        wanted = str(side).upper()
+        close_side = "sell" if wanted == "LONG" else "buy"
+        contract_size = float(market.get("contractSize") or 1)
+        matched, closing = [], []
+        fees = 0.0
+        fee_known = True
+        for fill in fills:
+            if not isinstance(fill, dict):
+                continue
+            info = fill.get("info") or {}
+            position_side = str(info.get("positionSide") or info.get("position_side") or "").upper()
+            if position_side in ("LONG", "SHORT") and position_side != wanted:
+                continue
+            matched.append(fill)
+            fee = fill.get("fee") or {}
+            fee_cost = fee.get("cost") if isinstance(fee, dict) else None
+            if fee_cost is None:
+                fee_cost = info.get("commission")
+            if fee_cost is None:
+                fee_cost = info.get("execFee")
+            if fee_cost is None:
+                fee_known = False
+            else:
+                try: fees += abs(float(fee_cost))
+                except (TypeError, ValueError): fee_known = False
+            fill_side = str(fill.get("side") or "").lower()
+            reduce_only = bool(fill.get("reduceOnly") or info.get("reduceOnly") or info.get("reduce_only"))
+            has_realized = any(info.get(k) not in (None, "") for k in ("realizedPnl", "closedPnl", "realisedPnl"))
+            if fill_side == close_side and (reduce_only or has_realized or position_side == wanted or not position_side):
+                closing.append(fill)
+        closed_amount = sum(float(x.get("amount") or 0) for x in closing)
+        weighted = sum(float(x.get("amount") or 0) * float(x.get("price") or 0) for x in closing)
+        close_price = weighted / closed_amount if closed_amount > 0 else None
+        actual_entry = float(entry_price or execution.get("actual_entry_price") or execution.get("average_price") or 0)
+        gross = None
+        raw_realized = []
+        for fill in closing:
+            info = fill.get("info") or {}
+            value = next((info.get(k) for k in ("realizedPnl", "closedPnl", "realisedPnl") if info.get(k) not in (None, "")), None)
+            if value is not None:
+                try: raw_realized.append(float(value))
+                except (TypeError, ValueError): pass
+        if raw_realized and len(raw_realized) == len(closing):
+            gross = sum(raw_realized)
+        elif close_price is not None and actual_entry > 0:
+            gross = ((close_price - actual_entry) if wanted == "LONG" else (actual_entry - close_price)) * closed_amount * contract_size
+        funding = None
+        ledger_fn = getattr(client, "fetch_ledger", None)
+        if callable(ledger_fn):
+            try:
+                ledger = ledger_fn("USDT", since, 1000) or []
+                funding = sum(float(x.get("amount") or 0) for x in ledger
+                              if "fund" in str(x.get("type") or (x.get("info") or {}).get("incomeType") or "").lower())
+            except Exception:
+                funding = None
+        fee_total = round(fees, 10) if fee_known else None
+        net = round(float(gross) - float(fee_total or 0) + float(funding or 0), 8) if gross is not None and fee_total is not None else None
+        return {"available": bool(closing), "closed_amount": round(closed_amount, 12),
+                "close_price": round(close_price, 12) if close_price is not None else None,
+                "gross_realized_pnl": round(gross, 8) if gross is not None else None,
+                "trading_fees": fee_total, "funding_pnl": round(funding, 8) if funding is not None else None,
+                "net_realized_pnl": net, "fee_data_available": fee_total is not None,
+                "funding_data_available": funding is not None, "fill_count": len(closing),
+                "accounting_status": "COMPLETE" if net is not None and funding is not None else "PARTIAL"}
+    finally:
+        try: client.close()
+        except Exception: pass
+
 def update_position_take_profit(
     *, execution: dict, exchange_id: str, mode: str, side: str,
     take_profit: float, client_factory=None,
