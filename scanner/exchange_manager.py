@@ -224,7 +224,11 @@ def _order_summary(orders: Any) -> list[Dict[str, Any]]:
             "filled": item.get("filled"),
             "remaining": item.get("remaining"),
             "average": item.get("average"),
-            "reduce_only": bool(item.get("reduceOnly") or info.get("reduceOnly")),
+            "cost": item.get("cost"),
+            "fee_cost": ((item.get("fee") or {}).get("cost") if isinstance(item.get("fee"), dict) else None) or info.get("commission") or info.get("execFee"),
+            "realized_pnl": info.get("realizedPnl") or info.get("closedPnl") or info.get("realisedPnl"),
+            "reduce_only": bool(item.get("reduceOnly") or info.get("reduceOnly") or info.get("reduce_only")),
+            "position_side": info.get("positionSide") or info.get("positionIdx"),
             "status": str(item.get("status") or "").upper(),
             "timestamp": item.get("timestamp"),
         })
@@ -268,9 +272,26 @@ def _optional_account_data(client, exchange_id: str, mode: str) -> Dict[str, Any
     fetch_closed_orders = getattr(client, "fetch_closed_orders", None)
     if callable(fetch_closed_orders):
         try:
-            data["recent_orders"] = _order_summary(fetch_closed_orders(None, None, 10))
+            closed_orders = _order_summary(fetch_closed_orders(None, None, 30))
+            data["recent_orders"] = closed_orders[:10]
+            data["recent_closes"] = [x for x in closed_orders if x.get("reduce_only") or x.get("realized_pnl") is not None][:10]
         except Exception as exc:
             data["recent_orders_error"] = _safe_error_message(exchange_id, mode, str(exc))
+            data["recent_closes_error"] = data["recent_orders_error"]
+    fetch_my_trades = getattr(client, "fetch_my_trades", None)
+    if callable(fetch_my_trades):
+        try:
+            fills = fetch_my_trades(None, None, 20) or []
+            data["recent_fills"] = [{
+                "id": str(x.get("id") or ""), "order_id": str(x.get("order") or ""),
+                "symbol": str(x.get("symbol") or ""), "side": str(x.get("side") or "").upper(),
+                "price": x.get("price"), "amount": x.get("amount"), "cost": x.get("cost"),
+                "fee_cost": ((x.get("fee") or {}).get("cost") if isinstance(x.get("fee"), dict) else None) or (x.get("info") or {}).get("commission") or (x.get("info") or {}).get("execFee"),
+                "realized_pnl": (x.get("info") or {}).get("realizedPnl") or (x.get("info") or {}).get("closedPnl"),
+                "timestamp": x.get("timestamp"), "reduce_only": bool(x.get("reduceOnly") or (x.get("info") or {}).get("reduceOnly")),
+            } for x in fills[-20:]][::-1]
+        except Exception as exc:
+            data["recent_fills_error"] = _safe_error_message(exchange_id, mode, str(exc))
     return data
 
 
