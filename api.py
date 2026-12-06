@@ -4268,21 +4268,38 @@ async function copyPublicSignal(s){
  const low=s.entry_zone_low??(s.entry_zone&&s.entry_zone.low)??s.entry,high=s.entry_zone_high??(s.entry_zone&&s.entry_zone.high)??s.entry;
  const aliases={BTC:'Bitcoin',ETH:'Ethereum',BNB:'BNB',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',ADA:'Cardano',LINK:'Chainlink',AVAX:'Avalanche',LTC:'Litecoin',TRX:'TRON',TON:'Toncoin',SUI:'Sui'};
  const coin=aliases[base]||base,side=String(s.side||'').toUpperCase();
- const hashtags=[...new Set([base,base+'USDT',coin.replace(/[^A-Za-z0-9]/g,''),'Crypto','CryptoTrading',coin.replace(/[^A-Za-z0-9]/g,'')+'Trading',base+'Futures','FuturesTrading','TradingSignals','TechnicalAnalysis','PriceAction','MarketUpdate','TradeSetup','RiskManagement','ChartAnalysis','MarketStructure','CryptoCommunity','AltcoinTrading',styleName==='scalp'?'Scalping':styleName==='swing'?'SwingTrading':styleName==='day'?'DayTrading':'CryptoSetup'].map(x=>String(x).replace(/[^A-Za-z0-9]/g,'')).filter(Boolean))].map(x=>'#'+x).join(' ');
+ // Keep discovery tags tightly relevant. Binance Square resolves $COIN token mentions
+ // to the corresponding coin page; generic tags dilute relevance.
+ const tokenTag='$'+base;
+ const hashtags='#'+base+' #'+base+'USDT';
+ const proof=[];
+ const htf=String(s.htf_bias||s.bias_1d||s.bias_4h||'').trim();
+ if(htf)proof.push('HTF: '+htf.toUpperCase());
+ const structure=s.v5_structure||s.market_structure||{};
+ const structureLabel=structure.bias||structure.structure||'';
+ if(structureLabel)proof.push('Structure: '+String(structureLabel).toUpperCase());
+ if(structure.bullish_bos||structure.bearish_bos)proof.push('BOS: '+(structure.bullish_bos?'Bullish':'Bearish'));
+ const adx=Number(s.adx??s.signal_adx),rsi=Number(s.rsi??s.signal_rsi);
+ if(Number.isFinite(adx)&&adx>0)proof.push('ADX: '+adx.toFixed(1));
+ if(Number.isFinite(rsi)&&rsi>0)proof.push('RSI: '+rsi.toFixed(1));
+ if(s.signal_score!=null||s.score!=null)proof.push('Signal Score: '+(s.signal_score??s.score));
  const plan=styleName==='scalp'?'Wait for a clear entry trigger, keep risk tight and consider securing partial profit at TP1.':styleName==='swing'?'Avoid chasing price; respect the stop level and manage the position as price approaches each target.':'Wait for entry confirmation, manage risk tightly and consider securing partial profit at TP1.';
  const out=[
+  tokenTag+' '+coin+' / '+base+'USDT · '+(side==='LONG'?'🟢 LONG':'🔴 SHORT'),
+  '📊 '+styleLabel+' · Entry TF '+String(tf).toUpperCase(),
+  '',
   '📍 ENTRY ZONE: '+price(low)+(Number(high)!==Number(low)?' – '+price(high):''),
   '🛑 STOP LOSS: '+price(s.stop_loss),
   '🎯 TP1: '+price(s.tp1),
   '🚀 TP2: '+price(s.tp2),
   '⚖️ TP1 R:R: '+(s.rr==null?'—':'1:'+s.rr),
+  ...(proof.length?['','🔎 ANALYSIS: '+proof.join(' · ')]:[]),
   '',
-  '🪙 '+coin+' ('+base+'USDT) · '+(side==='LONG'?'🟢 LONG':'🔴 SHORT')+' · '+styleLabel+' · '+String(tf).toUpperCase(),
-  '💡 TRADE PLAN: '+plan,
-  '⚠️ Educational setup, not a guaranteed outcome. Use your own risk management.',
+  '💡 '+plan,
+  '⚠️ Educational setup, not a guaranteed outcome. Manage risk independently.',
   '',
   hashtags
- ].join('\n');
+ ].join('\\n');
  try{let copied=false;if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}if(!copied)throw new Error('Clipboard unavailable');toast('Signal levels copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
 }
 function cardHTML(s){
