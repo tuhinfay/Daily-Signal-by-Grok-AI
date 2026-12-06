@@ -223,7 +223,7 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                 continue
             if pnl < 0 and abs(pnl) < float(cfg.get("running_max_loss_usdt") or 0):
                 continue
-        identity = str(payload.get("id") or payload.get("symbol") or "unknown")
+        identity = str(payload.get("id") or (str(payload.get("symbol") or "unknown") + ":" + str(payload.get("side") or "")))
         event_key = f"{platform}:{event_type}:{identity}"
         if event_type == "running" and cfg.get("running_post_mode") == "update":
             event_key += ":" + str(int(float(payload.get("unrealized_pnl") or 0)))
@@ -261,3 +261,16 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
         except Exception as exc:
             results[platform] = ("FAILED: " + str(exc))[:220]
     return results
+
+def safe_error(exc: Exception) -> str:
+    """Return an error string with all configured publishing secrets redacted."""
+    safe = str(exc)
+    try:
+        values = _read_credentials()
+        for row in values.values():
+            for secret in row.values():
+                if secret:
+                    safe = safe.replace(str(secret), "[REDACTED]")
+    except Exception:
+        pass
+    return safe[:220]
