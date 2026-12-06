@@ -2647,7 +2647,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                     close_qty = sum(q for q, _ in close_prices)
                     t["close_price"] = round(sum(q * p for q, p in close_prices) / close_qty, 12) if close_qty > 0 else None
                 _freeze_trade_market_context(t)
-                t.update({"status":"CLOSED","hit":"SCALP_TP","unrealized_pnl":0.0,"close_price":(t.get("close_price") if t.get("exchange_executions") else price),"needs_alert":True,"closed_at":datetime.now(timezone.utc).isoformat()})
+                t.update({"status":"CLOSED","hit":("SCALP_TP_TRAILING" if hit_label.endswith("_TRAILING") else "SCALP_TP"),"unrealized_pnl":0.0,"close_price":(t.get("close_price") if t.get("exchange_executions") else price),"needs_alert":True,"closed_at":datetime.now(timezone.utc).isoformat()})
                 t["updated_at"] = datetime.now(timezone.utc).isoformat()
                 _update_trade_liquidation_fields(t)
                 changed = True
