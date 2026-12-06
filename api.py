@@ -1997,7 +1997,7 @@ def run_scan(top_n: int = 12):
         _cache["signals"] = signals
         _cache["prices"] = prices
         for public_signal in signals:
-            try: social_publishing.publish_auto_event("signal", public_signal)
+            try: social_publishing.enqueue_auto_event("signal", public_signal)
             except Exception as social_exc: print("[social-publishing] signal post skipped:", str(social_exc)[:180])
         _run_paper_auto_bot(signals)
         _cache["last_updated"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -2423,7 +2423,7 @@ def _persist_live_prices(symbols):
         trade_symbol = str(t.get("symbol", "")).upper().replace("/", "").split(":")[0]
         if t.get("status") in ("OPEN", "CLOSED") and trade_symbol in symbols:
             try:
-                social_publishing.publish_auto_event("running" if t.get("status") == "OPEN" else "closed", t)
+                social_publishing.enqueue_auto_event("running" if t.get("status") == "OPEN" else "closed", t)
             except Exception as social_exc:
                 print("[social-publishing] trade post skipped:", str(social_exc)[:180])
             db.save_trade(t)
@@ -3729,7 +3729,7 @@ async def close_trade(tid: str):
                   "unrealized_pnl": 0.0, "exchange_close_confirmed": True})
         db.save_trade(t)
         _calc_equity()
-        try: social_publishing.publish_auto_event("closed", t)
+        try: social_publishing.enqueue_auto_event("closed", t)
         except Exception as social_exc: print("[social-publishing] close post skipped:", str(social_exc)[:180])
         return {"ok": True, "trade": t, "account": _account, "stats": _stats()}
     symbol_key = str(t.get("symbol") or "").upper().replace("/", "").replace(":USDT", "")
