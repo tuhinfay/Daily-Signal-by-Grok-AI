@@ -302,10 +302,16 @@ def _execute_exchange_add(trade, notional, price, auto_dca=False):
     batch_id = f"{trade.get('id') or trade.get('symbol')}:{datetime.now(timezone.utc).timestamp():.6f}"
     def _one(exchange_id):
         parent = executions[exchange_id]
-        return exchange_id, execution_manager.execute_add(
-            execution=parent, exchange_id=exchange_id, mode=state["mode"],
-            symbol=trade["symbol"], side=trade["side"],
-            notional_usd=float(notional), reference_price=float(price))
+        try:
+            result = execution_manager.execute_add(
+                execution=parent, exchange_id=exchange_id, mode=state["mode"],
+                symbol=trade["symbol"], side=trade["side"],
+                notional_usd=float(notional), reference_price=float(price))
+        except Exception as exc:
+            result = {"status": "REJECTED", "reason": str(exc)[:220],
+                      "symbol": trade.get("symbol"), "requested_notional": round(float(notional), 8),
+                      "created_at": datetime.now(timezone.utc).isoformat()}
+        return exchange_id, result
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=min(len(enabled), 4), thread_name_prefix="exchange-dca") as pool:
         results = dict(pool.map(_one, enabled))
@@ -331,9 +337,11 @@ def _execute_exchange_add(trade, notional, price, auto_dca=False):
         elif row.get("status") == "PENDING":
             accepted.append(exchange_id)
     trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
+    reasons = "; ".join(f"{key.upper()}: {row.get('reason') or row.get('status') or 'REJECTED'}"
+                        for key, row in results.items() if row.get("status") not in ("OPEN", "PENDING"))
     return {"ok": bool(accepted), "results": results, "batch_id": batch_id,
             "pending": any(x.get("status") == "PENDING" for x in results.values()),
-            "error": None if accepted else "DCA rejected by all active exchanges"}
+            "error": None if accepted else (reasons or "DCA rejected by all active exchanges")}
 
 def _cancel_exchange_pending(trade):
     executions = trade.get("exchange_executions") or {}
