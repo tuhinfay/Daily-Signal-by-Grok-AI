@@ -3919,6 +3919,42 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 
 /* Exchange account panels and linked trade details */
 .exchange-fold{border:1px solid var(--line);border-radius:10px;background:rgba(148,163,184,.035);overflow:hidden;margin-top:8px}.exchange-fold>summary{display:flex;align-items:center;gap:7px;list-style:none;cursor:pointer;padding:10px 11px;font-size:11px;font-weight:750;color:var(--text)}.exchange-fold>summary::-webkit-details-marker{display:none}.exchange-fold>summary b{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}.exchange-fold>summary i{font-style:normal;color:var(--muted);transition:transform .18s}.exchange-fold[open]>summary i{transform:rotate(180deg)}.exchange-fold[open]>summary{border-bottom:1px solid var(--line);background:rgba(148,163,184,.045)}.exchange-fold-body{padding:3px 10px 8px}.exchange-fold-body .hint{padding:7px 0}.exchange-card{background:linear-gradient(155deg,rgba(21,34,55,.96),rgba(10,17,30,.98));border-color:#263852;box-shadow:0 12px 28px rgba(0,0,0,.16)}.exchange-card-head h3{font-size:16px;letter-spacing:.01em}.exchange-balance div{border:1px solid rgba(148,163,184,.09);background:rgba(4,10,20,.32)}.exchange-data-row{padding:8px 2px}.exchange-execution-card{margin:9px 0 12px;padding:12px 13px;border:1px solid rgba(59,130,246,.26);border-radius:12px;background:linear-gradient(125deg,rgba(15,35,61,.72),rgba(10,18,32,.86));box-shadow:inset 0 1px rgba(255,255,255,.025)}.exchange-execution-head{display:flex;align-items:center;gap:9px}.exchange-execution-mark{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:rgba(59,130,246,.14);color:#7db5ff;font-size:17px}.exchange-execution-head>div{display:grid;gap:2px;min-width:0}.exchange-execution-head b{font-size:11px;letter-spacing:.02em}.exchange-execution-head small{font-size:9px;color:var(--muted)}.exchange-execution-live{margin-left:auto;padding:4px 7px;border-radius:20px;background:rgba(34,197,94,.1);color:#4ade80;font-size:8px;font-weight:850;letter-spacing:.08em}.exchange-execution-lines{margin-top:10px;font-size:10px;line-height:1.65;color:var(--text);overflow-wrap:anywhere}.exchange-execution-note{margin-top:8px;padding-top:8px;border-top:1px solid rgba(148,163,184,.12);font-size:9px;line-height:1.55;color:var(--muted)}.exchange-protection-venue{margin-top:9px;padding:9px;border:1px solid rgba(148,163,184,.13);border-radius:9px;background:rgba(0,0,0,.12)}.exchange-protection-venue>b{font-size:10px}.exchange-protection-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:8px}.exchange-protection-grid span{display:flex;flex-direction:column;gap:2px;min-width:0}.exchange-protection-grid small{font-size:8px;color:var(--mut);text-transform:uppercase}.exchange-protection-grid strong{font-size:10px;overflow-wrap:anywhere}.exchange-protection-grid .ok{color:var(--gn)}.exchange-protection-grid .warn{color:var(--gd)}
+
+/* Social publishing studio — final overrides keep the premium workspace styles active */
+.social-publishing-panel{margin:18px 0;border:1px solid rgba(80,190,205,.28);border-radius:19px;background:radial-gradient(ellipse at 8% 0%,rgba(28,130,157,.17),transparent 45%),linear-gradient(145deg,#111d2e,#091321 78%);box-shadow:0 18px 42px rgba(0,0,0,.24);overflow:hidden}
+.social-publishing-panel>summary{display:flex;align-items:center;gap:12px;min-height:78px;padding:15px 16px;list-style:none;cursor:pointer;background:linear-gradient(100deg,rgba(28,68,87,.62),rgba(13,26,43,.32));flex-wrap:nowrap}
+.social-publishing-panel>summary::-webkit-details-marker{display:none}
+.social-publishing-panel>summary:after{content:'⌄';margin-left:0;color:#8ab5c8;font-size:21px;transition:transform .2s}
+.social-publishing-panel[open]>summary{border-bottom:1px solid rgba(130,160,190,.14)}
+.social-publishing-panel[open]>summary:after{transform:rotate(180deg)}
+.social-summary-mark{display:grid;place-items:center;flex:0 0 43px;width:43px;height:43px;border:1px solid rgba(72,211,202,.3);border-radius:14px;background:linear-gradient(145deg,rgba(32,177,173,.23),rgba(40,102,155,.22));color:#70e5d5;font-size:23px;font-weight:900;box-shadow:0 5px 18px rgba(19,150,160,.12)}
+.social-summary-copy{display:grid;gap:4px;min-width:0;flex:1}
+.social-summary-copy b{font-size:15px;letter-spacing:.015em;color:#f2f7ff}
+.social-summary-copy .hint{font-size:10px;color:#9bb0c6;line-height:1.4}
+.social-summary-chip{padding:6px 8px;border:1px solid rgba(83,201,190,.2);border-radius:20px;background:rgba(23,118,115,.12);color:#71d9cd;font-size:8px;font-weight:850;letter-spacing:.08em;white-space:nowrap}
+.social-publishing-body{padding:15px;display:grid;gap:13px}
+.social-publishing-body>.exchange-warning{margin:0;padding:12px 14px;border:1px solid rgba(59,130,246,.2);border-radius:12px;background:rgba(30,64,104,.16);color:#b5c7dc;line-height:1.55}
+.social-platform{position:relative;isolation:isolate;border:1px solid rgba(125,153,184,.2);border-radius:16px;padding:14px;display:grid;gap:11px;background:linear-gradient(145deg,rgba(24,39,60,.92),rgba(10,19,33,.97));box-shadow:inset 0 1px rgba(255,255,255,.03),0 9px 24px rgba(0,0,0,.14)}
+.social-platform:before{content:'';position:absolute;z-index:-1;left:0;top:14px;bottom:14px;width:3px;border-radius:0 5px 5px 0;background:linear-gradient(#58d8c6,#3985c9)}
+.social-platform-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:1px 0 10px 7px;border-bottom:1px solid rgba(140,165,190,.14)}
+.social-platform-head>b{font-size:13px;letter-spacing:.02em;color:#eff6ff}
+.social-platform-head>span,.social-platform-head>label{padding:5px 8px;border:1px solid rgba(148,163,184,.16);border-radius:20px;background:rgba(2,8,18,.3);font-size:9px;font-weight:750;color:#b8c8d9}
+.social-publishing-body label{font-size:11px;color:#bdcadd}
+.social-publishing-body input:not([type=checkbox]),.social-publishing-body select,.social-publishing-body textarea{width:100%;min-height:40px;margin-top:5px;padding:10px 11px;border:1px solid #30435a;border-radius:10px;background:#081321;color:#edf5ff;font-size:11px;box-sizing:border-box}
+.social-publishing-body textarea{min-height:112px;resize:vertical;line-height:1.5}
+.social-publishing-body input:focus,.social-publishing-body select:focus,.social-publishing-body textarea:focus{outline:none;border-color:#45c9c1;box-shadow:0 0 0 3px rgba(69,201,193,.1)}
+.social-publishing-body input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:#38c6b7;vertical-align:middle}
+.social-platform .row2,.social-publishing-body>.row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:0}
+.social-platform .row2>label,.social-publishing-body>.row2>label{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid rgba(125,153,184,.14);border-radius:10px;background:rgba(2,8,18,.22)}
+.social-platform .row2>div,.social-publishing-body>.row2>div{min-width:0}
+.social-running{display:grid;gap:9px;padding:11px;border:1px solid rgba(56,189,173,.19);border-radius:12px;background:linear-gradient(130deg,rgba(15,89,86,.14),rgba(16,35,54,.22))}
+.social-running>b{font-size:10px;color:#72dfd1;letter-spacing:.06em}
+.social-running>label:first-of-type{display:flex;align-items:center;gap:8px}
+.social-publishing-body .hint{font-size:10px;line-height:1.5;color:#91a8bf}
+.social-publishing-body .actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding-top:3px}
+.social-publishing-body .actions .btn{min-height:39px;padding:9px 14px;border-radius:11px;background:linear-gradient(120deg,#168f91,#2877b7);box-shadow:0 7px 18px rgba(19,128,151,.18);font-weight:800}
+.social-credential-note{display:flex;gap:11px;align-items:flex-start;padding:13px;border:1px solid rgba(245,177,77,.22);border-radius:13px;background:linear-gradient(120deg,rgba(105,74,26,.16),rgba(33,36,46,.35))}
+@media(max-width:520px){.social-publishing-body{padding:11px}.social-platform{padding:12px}.social-platform .row2,.social-publishing-body>.row2{grid-template-columns:1fr}.social-publishing-panel>summary{gap:9px;padding:13px 11px}.social-summary-mark{flex-basis:37px;width:37px;height:37px}.social-summary-chip{display:none}.social-summary-copy b{font-size:13px}}
 </style>
 </head>
 <body>
@@ -4056,7 +4092,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="exchange-mode"><label for="exchangeMode">Account mode</label><select id="exchangeMode" onchange="changeExchangeMode()"><option value="demo">Demo</option><option value="live">Main / Live</option></select></div>
     </div>
     <details class="social-publishing-panel" id="socialPublishingPanel" open>
-      <summary><span class="social-summary-copy"><b>Social &amp; Public Publishing</b><span class="hint">Publish signals, running updates &amp; verified trade results</span></span></summary>
+      <summary><span class="social-summary-mark">✦</span><span class="social-summary-copy"><b>Social &amp; Public Publishing</b><span class="hint">Your publishing studio · Signals, live updates &amp; trade results</span></span><span class="social-summary-chip">PUBLISHING STUDIO</span></summary>
       <div class="social-publishing-body">
         <div class="exchange-warning">Set a separate profit/loss filter for each platform. Automatic posts run only after a platform is enabled and its credentials are connected.</div>
         <div class="social-credential-note"><span>🔐</span><div><b>Secure API Connections</b><small>Credentials are encrypted before being saved to the app database. Secret values are never returned to the browser. Keep the local .social_credentials.key file with your database backup; do not commit it to GitHub.</small></div></div>
@@ -4530,7 +4566,7 @@ async function saveSocialPublishingSettings(){
  }catch(e){status.textContent=e.message||'Save failed';}
 }
 async function copyPublicSignal(s){
- const base=String(s.symbol||'').toUpperCase().replace('/','').replace(':USDT','').replace(/USDT$/,'');
+ const base=String(s.symbol||'').toUpperCase().replace('/','').replace(':USDT','').replace(/USDT$/,'').replace(/[^A-Z0-9]/g,'');
  const selectedStyle=(typeof style!=='undefined'&&style!=='all')?String(style).toLowerCase():'';
  const styleName=String(s.trade_style||selectedStyle||(String(s.entry_timeframe||'15m').toLowerCase()==='5m'?'scalp':String(s.entry_timeframe||'15m').toLowerCase()==='1h'?'swing':'day')).toLowerCase();
  const styleMap={scalp:'SCALP',day:'DAY TRADE',swing:'SWING',hybrid:'HYBRID'};
@@ -4539,37 +4575,35 @@ async function copyPublicSignal(s){
  const price=v=>v==null||v===''?'—':fmtSymbolPrice(s.symbol,v,s.price_precision);
  const low=s.entry_zone_low??(s.entry_zone&&s.entry_zone.low)??s.entry,high=s.entry_zone_high??(s.entry_zone&&s.entry_zone.high)??s.entry;
  const aliases={BTC:'Bitcoin',ETH:'Ethereum',BNB:'BNB',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',ADA:'Cardano',LINK:'Chainlink',AVAX:'Avalanche',LTC:'Litecoin',TRX:'TRON',TON:'Toncoin',SUI:'Sui'};
- const coin=aliases[base]||base,side=String(s.side||'').toUpperCase();
- // Keep the coin mention useful and avoid redundant generic hashtags.
- // Binance Square can resolve the $COIN token mention to its coin page.
- const tokenTag='$'+base;
- const proof=[];
- const htf=String(s.htf_bias||s.bias_1d||s.bias_4h||'').trim();
- if(htf)proof.push('HTF: '+htf.toUpperCase());
- const structure=s.v5_structure||s.market_structure||{};
- const structureLabel=structure.bias||structure.structure||'';
- if(structureLabel)proof.push('Structure: '+String(structureLabel).toUpperCase());
- if(structure.bullish_bos||structure.bearish_bos)proof.push('BOS: '+(structure.bullish_bos?'Bullish':'Bearish'));
- const adx=Number(s.adx??s.signal_adx),rsi=Number(s.rsi??s.signal_rsi);
- if(Number.isFinite(adx)&&adx>0)proof.push('ADX: '+adx.toFixed(1));
- if(Number.isFinite(rsi)&&rsi>0)proof.push('RSI: '+rsi.toFixed(1));
- if(s.signal_score!=null||s.score!=null)proof.push('Signal Score: '+(s.signal_score??s.score));
- const plan=styleName==='scalp'?'Wait for a clear entry trigger, keep risk tight and consider securing partial profit at TP1.':styleName==='swing'?'Avoid chasing price; respect the stop level and manage the position as price approaches each target.':'Wait for entry confirmation, manage risk tightly and consider securing partial profit at TP1.';
+ const coin=aliases[base]||base,side=String(s.side||'').toUpperCase(),long=side==='LONG';
+ const rr1=s.rr==null?'—':'1:'+s.rr,rr2=s.rr2==null?'—':'1:'+s.rr2;
+ const plan=styleName==='scalp'?'Wait for a clear trigger inside the entry zone. Avoid chasing a fast move.':styleName==='swing'?'Let the setup develop near the planned zone. Review the invalidation level before holding through volatility.':'Wait for price confirmation around the planned zone. Avoid chasing; reassess if the setup is invalidated.';
+ const tags=['#'+base,'#'+base+'USDT','#'+base+'Setup'];
  const out=[
-  coin+' ('+base+'/USDT) — '+(side==='LONG'?'🟢 LONG':'🔴 SHORT')+' · '+tokenTag,
-  '📊 '+styleLabel+' · Entry TF '+String(tf).toUpperCase(),
+  '✦ '+coin+'  |  '+base+'/USDT',
+  (long?'🟢':'🔴')+' '+side+' SETUP  ·  '+styleLabel+'  ·  '+String(tf).toUpperCase(),
+  '━━━━━━━━━━━━━━━━━━',
+  '📍 ENTRY ZONE',
+  price(low)+(Number(high)!==Number(low)?'  –  '+price(high):''),
   '',
-  'Entry Zone: '+price(low)+(Number(high)!==Number(low)?' – '+price(high):''),
-  'Stop Loss: '+price(s.stop_loss),
-  'Take Profit 1: '+price(s.tp1),
-  'Take Profit 2: '+price(s.tp2),
-  'Risk : Reward: TP1 '+(s.rr==null?'—':'1:'+s.rr)+' | TP2 '+(s.rr2==null?'—':'1:'+s.rr2),
-  ...(proof.length?['','🔎 ANALYSIS: '+proof.join(' · ')]:[]),
+  '🛡️ RISK LEVEL',
+  'Stop Loss  ·  '+price(s.stop_loss),
   '',
-  '💡 '+plan,
-  '⚠️ Educational setup, not a guaranteed outcome. Manage risk independently.'
+  '🎯 PROFIT TARGETS',
+  'TP 1  ·  '+price(s.tp1),
+  'TP 2  ·  '+price(s.tp2),
+  '',
+  '⚖️ RISK / REWARD',
+  'TP1 '+rr1+'   |   TP2 '+rr2,
+  '',
+  '🧭 TRADE PLAN',
+  plan,
+  '',
+  'ℹ️ Setup levels are reference points, not a promise. Confirm price action and manage risk independently.',
+  '',
+  '🔖 '+tags.join('  ')
  ].join('\n');
- try{let copied=false;if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}if(!copied)throw new Error('Clipboard unavailable');toast('Signal levels copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
+ try{let copied=false;if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}if(!copied)throw new Error('Clipboard unavailable');toast('Premium public post copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
 }
 function cardHTML(s){
   const L=s.side==='LONG';const mp=s.market_price??s.entry;const lev=s.max_leverage;const cid='ch_'+s.symbol+'_'+(s.style||'day');
@@ -4707,7 +4741,7 @@ async function submitTrade(){
     const requestUrl=dcaParent?('/api/trades/'+encodeURIComponent(dcaParent)+'/dca'):'/api/trades';
     const response=await fetch(requestUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody)});
     const d=await response.json();
-    if(response.ok&&d.ok){closeModal();toast(d.exchange_placing?'Exchange order queued · syncing':(dcaParent?'DCA added':(d.pending?'Limit order placed':(d.auto_dca?'Auto DCA added':(d.duplicate?'Position updated':'Trade opened')))));speak(m_symbol.value.replace('USDT','')+(dcaParent?' DCA added':' opened'));if(d.account)setAcc(d.account);pinManual=false;showTab('trades');void loadTrades();void loadSignals();}
+    if(response.ok&&d.ok){closeModal();toast(d.exchange_placing?'Exchange order queued · syncing':(dcaParent?'DCA added':(d.pending?'Limit order placed':(d.auto_dca?'Auto DCA added':(d.duplicate?'Position updated':'Trade opened')))));speak(m_symbol.value.replace('USDT','')+(dcaParent?' DCA added':' opened'));if(d.account)setAcc(d.account);pinManual=false;showTab('trades');}
     else{const detail=Array.isArray(d.detail)?d.detail.map(x=>x.msg||x.loc?.join('.')).join(', '):d.detail;const venueErrors=Object.entries(d.exchange_results||{}).map(([name,row])=>name.toUpperCase()+': '+(row.reason||row.status||'REJECTED'));const message=[d.error||detail||('Order failed · HTTP '+response.status),...venueErrors.filter(x=>!(d.error||'').includes(x))].join(' — ');toast(message,8000);}
   }catch(e){console.error('submitTrade',e);toast('Order request failed: '+(e.message||'network error'),5000);}
   finally{submitBtn.disabled=false;submitBtn.textContent='Open Trade';}
