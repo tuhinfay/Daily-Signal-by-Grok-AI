@@ -14,6 +14,7 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
             self.originals[name] = getattr(api, name)
         self.original_db = (api.db.save_trade, api.db.save_trades_and_account)
         self.original_entry = api.execution_manager.execute_entry
+        self.original_add = api.execution_manager.execute_add
         self.original_reduce = api.execution_manager.execute_reduce
 
         exchange_ids = list(api.exchange_manager.EXCHANGES)
@@ -37,6 +38,7 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
             setattr(api, name, value)
         api.db.save_trade, api.db.save_trades_and_account = self.original_db
         api.execution_manager.execute_entry = self.original_entry
+        api.execution_manager.execute_add = self.original_add
         api.execution_manager.execute_reduce = self.original_reduce
 
     def test_partial_rejection_dca_and_close_are_exchange_routed(self):
@@ -67,12 +69,10 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertEqual(trade["exchange_executions"]["binance"]["status"], "OPEN")
         self.assertEqual(trade["exchange_executions"]["bybit"]["status"], "REJECTED")
 
-        api.execution_manager.execute_entry = lambda **kwargs: {
-            "mode": "demo", "success_count": 1,
-            "results": {"binance": {
-                "status": "OPEN", "order_id": "bg-dca", "symbol": "BTC/USDT:USDT",
-                "requested_notional": 50, "actual_notional": 50, "amount": 0.5, "leverage": 10,
-            }},
+        api.execution_manager.execute_add = lambda **kwargs: {
+            "status": "OPEN", "order_id": "bg-dca", "symbol": "BTC/USDT:USDT",
+            "requested_notional": 50, "filled_amount": 0.5, "average_price": 100,
+            "actual_position_amount": 1.5, "actual_entry_price": 100, "leverage": 10,
         }
         dca = asyncio.run(api.dca_trade(trade["id"], api.DcaBody(amount_usd=50, price=100)))
         self.assertTrue(dca["ok"])
