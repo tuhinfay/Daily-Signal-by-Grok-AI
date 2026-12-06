@@ -4415,7 +4415,10 @@ async function copyPublicSignal(s){
  const coin=aliases[base]||base,side=String(s.side||'').toUpperCase();
  // Keep the coin mention useful and avoid redundant generic hashtags.
  // Binance Square can resolve the $COIN token mention to its coin page.
- const tokenTag='String(s.htf_bias||s.bias_1d||s.bias_4h||'').trim();
+ const tokenTag='$'+base;
+ const proof=[];
+ const htf=String(s.htf_bias||s.bias_1d||s.bias_4h||'').trim();
+ if(htf)proof.push('HTF: '+htf.toUpperCase());
  if(htf)proof.push('HTF: '+htf.toUpperCase());
  const structure=s.v5_structure||s.market_structure||{};
  const structureLabel=structure.bias||structure.structure||'';
