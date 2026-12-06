@@ -4058,7 +4058,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <details class="social-publishing-panel" id="socialPublishingPanel" open>
       <summary><span class="social-summary-copy"><b>Social &amp; Public Publishing</b><span class="hint">Publish signals, running updates &amp; verified trade results</span></span></summary>
       <div class="social-publishing-body">
-        <div class="exchange-warning">Set a separate profit/loss filter for each platform. Automatic posts run only after a platform is enabled and its credentials are connected.</div>\n        <div class="social-credential-note"><span>🔐</span><div><b>Secure API Connections</b><small>Credentials are encrypted before being saved to the app database. Secret values are never returned to the browser. Keep the local .social_credentials.key file with your database backup; do not commit it to GitHub.</small></div></div>
+        <div class="exchange-warning">Set a separate profit/loss filter for each platform. Automatic posts run only after a platform is enabled and its credentials are connected.</div>
+        <div class="social-credential-note"><span>🔐</span><div><b>Secure API Connections</b><small>Credentials are encrypted before being saved to the app database. Secret values are never returned to the browser. Keep the local .social_credentials.key file with your database backup; do not commit it to GitHub.</small></div></div>
         <div class="social-platform"><div class="social-platform-head"><b>Telegram API</b><span id="social_telegram_credential_status" class="hint">Not connected</span></div>
           <div class="row2"><div><label>Bot Token</label><input type="password" id="social_telegram_bot_token" autocomplete="new-password" placeholder="Paste Telegram bot token"></div><div><label>Chat ID / Channel @username</label><input id="social_telegram_chat_id" placeholder="@yourchannel or chat ID"></div></div>
           <div class="actions"><button class="btn dim" onclick="saveSocialCredentials('telegram')">Save Telegram API</button><button class="btn dim" onclick="testSocialCredentials('telegram')">Test Connection</button></div></div>
@@ -4567,7 +4568,7 @@ async function copyPublicSignal(s){
   '',
   '💡 '+plan,
   '⚠️ Educational setup, not a guaranteed outcome. Manage risk independently.'
- ].join('\\n');
+ ].join('\n');
  try{let copied=false;if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}if(!copied)throw new Error('Clipboard unavailable');toast('Signal levels copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
 }
 function cardHTML(s){
