@@ -2609,6 +2609,47 @@ def _persist_live_prices(symbols):
     db.save_account(_account)
 
 
+
+# Keep the mark-price websocket reader free while exchange exits are executing.
+from concurrent.futures import ThreadPoolExecutor as _PriceThreadPoolExecutor
+_price_task_pool = _PriceThreadPoolExecutor(max_workers=8, thread_name_prefix="trade-price")
+_price_task_lock = threading.Lock()
+_price_task_latest = {}
+_price_task_active = set()
+_price_task_dirty = set()
+
+
+def _drain_trade_price_updates(symbol):
+    key = str(symbol).upper().replace("/", "").split(":")[0]
+    while True:
+        with _price_task_lock:
+            price = _price_task_latest.pop(key, None)
+            if price is None:
+                _price_task_active.discard(key)
+                return
+        try:
+            if _apply_trade_price(key, price):
+                with _price_task_lock:
+                    _price_task_dirty.add(key)
+        except Exception as exc:
+            print(f"[trade-price] {key} update failed: {str(exc)[:180]}")
+
+
+def _queue_trade_price_update(symbol, price):
+    key = str(symbol).upper().replace("/", "").split(":")[0]
+    try:
+        value = float(price)
+    except (TypeError, ValueError):
+        return
+    if not key or value <= 0:
+        return
+    with _price_task_lock:
+        _price_task_latest[key] = value
+        if key in _price_task_active:
+            return
+        _price_task_active.add(key)
+    _price_task_pool.submit(_drain_trade_price_updates, key)
+
 def price_monitor_loop():
     """Track open trades from Binance mark-price streams, with a quiet-stream REST watchdog."""
     try:
@@ -2660,8 +2701,7 @@ def price_monitor_loop():
                             if symbol and price:
                                 ws_last_message = time_mod.monotonic()
                                 _price_monitor_status["last_ws_update"] = datetime.now(timezone.utc).isoformat()
-                                if _apply_trade_price(symbol, price):
-                                    dirty.add(str(symbol).upper())
+                                _queue_trade_price_update(symbol, price)
                     except (ValueError, TypeError, AttributeError) as parse_error:
                         print(f"[price-ws] ignored malformed message: {parse_error}")
 
@@ -2671,11 +2711,14 @@ def price_monitor_loop():
                 if now - ws_last_message >= 8 and now - last_rest_poll >= 10:
                     for symbol in symbols:
                         price = client.get_mark_price(symbol)
-                        if price is not None and _apply_trade_price(symbol, price):
-                            dirty.add(symbol)
+                        if price is not None:
+                            _queue_trade_price_update(symbol, price)
                     last_rest_poll = now
                     _price_monitor_status["last_rest_update"] = datetime.now(timezone.utc).isoformat()
                     _price_monitor_status["state"] = "connected-rest-watchdog"
+                with _price_task_lock:
+                    dirty.update(_price_task_dirty)
+                    _price_task_dirty.clear()
                 if dirty and now - last_persist >= 3:
                     _persist_live_prices(dirty)
                     dirty.clear()
@@ -2704,8 +2747,11 @@ def price_monitor_loop():
             rest_dirty = set()
             for symbol in current_symbols:
                 price = client.get_mark_price(symbol)
-                if price is not None and _apply_trade_price(symbol, price):
-                    rest_dirty.add(symbol)
+                if price is not None:
+                    _queue_trade_price_update(symbol, price)
+            with _price_task_lock:
+                rest_dirty.update(_price_task_dirty)
+                _price_task_dirty.clear()
             if rest_dirty:
                 try:
                     _persist_live_prices(rest_dirty)
