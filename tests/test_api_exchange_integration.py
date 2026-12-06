@@ -87,6 +87,34 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertEqual(closed["trade"]["status"], "CLOSED")
 
 
+    def test_auto_dca_isolates_one_exchange_failure(self):
+        def execute_add(**kwargs):
+            if kwargs["exchange_id"] == "binance":
+                raise RuntimeError("SYMBOL_NOT_SUPPORTED")
+            return {
+                "status": "OPEN", "order_id": "bybit-dca", "symbol": "BTC/USDT:USDT",
+                "filled_amount": 0.25, "average_price": 100,
+                "filled_notional": 25, "actual_position_amount": 1.25,
+                "actual_entry_price": 100, "leverage": 10,
+            }
+
+        api.execution_manager.execute_add = execute_add
+        trade = {
+            "id": "auto-dca-test", "symbol": "BTCUSDT", "side": "LONG",
+            "exchange_mode": "demo",
+            "exchange_executions": {
+                "binance": {"status": "OPEN"},
+                "bybit": {"status": "OPEN"},
+            },
+        }
+        result = api._execute_exchange_add(trade, 25, 100, auto_dca=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["results"]["binance"]["status"], "REJECTED")
+        self.assertIn("SYMBOL_NOT_SUPPORTED", result["results"]["binance"]["reason"])
+        self.assertEqual(result["results"]["bybit"]["status"], "OPEN")
+        self.assertTrue(trade["exchange_executions"]["bybit"]["add_orders"][0]["auto_dca"])
+        self.assertTrue(trade["exchange_executions"]["bybit"]["add_orders"][0]["dca_batch_id"])
+
     def test_all_exchange_rejections_include_venue_reason(self):
         api.execution_manager.execute_entry = lambda **kwargs: {
             "mode": "demo",
