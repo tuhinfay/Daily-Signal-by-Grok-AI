@@ -12,3 +12,4 @@ websocket-client==1.8.0
 rich==13.9.4
 psycopg-pool==3.2.4
 cryptography>=50.0.0,<51
+Pillow>=11.0.0,<13
