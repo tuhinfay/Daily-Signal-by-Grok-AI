@@ -1352,3 +1352,30 @@ These checks do not guarantee exchange order acceptance or profitability. No Liv
 - Share Trade includes separate Daily Signal, Binance Futures, and Bybit card templates. The Binance template follows the supplied reference layout, including its fixed `YYYY-MM-DD HH:mm:ss` timestamp, profile image, Binance Futures mark, referral code, and QR image.
 - Exchange-linked Binance/Bybit share cards read leverage from that venue's recorded execution details when available; paper trades use the app's configured leverage.
 - Manual Add Trade keeps the numeric leverage input at `20x` by default. The adjacent `Max` checkbox is optional and requests each enabled exchange's supported maximum leverage when selected. Higher leverage increases liquidation risk.
+
+## Social & Public Publishing
+
+The Exchange tab includes server-side publishing adapters for Telegram, Facebook Pages and Binance Square.
+
+### Connect credentials
+
+1. Open **Exchange → Social & Public Publishing**.
+2. Enter the platform credentials in its dedicated secure section and select **Save**.
+3. Test Telegram and Facebook Page connections. Binance Square's official OpenAPI currently exposes publishing but no documented read-only credential-check endpoint; **Check Key Setup** only confirms that a key is saved. Use **Manual Public Post → Publish Now** only when you intend to publish a real post.
+4. Enable the relevant auto-post preferences only after verifying the destination channel/Page/account.
+
+Credentials are encrypted with Fernet before being stored in the application database. On first use the application creates a local `.social_credentials.key` file with restrictive permissions. **Back up this file together with the database**: losing it makes previously saved social credentials unreadable. The key file is ignored by Git and must never be uploaded to the repository. For portable deployments, you may instead supply a valid Fernet key using `SOCIAL_CREDENTIALS_KEY` in the private `.env` file; preserve the same key across restarts and backups.
+
+### Platform requirements and behavior
+
+- **Telegram:** Bot Token and destination Chat ID or channel `@username`. The bot must be added to the target group/channel and granted permission to post.
+- **Facebook Page:** Page ID and Page Access Token with the Page's publishing permissions, including `pages_manage_posts`. This publishes to a Page, not a personal profile.
+- **Binance Square:** Square OpenAPI Key from the Binance Square creator center. Text posts are submitted through Binance's official Square OpenAPI endpoint. A returned HTTP 504 may mean the submission reached Binance but its post ID is unavailable; check Square before retrying to avoid duplicates.
+- **Manual Public Post** sends the text immediately to the selected destination. The UI asks for confirmation because this creates a real public post.
+- **Automatic signal posts** run from completed scanner cycles and are deduplicated per symbol/side/day, with the configured daily limit and minimum gap.
+- **Automatic running-trade posts** use the current unrealized PnL and are clearly labeled LIVE PnL. The once/update setting, filters, daily cap and minimum gap apply. Update mode groups changes into whole-USDT PnL buckets to avoid posting on every price tick.
+- **Automatic closed-trade posts** are disabled while **Require manual approval** is selected. Disable that safeguard only if you want qualifying closed results posted automatically. Closed-result posts are generated from the app's recorded realized PnL; exchange estimates can exclude final fees and funding.
+- Bybit / ByX public publishing is not enabled because an official publishing API integration has not been verified.
+
+Publishing is best-effort and requires the VPS process and network to be online. API credentials and publishing are independent of exchange trading API keys. Do not reuse exchange trading keys for social publishing.
+
