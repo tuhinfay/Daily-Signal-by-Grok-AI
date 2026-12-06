@@ -289,7 +289,29 @@ def _optional_account_data(client, exchange_id: str, mode: str) -> Dict[str, Any
                 "fee_cost": ((x.get("fee") or {}).get("cost") if isinstance(x.get("fee"), dict) else None) or (x.get("info") or {}).get("commission") or (x.get("info") or {}).get("execFee"),
                 "realized_pnl": (x.get("info") or {}).get("realizedPnl") or (x.get("info") or {}).get("closedPnl"),
                 "timestamp": x.get("timestamp"), "reduce_only": bool(x.get("reduceOnly") or (x.get("info") or {}).get("reduceOnly")),
+                "position_side": (x.get("info") or {}).get("positionSide") or (x.get("info") or {}).get("positionIdx"),
             } for x in fills[-20:]][::-1]
+            close_fills = []
+            for fill in data["recent_fills"]:
+                position_side = str(fill.get("position_side") or "").upper()
+                if position_side == "1": position_side = "LONG"
+                elif position_side == "2": position_side = "SHORT"
+                close_side = "SELL" if position_side == "LONG" else ("BUY" if position_side == "SHORT" else "")
+                if fill.get("reduce_only") or fill.get("realized_pnl") is not None or (close_side and fill.get("side") == close_side):
+                    close_fills.append({
+                        "id": fill.get("id"), "order_id": fill.get("order_id"),
+                        "symbol": fill.get("symbol"), "side": fill.get("side"),
+                        "type": "MARKET", "status": "FILLED",
+                        "price": fill.get("price"), "average": fill.get("price"),
+                        "filled": fill.get("amount"), "amount": fill.get("amount"),
+                        "fee_cost": fill.get("fee_cost"), "realized_pnl": fill.get("realized_pnl"),
+                        "reduce_only": fill.get("reduce_only"), "timestamp": fill.get("timestamp"),
+                    })
+            if close_fills:
+                existing = data.get("recent_closes") or []
+                known = {str(x.get("id") or x.get("order_id") or "") for x in existing}
+                data["recent_closes"] = (existing + [x for x in close_fills
+                                            if str(x.get("id") or x.get("order_id") or "") not in known])[:10]
         except Exception as exc:
             data["recent_fills_error"] = _safe_error_message(exchange_id, mode, str(exc))
     return data
