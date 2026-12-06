@@ -2952,6 +2952,19 @@ async def api_position_mode():
             "allows_opposite_positions": True}
 
 
+@app.delete("/api/trades/rejected")
+async def clear_rejected_trades():
+    removed = []
+    for tid, trade in list(_trades.items()):
+        if str(trade.get("status") or "").upper() == "REJECTED":
+            removed.append(tid)
+            _trades.pop(tid, None)
+            db.delete_trade(tid)
+    _calc_equity()
+    db.save_account(_account)
+    return {"ok": True, "deleted": len(removed), "account": _account}
+
+
 @app.delete("/api/trades/history")
 async def clear_trade_history():
     removed = []
@@ -4091,7 +4104,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div><h2>Exchange Connections</h2><p>Connect and inspect Demo or Live accounts. API secrets stay on the backend.</p></div>
       <div class="exchange-mode"><label for="exchangeMode">Account mode</label><select id="exchangeMode" onchange="changeExchangeMode()"><option value="demo">Demo</option><option value="live">Main / Live</option></select></div>
     </div>
-    <details class="social-publishing-panel" id="socialPublishingPanel" open>
+    <details class="social-publishing-panel" id="socialPublishingPanel" ontoggle="window._socialPublishingExpanded=this.open">
       <summary><span class="social-summary-mark">✦</span><span class="social-summary-copy"><b>Social &amp; Public Publishing</b><span class="hint">Your publishing studio · Signals, live updates &amp; trade results</span></span><span class="social-summary-chip">PUBLISHING STUDIO</span></summary>
       <div class="social-publishing-body">
         <div class="exchange-warning">Set a separate profit/loss filter for each platform. Automatic posts run only after a platform is enabled and its credentials are connected.</div>
@@ -4807,6 +4820,7 @@ async function loadTrades(){
     const openCharts=[...document.querySelectorAll('#tradeList .chartbox[style*="display: block"]')];
     const pendingExpanded=document.getElementById('pendingOrdersDetails')?.open||false;
     const openExpanded=document.getElementById('openTradesDetails')?.open??true;
+    const rejectedExpanded=document.getElementById('rejectedTradesDetails')?.open??false;
     const closedExpanded=document.getElementById('closedTradesDetails')?.open??false;
     const response=await fetch('/api/trades',{cache:'no-store',signal:controller.signal});
     if(!response.ok)throw new Error('Trade list HTTP '+response.status);
@@ -4827,7 +4841,7 @@ async function loadTrades(){
   const closed=(d.trades||[]).filter(t=>t.status==='CLOSED');
   let h='';
   if(pending.length){h+='<details id="pendingOrdersDetails" class="trade-section" '+(pendingExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Pending Orders ('+pending.length+') <button class="btn bad" style="float:right" onclick="cancelAllPending(event)">Cancel All</button></summary>';h+=pending.map(t=>`<div class="list-row"><div><span><b class="side ${t.side==='LONG'?'L':'S'}">${t.side}</b> ${t.symbol} · ${t.exchange_placing?'EXCHANGE SUBMITTING':String(t.order_type||'LIMIT')} · ${t.order_type==='LIMIT'?fmtSymbolPrice(t.symbol,t.limit_price,t.price_precision):'Market'} · Value $ ${fmt(t.notional)} · Qty ${t.qty} · ${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span>${exchangeExecutionHTML(t)}</div>${t.exchange_placing?'<button class="btn dim" disabled>Placing…</button>':'<button class="btn dim" onclick="cancelPending(\''+t.id+'\')">Cancel</button>'}</div>`).join('');h+='</details>';}
-  if(rejected.length){h+='<details class="trade-section"><summary class="sec" style="cursor:pointer">Exchange Rejected ('+rejected.length+')</summary>';h+=rejected.map(t=>'<div class="list-row"><div><b class="side '+(t.side==='LONG'?'L':'S')+'">'+t.side+'</b> '+t.symbol+' · REJECTED · '+String(t.exchange_execution_error||'Exchange did not accept the order').slice(0,160)+exchangeExecutionHTML(t)+'</div></div>').join('');h+='</details>';}
+  if(rejected.length){h+='<details id="rejectedTradesDetails" class="trade-section" '+(rejectedExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Exchange Rejected ('+rejected.length+') <button class="btn bad" style="float:right" onclick="clearRejectedTrades(event)">Clear Rejected</button></summary>';h+=rejected.map(t=>'<div class="list-row"><div><b class="side '+(t.side==='LONG'?'L':'S')+'">'+t.side+'</b> '+t.symbol+' · REJECTED · '+String(t.exchange_execution_error||'Exchange did not accept the order').slice(0,160)+exchangeExecutionHTML(t)+'</div></div>').join('');h+='</details>';}
   window._tradeCache=Object.fromEntries((d.trades||[]).map(t=>[String(t.id),t]));
   if(open.length){h+='<details id="openTradesDetails" class="trade-section" '+(openExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Running Trades ('+open.length+')</summary>';h+=open.map(t=>{
     const L=t.side==='LONG';const up=(t.unrealized_pnl||0)>=0;
@@ -5084,6 +5098,7 @@ function syncLevelPct(kind,source){
  }
  updateLevelEstimates();
 }
+async function clearRejectedTrades(event){if(event){event.preventDefault();event.stopPropagation();}const count=Object.values(window._tradeCache||{}).filter(t=>t.status==='REJECTED').length;if(!count){toast('No rejected trades to clear');return;}if(!confirm('Clear all '+count+' rejected trade records? Open and pending trades will not be affected.'))return;try{const r=await fetch('/api/trades/rejected',{method:'DELETE'}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Could not clear rejected trades');return;}toast(d.deleted+' rejected records cleared');loadTrades();}catch(e){toast('Could not clear rejected trades: '+(e.message||'network error'));}}
 async function clearTradeHistory(){if(!confirm('Delete closed/canceled trade history? Open positions will remain.'))return;const d=await(await fetch('/api/trades/history',{method:'DELETE'})).json();if(d.ok){toast(d.deleted+' history records cleared');loadTrades();}}
 async function requestMoversAdvanced(){
  if(!window._moversAdvancedRunning)return;
