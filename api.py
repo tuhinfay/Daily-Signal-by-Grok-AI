@@ -415,7 +415,7 @@ def _apply_tp1_exchange_profit_lock(trade):
             execution["profit_lock_stop_verified"] = True
         except Exception as exc:
             execution["profit_lock_stop_verified"] = False
-            execution["profit_lock_error"] = social_publishing.safe_error(exc)
+            execution["profit_lock_error"] = str(exc)[:220]
             failures[exchange_id] = execution["profit_lock_error"]
     trade["tp1_profit_lock_price"] = stop_price
     trade["tp1_exchange_stop_verified"] = not failures and all(
@@ -1479,7 +1479,7 @@ def _run_paper_auto_bot(signals):
                                 mode=position.get("exchange_mode") or _get_exchange_ui_state()["mode"],
                                 side=side0, stop_loss=float(position["stop_loss"])))
                         except Exception as exc:
-                            position["dca_protection_error"] = social_publishing.safe_error(exc)
+                            position["dca_protection_error"] = str(exc)[:220]
                 _update_trade_liquidation_fields(position)
                 db.save_trade(position)
         bot_closed_today = [t for t in _trades.values() if t.get("auto_trade") and t.get("status") == "CLOSED" and str(t.get("closed_at") or "").startswith(today.isoformat())]
@@ -2172,7 +2172,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                                     mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
                                     side=side, stop_loss=float(t["stop_loss"])))
                             except Exception as exc:
-                                t["dca_protection_error"] = social_publishing.safe_error(exc)
+                                t["dca_protection_error"] = str(exc)[:220]
                     print(f"[trade-dca] {t.get('symbol')} add {adds+1} @ {price}")
         if t.get("tp1_filled") and t.get("exchange_executions") and not t.get("tp1_exchange_stop_verified"):
             last_lock_attempt = t.get("tp1_profit_lock_last_attempt")
@@ -2270,7 +2270,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                                 side=side, callback_rate=callback, activation_price=activation or entry))
                             execution.pop("native_trailing_error", None)
                         except Exception as exc:
-                            execution["native_trailing_error"] = social_publishing.safe_error(exc)
+                            execution["native_trailing_error"] = str(exc)[:220]
 
         previous_hit = t.get("hit")
         if side == "LONG":
@@ -4058,7 +4058,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <details class="social-publishing-panel" id="socialPublishingPanel" open>
       <summary><span class="social-summary-copy"><b>Social &amp; Public Publishing</b><span class="hint">Publish signals, running updates &amp; verified trade results</span></span></summary>
       <div class="social-publishing-body">
-        <div class="exchange-warning">Set a separate profit/loss filter for each platform. Filters are preferences only; automatic publishing is not active until platform adapters and credentials are connected.</div>\n        <div class="social-credential-note"><span>🔐</span><div><b>Secure API Connections</b><small>Credentials are encrypted before being saved to the app database. Secret values are never returned to the browser. Keep the local .social_credentials.key file with your database backup; do not commit it to GitHub.</small></div></div>
+        <div class="exchange-warning">Set a separate profit/loss filter for each platform. Automatic posts run only after a platform is enabled and its credentials are connected.</div>\n        <div class="social-credential-note"><span>🔐</span><div><b>Secure API Connections</b><small>Credentials are encrypted before being saved to the app database. Secret values are never returned to the browser. Keep the local .social_credentials.key file with your database backup; do not commit it to GitHub.</small></div></div>
         <div class="social-platform"><div class="social-platform-head"><b>Telegram API</b><span id="social_telegram_credential_status" class="hint">Not connected</span></div>
           <div class="row2"><div><label>Bot Token</label><input type="password" id="social_telegram_bot_token" autocomplete="new-password" placeholder="Paste Telegram bot token"></div><div><label>Chat ID / Channel @username</label><input id="social_telegram_chat_id" placeholder="@yourchannel or chat ID"></div></div>
           <div class="actions"><button class="btn dim" onclick="saveSocialCredentials('telegram')">Save Telegram API</button><button class="btn dim" onclick="testSocialCredentials('telegram')">Test Connection</button></div></div>
