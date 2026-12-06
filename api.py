@@ -3971,10 +3971,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     </div>
     <div class="exchange-warning" id="exchangeModeWarning">Demo mode uses separate Demo/Testnet API credentials. Switching modes disables all exchange toggles.</div>
     <div class="exchange-grid" id="exchangeGrid"><div class="empty">Loading exchange status…</div></div>
-    <div class="exchange-foot"><button class="btn dim" onclick="loadExchanges(true)">Refresh statuses</button><span id="exchangeUpdated" class="hint"></span></div>
-    <div class="exchange-warning">Enabled exchanges receive Manual and Auto Trade orders independently. Demo and Live credentials are isolated. Orders are rejected per exchange when balance, market limits, leverage or native stop protection checks fail. Verify Demo mode before enabling Live.</div>
-    <details class="social-publishing-panel" id="socialPublishingPanel">
-      <summary><b>Social &amp; Public Publishing</b><span class="hint">Signal posts · Closed trade results · Manual posts</span></summary>
+    <details class="social-publishing-panel" id="socialPublishingPanel" open>
+      <summary><b>Social &amp; Public Publishing</b><span class="hint">Telegram · Facebook Page · Binance Square · Running + Closed Trades</span></summary>
       <div class="social-publishing-body">
         <div class="exchange-warning">Set a separate profit/loss filter for each platform. Filters are preferences only; automatic publishing is not active until platform adapters and credentials are connected.</div>
         <div class="social-platform"><div class="social-platform-head"><b>Telegram</b><label><input type="checkbox" id="social_telegram_enabled"> Enable</label></div>
@@ -4014,6 +4012,9 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <div class="actions"><button class="btn good" onclick="saveSocialPublishingSettings()">Save publishing settings</button><span id="socialPublishingStatus" class="hint"></span></div>
       </div>
     </details>
+    <div class="exchange-foot"><button class="btn dim" onclick="loadExchanges(true)">Refresh statuses</button><span id="exchangeUpdated" class="hint"></span></div>
+    <div class="exchange-warning">Enabled exchanges receive Manual and Auto Trade orders independently. Demo and Live credentials are isolated. Orders are rejected per exchange when balance, market limits, leverage or native stop protection checks fail. Verify Demo mode before enabling Live.</div>
+
   </div>
 </section>
 
