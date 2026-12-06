@@ -4598,38 +4598,35 @@ function drawShareCard(t){
  if(shareTemplate.value==='binance'){drawBinanceShareCard(t);return;}
  if(shareTemplate.value==='bybit'){drawBybitShareCard(t);return;}
  const c=shareCanvas,ctx=c.getContext('2d');c.width=900;c.height=1200;const w=c.width,h=c.height;
- const closed=t.status==='CLOSED';
- const pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0));
+ const closed=t.status==='CLOSED',pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0));
  const exit=closed?(Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);
- const positive=pnl>=0,green='#16c784',red='#f6465d',lev=Number(t.leverage)||1;
+ const positive=pnl>=0,green='#21d6a0',red='#ff5d70',gold='#d7b56d',lev=Number(t.leverage)||1;
  const qty=Number(t.qty)||0,notional=Number(t.notional)||(Number(t.entry)||0)*qty,margin=Number(t.margin)||(notional/lev),pnlPct=margin>0?pnl/margin*100:0;
- const bg=ctx.createLinearGradient(0,0,w,h);bg.addColorStop(0,'#101b2d');bg.addColorStop(1,'#070b14');ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
- function rr(x,y,ww,hh,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,ww,hh,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke();}}
+ const bg=ctx.createLinearGradient(0,0,w,h);bg.addColorStop(0,'#101a2b');bg.addColorStop(.52,'#0a1220');bg.addColorStop(1,'#070b13');ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
+ function rr(x,y,ww,hh,r,fill,stroke,lw=1){ctx.beginPath();ctx.roundRect(x,y,ww,hh,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke();}}
  function txt(v,x,y,z,col,weight='600',align='left'){ctx.fillStyle=col;ctx.font=weight+' '+z+'px Inter,Arial,sans-serif';ctx.textAlign=align;ctx.fillText(String(v),x,y);ctx.textAlign='left';}
- rr(28,24,w-56,h-48,26,'#0b1322','#23334d');
- txt('DAILY SIGNAL',64,78,30,'#22d3ee','800');txt('TRADE RECEIPT',64,108,17,'#8798b5','700');
- rr(64,132,w-128,104,18,'#101d31');txt(t.symbol||'—',90,194,43,'#f2f6ff','800');
- const side=String(t.side||'').toUpperCase();rr(90,205,side==='LONG'?122:132,34,10,side==='LONG'?'#123b35':'#421c2b');txt(side,107,229,20,side==='LONG'?green:red,'800');
- txt(closed?'CLOSED':'RUNNING',w-90,229,18,closed?'#a8b4c8':'#22d3ee','800','right');
- txt(t.exchange_executions?'EXCHANGE PNL':'TRADE PNL',90,292,17,'#8798b5','700');
- txt((positive?'+':'-')+'$'+fmt(Math.abs(pnl)),90,374,68,positive?green:red,'800');
- txt((pnlPct>=0?'+':'')+fmt(pnlPct)+'%',w-90,367,43,positive?green:red,'800','right');
+ rr(24,24,w-48,h-48,30,'#0b1322','#34445c',2);
+ const accent=ctx.createLinearGradient(64,0,836,0);accent.addColorStop(0,gold);accent.addColorStop(.5,'#4a7890');accent.addColorStop(1,'#1dd6a0');rr(64,54,772,5,3,accent);
+ txt('DAILY SIGNAL',68,105,29,'#f4f7fb','800');txt('TRADE PERFORMANCE',68,134,15,'#91a2ba','600');txt('LIVE TRADE CARD',832,103,14,gold,'700','right');
+ rr(64,166,772,112,20,'#121f32','#2a3b53');
+ const side=String(t.side||'').toUpperCase(),sideColor=side==='LONG'?green:red;
+ txt(t.symbol||'—',90,220,42,'#f5f7fb','800');rr(90,236,116,27,9,side==='LONG'?'#123b35':'#421c2b');txt(side,104,256,16,sideColor,'800');
+ txt(closed?'CLOSED':'RUNNING',810,252,16,closed?'#b9c5d5':'#63c9e6','700','right');
+ txt(t.exchange_executions?'EXCHANGE P&L':'TRADE P&L',90,337,16,'#91a2ba','700');
+ txt((positive?'+':'-')+'$'+fmt(Math.abs(pnl)),90,420,70,positive?green:red,'800');
+ rr(650,365,160,56,14,positive?'#10352f':'#3a2028');txt((pnlPct>=0?'+':'')+fmt(pnlPct)+'%',730,402,27,positive?green:red,'800','center');
  const rows=[['ENTRY PRICE',fmtSymbolPrice(t.symbol,t.entry,t.price_precision)],[closed?'CLOSE PRICE':'MARK PRICE',fmtSymbolPrice(t.symbol,exit,t.price_precision)],['POSITION VALUE','$'+fmt(notional)],['QUANTITY',fmt(qty)],['LEVERAGE',lev+'x'],['MARGIN','$'+fmt(margin)]];
- rows.forEach((r,i)=>{const x=90+(i%2)*365,y=450+Math.floor(i/2)*88;txt(r[0],x,y,15,'#8191ad','700');txt(r[1],x,y+34,26,'#edf3ff','700');});
- ctx.strokeStyle='#25334d';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(64,730);ctx.lineTo(w-64,730);ctx.stroke();
- txt((t.hit||(closed?'CLOSED':'RUNNING'))+' · '+(t.margin_mode||'CROSS'),90,770,18,'#b6c4dc','600');
- const stamp=t.created_at?shareCardTimestamp(t.created_at):'—';txt('Opened '+stamp+(closed&&t.closed_at?' · Closed '+shareCardTimestamp(t.closed_at):''),90,802,15,'#8191ad','500');
- rr(64,842,w-128,310,18,'#151f31');
- txt('SCAN TO JOIN',w/2,880,20,'#fff','700','center');
+ rr(64,470,772,286,18,'#0e1929','#26364d');
+ rows.forEach((r,i)=>{const col=i%2,row=Math.floor(i/2),x=94+col*365,y=520+row*78;txt(r[0],x,y,14,'#8fa1b9','700');txt(r[1],x,y+34,25,'#edf3ff','700');});
+ ctx.strokeStyle='#2b3b52';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(64,790);ctx.lineTo(836,790);ctx.stroke();
+ txt((t.hit||(closed?'CLOSED':'RUNNING'))+' · '+(t.margin_mode||'CROSS'),90,827,16,'#c5d0df','700');
+ const stamp=t.created_at?shareCardTimestamp(t.created_at):'—';txt('Opened '+stamp+(closed&&t.closed_at?' · Closed '+shareCardTimestamp(t.closed_at):''),90,854,14,'#8799b2','500');
+ rr(64,888,772,250,20,'#111d2d','#33445a');txt('JOIN OUR EXCHANGE COMMUNITY',450,922,16,'#f2f5fa','700','center');
  const bybitQr='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAIAAAC2BqGFAAAEEUlEQVR42u2dUW/jMAyD28P9/7/cexgwDIVLkFR6i5vPb21TL9UoipJl5/54PG6M948/mABDY2gGhsbQGJqBoTE0A0OfdfzVH9/v93TGr1Tz+4tPL3+++f3+U3a6vFjfyXIGPa15/+kPB9HnRrTzv9J4caDxCu9LeE7QKnzuHb8dRBMML04d2keWzqU9PQpEjqfPi716fv+Hg+itEF0DZKL2ltc4kVP/lYmEhaMJhlDHm+Z98uhX5PD1Uvvyq6lSWf1/KAJEb4XoQkVpeefouQjgx0bgA+UjiD4Togt2M+XdEp66uOGUPopax6tbOorZQTTB8LPG/U0tYWYRcskDUSASXzHXCnSwBdGfhWiNOAEcHbscFWVWKsT9a3mn/WbpkaZeBNEEQ6gjimw+22h+cKSr9vRIXB/Fh1DHhrUOR0tFasyJKtpFli+LezDFX+3oIJpgeCnq8LWnjgxODIzcX5OPU1l99RVnlb3IHkH0ORBd1xk6cSai66RcqZ3Md6BJVQREEwwJhksfLxpcbnK5Wnt60T460drzCUH0KTNDX2CZAPEX6PQMTq2jC6eO18LRBMPrjWaFJfpKJL1rSbvkIrOhQF/s8xWIvkZm+ATSAgtzAadj49f7UXEGjv5QeecnLHpzXITHeUtu1ExStJyBaOQd1OHrpKj/atKONVklWM7gNJfO28ZA9DkSliWinVA2l2VRS1iEuHrruVmxAdEEQ6ijKD5EvuzXUuZ7tc1Cqx/SIwIB0bvVOsxUyil9TLo+RPWu2+9W7ygA0QRDMkO9LdCRz+YuPl9HF0c4TdYMfTuA6K0yQxEoovKFo7QmZcxI7UUNmN2VIJpgeM3MMKoBOXvYozpUtIbt536TNRQ2C20u7zR8Jqmgk4jqRcLlGvbTNcWxnfNUEETvI+9Snd+xW9Q4Gwm7Sf5SlF9ANPLustRRaJ2oDjAPyA45mGzjT0VmuKG88+sMZttrUZoo2r30DAee5OJ7LYgmGF6KOvyDJKNTk953HmtxfJJDL/PGMBB9pmDonKujs6bD8ejsGehW14YJLYgmGEIdEQ84HS1Rmjc5D9BZa4/oUf98ikr7IFpHP6d3OHKRoldRtHtFT8OaPOsLjiYYQh2OvzvnaHUbI4QXR8dUFPLfyRsnKQKIPlNmWFQbuk+djbTz3DLailvsyAPRBEOoo87uIk8szhuMyMdJJid7eMkMd0N0lLlp+NRLcGZ3s3NNcRiR1qwEw20RPcT+LVlGihr0nR0u5jnGRcICopF3UMevjKhbxX+OZNTi77S/dtEVRJ8Y0f66b9RRGD2vY6kXJ88kiQ7qo9ZBMGT41DF55uzSyxzHjx4Cq8+PrlPBgjNB9C+Pdz0KlQGiMTSGZmBoDM3A0BgaQzMw9C7jH237qCalKPU7AAAAAElFTkSuQmCC',binanceQr='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcCAIAAAAF2lUaAAADXklEQVR42u3dwQ6jMAyE4WW17//K3WsvSFj2BEK//1hRoBnZUyfBHJ/P5w/exV9DQFQQFUQFUUFUooKoICqICqL+Ov+uHHQcx/iFz+acO9e6Mo99dv7q/XSulRg3kSr9gqjYw1OrOb3qMR3fql73+5xT93N2/vS4iVTpF0TF3p5azfVVLznzvERdeOVa359P1Z2JcROp0i+Iir09NcGUb1Xr0SvHJ2pokQqiEhU8dZL0fOwVH63eW3q+WqSCqETFb3nqSv/oXKtTsyZ+b3rcRKr0C6JiD09N7GXt7CG64n9Xzp/4PD1uIlX6BVGxn6c+YT6zusaZOL46PneNm0iVfkFUPNdTq2uQnfNcWaesrmueHT/lhZ09TYn9UCJV+gVR8VxP7XhJ1RsS66adZ2Om9jp1xk2kgqhExfs9tVOTfR9zZQ42/Xzq1O+qfndq/lmkSr8gKm7nWNljr+MfVd9dec+J63a8X6RKvyAqnlunTu1x7XjSVH+GqbXhld+t3rNIlX5BVDy3Tu3k/U5/wU5/3WrNnX4GZmo+gKdKvyAq3umpiXe8pD2v4+udWjkxHyBSpV8QFY9i7F1vU+uOiZ77K/stTI1Jx19FqvQLouK5njpVI1Y9b6rerV7rrl4NU9cVqdIviIq969SVdVu1Bq0+qzpV+071uBCpICpR8f46dcpHr3jMVO/AznkS+5ZFKohKVPyWp1b9ZmoOdmp9NL33uPpfRB8lEBVEfSXH1D7YqpdM7XGd6ruUrh1XvudcpEq/ICr2rlMTvXw773RL++hKjxSpICpR8Vuemu7Jl9jL06mhp/YcJdZfRar0C6JiP09N+MrU2mdiTrjz7vTOuIlUEJWo2IJWD/1Ev730muvKPUor/5eIVOkXRMUedWq6X3zHR9N9BKt+3PmfoU4FUYmK93tqeq00XadO1YjlSYCb3oEjUqVfEBXP9dSpmvVpe2XT9zM1N67fL4hKVLzTU3fxyJU17tkeq6lzqlNBVKLi/Z56V+04VS8m+iVN9Y1Sp4KoRAVPvdN3O+uy1edQO55Xra1FKohKVLzfU1fO607Vc9V+TJ0at/NfwXtpQFSi4v2empibTXhYZ2013a84XfuKVOkXRMUtHHf1pIVIBVGJCqKCqCAqiAqiEhVEBVER4z9+nLlnh7jOBAAAAABJRU5ErkJggg==';
- function addQr(data,cx,label,ref){
-  return new Promise(resolve=>{
-   const img=new Image();img.onload=()=>{ctx.drawImage(img,cx-55,902,110,110);txt(label,cx,1040,16,label==='BINANCE FUTURES'?'#f0b90b':'#fff','700','center');txt('Referral: '+ref,cx,1070,15,'#e6edf7','600','center');resolve();};
-   img.onerror=resolve;img.src=data;
-  });
- }
- window._shareCardReady=Promise.all([addQr(binanceQr,270,'BINANCE FUTURES','1010539895'),addQr(bybitQr,630,'BYBIT','AJR5EMO')]);
-}function shareCardTimestamp(value){
+ function addQr(data,cx,label,ref,color){return new Promise(resolve=>{const img=new Image();img.onload=()=>{rr(cx-65,940,130,130,9,'#fff');ctx.drawImage(img,cx-58,947,116,116);txt(label,cx,1090,14,color,'800','center');txt('Referral: '+ref,cx,1117,13,'#e8edf5','600','center');resolve();};img.onerror=resolve;img.src=data;});}
+ window._shareCardReady=Promise.all([addQr(binanceQr,260,'BINANCE FUTURES','1010539895','#f0b90b'),addQr(bybitQr,640,'BYBIT','AJR5EMO','#f5f7fb')]);
+}
+function shareCardTimestamp(value){
  const d=value?new Date(value):new Date();
  if(!Number.isFinite(d.getTime()))return '—';
  const p=n=>String(n).padStart(2,'0');
@@ -4673,7 +4670,7 @@ function drawBinanceShareCard(t){
    tx((pct>=0?'+':'')+fmt(pct)+'%',68,865,55,positive?green:red,'700');
    tx('Entry Price',68,1002,34,'#999','400');
    tx(closed?'Average Close Price':'Mark Price',550,1002,34,'#999','400');
-   ctx.fillStyle='#000';ctx.fillRect(220,965,165,125); // Clean the template's erased sample-price residue without touching the price text.
+    // Clean the template's erased sample-price residue without touching the price text.
    tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),68,1070,47,'#fff','500');
    tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),550,1070,47,'#fff','500');
    resolve();
@@ -4692,7 +4689,7 @@ function drawBybitShareCard(t){
   bg.onload=()=>{
    c.width=587;c.height=848;ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(bg,0,0,c.width,c.height);
    const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(15,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
-   tx('Win Ratio 100% VIP Trader',80,138,20,'#fff','700',465);
+   tx('Win Ratio 100% VIP Trader',80,126,20,'#fff','700',465);
    const sym=String(t.symbol||'—').replace('/','').replace(':USDT','').replace(':','');
    tx(sym,37,222,37,'#fff','700',550);
    const side=String(t.side||'LONG').toUpperCase();
