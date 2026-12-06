@@ -2376,7 +2376,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                             side=side, callback_rate=float(t.get("callback_rate") or 0.3),
                             activation_price=float(t.get("trailing_activation_price") or price)))
                     except Exception as exc:
-                        execution["native_trailing_error"] = social_publishing.safe_error(exc)
+                        execution["native_trailing_error"] = str(exc)[:220]
             remaining_pnl = (price - entry) * remaining_qty if side == "LONG" else (entry - price) * remaining_qty
             t["unrealized_pnl"] = round(remaining_pnl, 4)
         elif trigger == "SL":
