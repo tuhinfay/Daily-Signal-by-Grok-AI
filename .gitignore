@@ -16,6 +16,7 @@ ENV/
 *.swo
 
 # Project
+.social_credentials.key
 signals.json
 *.log
 .env
