@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,6 +23,8 @@ _ROOT = Path(__file__).resolve().parent.parent
 _KEY_FILE = _ROOT / ".social_credentials.key"
 _LOCK = threading.RLock()
 _ALLOWED = {"telegram", "facebook", "binance_square"}
+_EVENT_QUEUE = queue.Queue()
+_WORKER_STARTED = False
 
 
 def _fernet() -> Fernet:
@@ -210,7 +213,7 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                 continue
             if pnl > 0 and pnl < float(cfg.get("min_profit_usdt") or 0):
                 continue
-            if pnl < 0 and abs(pnl) < float(cfg.get("max_loss_usdt") or 0):
+            if pnl < 0 and float(cfg.get("max_loss_usdt") or 0) > 0 and abs(pnl) > float(cfg.get("max_loss_usdt") or 0):
                 continue
         if event_type == "running":
             if not cfg.get("running_enabled"):
@@ -221,10 +224,12 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                 continue
             if pnl > 0 and pnl < float(cfg.get("running_min_profit_usdt") or 0):
                 continue
-            if pnl < 0 and abs(pnl) < float(cfg.get("running_max_loss_usdt") or 0):
+            if pnl < 0 and float(cfg.get("running_max_loss_usdt") or 0) > 0 and abs(pnl) > float(cfg.get("running_max_loss_usdt") or 0):
                 continue
         identity = str(payload.get("id") or (str(payload.get("symbol") or "unknown") + ":" + str(payload.get("side") or "")))
         event_key = f"{platform}:{event_type}:{identity}"
+        if event_type == "signal":
+            event_key += ":" + today
         if event_type == "running" and cfg.get("running_post_mode") == "update":
             event_key += ":" + str(int(float(payload.get("unrealized_pnl") or 0)))
         if state.get(event_key):
@@ -274,3 +279,24 @@ def safe_error(exc: Exception) -> str:
     except Exception:
         pass
     return safe[:220]
+
+def _event_worker() -> None:
+    while True:
+        event_type, payload = _EVENT_QUEUE.get()
+        try:
+            publish_auto_event(event_type, payload)
+        except Exception as exc:
+            print("[social-publishing] background event failed:", safe_error(exc))
+        finally:
+            _EVENT_QUEUE.task_done()
+
+
+def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
+    """Queue auto posts so network calls never block scanner or trade-price loops."""
+    global _WORKER_STARTED
+    with _LOCK:
+        if not _WORKER_STARTED:
+            worker = threading.Thread(target=_event_worker, name="social-publishing-worker", daemon=True)
+            worker.start()
+            _WORKER_STARTED = True
+        _EVENT_QUEUE.put((str(event_type), dict(payload or {})))
