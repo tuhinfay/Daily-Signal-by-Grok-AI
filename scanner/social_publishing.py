@@ -327,7 +327,35 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
     except Exception:
         return {}
     now = datetime.now(timezone.utc)
-    today = now.strftime("%Y-%m-%d")
+    try:
+        from zoneinfo import ZoneInfo
+        bd_now = now.astimezone(ZoneInfo("Asia/Dhaka"))
+    except Exception:
+        bd_now = now.astimezone(timezone.utc)
+    today = bd_now.strftime("%Y-%m-%d")
+    if event_type == "signal":
+        if settings.get("signal_time_filter_enabled", False):
+            mode = settings.get("signal_time_mode", "ranges")
+            minute = bd_now.hour * 60 + bd_now.minute
+            allowed = False
+            if mode == "hours":
+                allowed = bd_now.hour in (settings.get("signal_time_hours") or [])
+            else:
+                for row in settings.get("signal_time_ranges") or []:
+                    try:
+                        start_h, start_m = map(int, row["from"].split(":"))
+                        end_h, end_m = map(int, row["to"].split(":"))
+                        start, end = start_h * 60 + start_m, end_h * 60 + end_m
+                        if (start < end and start <= minute < end) or (start > end and (minute >= start or minute < end)):
+                            allowed = True
+                            break
+                    except Exception:
+                        continue
+            if not allowed:
+                return {}
+    signal_symbol = str(payload.get("symbol") or "").upper().replace("/", "").replace(":USDT", "")
+    if signal_symbol.endswith("USDT"): signal_symbol = signal_symbol[:-4]
+    signal_symbol = "".join(ch for ch in signal_symbol if ch.isalnum())
     results: Dict[str, str] = {}
     for platform in sorted(_ALLOWED):
         cfg = platforms.get(platform) or {}
@@ -365,6 +393,12 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
             event_key += ":" + str(int(float(payload.get("unrealized_pnl") or 0)))
         if state.get(event_key):
             continue
+        if event_type == "signal":
+            coin_rows = state.get("_coin_daily") if isinstance(state.get("_coin_daily"), dict) else {}
+            coin_key = f"{platform}:{today}:{signal_symbol}"
+            coin_limit = max(1, min(100, int(settings.get("coin_daily_limit", 1) or 1)))
+            if int(coin_rows.get(coin_key) or 0) >= coin_limit:
+                continue
         rows = state.get("_daily") if isinstance(state.get("_daily"), dict) else {}
         daily = rows.get(platform) if isinstance(rows.get(platform), dict) else {}
         if daily.get("date") != today:
@@ -439,6 +473,11 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
             image_bytes = render_binance_trade_card(payload) if event_type in ("running", "closed") else None
             result = publish_post(platform, text, image_bytes, f"{symbol}-{event_type}.png", "image/png")
             state[event_key] = now.isoformat()
+            if event_type == "signal":
+                coin_rows = state.get("_coin_daily") if isinstance(state.get("_coin_daily"), dict) else {}
+                coin_key = f"{platform}:{today}:{signal_symbol}"
+                coin_rows[coin_key] = int(coin_rows.get(coin_key) or 0) + 1
+                state["_coin_daily"] = coin_rows
             daily.update({"date": today, "count": int(daily.get("count") or 0) + 1, "last": now.isoformat()})
             rows[platform] = daily
             state["_daily"] = rows
