@@ -309,7 +309,9 @@ def _execute_exchange_add(trade, notional, price):
             parent["actual_mark_price"] = row.get("actual_mark_price")
             for field in ("stop_order_id", "stop_loss", "native_stop", "native_stop_type",
                           "stale_protection_order_ids", "native_trailing_order_id",
-                          "native_trailing", "native_trailing_type", "native_trailing_callback_rate"):
+                          "native_trailing", "native_trailing_type", "native_trailing_callback_rate",
+                          "dca_protection_verified", "dca_protection_error",
+                          "dca_trailing_verified", "dca_trailing_error"):
                 if row.get(field) is not None:
                     parent[field] = row.get(field)
             accepted.append(exchange_id)
@@ -545,7 +547,7 @@ def _sync_exchange_execution_state():
                                             "funding_pnl": close_summary.get("funding_pnl"),
                                             "net_realized_pnl": close_summary.get("net_realized_pnl"),
                                             "accounting_status": close_summary.get("accounting_status"),
-                                            "close_history_pending": False,
+                                            "close_history_pending": close_summary.get("net_realized_pnl") is None,
                                         })
                                     else:
                                         row["close_history_pending"] = True
