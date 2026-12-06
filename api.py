@@ -4591,13 +4591,13 @@ function addDcaTrade(id){
   m_order_type.value='MARKET';toggleOrderType();syncSizeMode();
   updateOrderPreview();
 }
-function shareTrade(id){const t=window._tradeCache&&window._tradeCache[String(id)];if(!t){toast('Trade details unavailable');return;}window._sharingTrade=t;const saved=localStorage.getItem('dailySignalShareTemplate');const venues=Object.keys(t.exchange_executions||{});shareTemplate.value=saved||(venues.length===1?venues[0]:'daily');if(!['daily','binance','bybit'].includes(shareTemplate.value))shareTemplate.value='daily';shareBg.style.display='flex';drawShareCard(t);}
+function shareTrade(id){const t=window._tradeCache&&window._tradeCache[String(id)];if(!t){toast('Trade details unavailable');return;}window._sharingTrade=t;shareTemplate.value='binance';shareBg.style.display='flex';drawShareCard(t);}
 function changeShareTemplate(){localStorage.setItem('dailySignalShareTemplate',shareTemplate.value);if(window._sharingTrade)drawShareCard(window._sharingTrade);}
 function closeShare(){shareBg.style.display='none';}
 function drawShareCard(t){
  if(shareTemplate.value==='binance'){drawBinanceShareCard(t);return;}
  if(shareTemplate.value==='bybit'){drawBybitShareCard(t);return;}
- const c=shareCanvas,ctx=c.getContext('2d');c.width=900;c.height=1200;const w=c.width,h=c.height;
+ const c=shareCanvas,ctx=c.getContext('2d');c.width=1800;c.height=2400;ctx.scale(2,2);const w=900,h=1200;
  const closed=t.status==='CLOSED',pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0));
  const exit=closed?(Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);
  const positive=pnl>=0,green='#21d6a0',red='#ff5d70',gold='#d7b56d',lev=Number(t.leverage)||1;
@@ -4654,7 +4654,7 @@ function drawBinanceShareCard(t){
  const bg=new Image();
  window._shareCardReady=new Promise(resolve=>{
   bg.onload=()=>{
-   c.width=1121;c.height=1536;ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(bg,0,0,c.width,c.height);
+   c.width=2242;c.height=3072;ctx.scale(2,2);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.clearRect(0,0,1121,1536);ctx.drawImage(bg,0,0,1121,1536);
    const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(18,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
    const name='Win Ratio 100% VIP Trader';
    tx(name,202,140,43,'#fff','700',850);
@@ -4687,7 +4687,7 @@ function drawBybitShareCard(t){
  const bg=new Image();
  window._shareCardReady=new Promise(resolve=>{
   bg.onload=()=>{
-   c.width=587;c.height=848;ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(bg,0,0,c.width,c.height);
+   c.width=1174;c.height=1696;ctx.scale(2,2);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.clearRect(0,0,587,848);ctx.drawImage(bg,0,0,587,848);
    const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(15,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
    tx('Win Ratio 100% VIP Trader',80,126,20,'#fff','700',465);
    const sym=String(t.symbol||'—').replace('/','').replace(':USDT','').replace(':','');
