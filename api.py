@@ -50,7 +50,49 @@ _APP_USERNAME = os.environ.get("APP_USERNAME", "admin")
 _SESSION_COOKIE = "daily_signal_session"
 _SESSION_TTL = 12 * 60 * 60
 
-LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daily Signal · Login</title><style>\n*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#060a12;color:#eef3ff;font:15px system-ui,sans-serif}.panel{width:min(360px,calc(100% - 40px));padding:28px;border:1px solid #25334a;border-radius:16px;background:#0c1322;box-shadow:0 18px 60px #0008}h1{font-size:21px;margin:0 0 8px}p{color:#93a4bf;margin:0 0 22px}.field{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #34435d;border-radius:9px;background:#060a12;color:#fff;font-size:16px}.btn{width:100%;padding:13px;border:0;border-radius:9px;background:#0891b2;color:white;font-weight:800;font-size:15px}.err{color:#fb7185;min-height:20px;margin-top:12px}\n</style></head><body><form class="panel" id="login"><h1>Daily Signal</h1><p>Sign in to open your trading dashboard</p><label>Username<input class="field" name="username" value="admin" autocomplete="username" required></label><label>Password<input class="field" name="password" type="password" autocomplete="current-password" autofocus required></label><button class="btn" id="submit">Login</button><div class="err" id="error"></div></form><script>\ndocument.getElementById('login').addEventListener('submit',async e=>{e.preventDefault();const b=document.getElementById('submit'),err=document.getElementById('error');b.disabled=true;b.textContent='Checking…';err.textContent='';try{const f=new FormData(e.target),r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:f.get('username'),password:f.get('password')})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Login failed');window.location.replace('/');}catch(x){err.textContent=x.message||'Could not sign in';b.disabled=false;b.textContent='Login';}});\n</script></body></html>"""
+LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daily Signal · Login</title><style>\n*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#060a12;color:#eef3ff;font:15px system-ui,sans-serif}.panel{width:min(360px,calc(100% - 40px));padding:28px;border:1px solid #25334a;border-radius:16px;background:#0c1322;box-shadow:0 18px 60px #0008}h1{font-size:21px;margin:0 0 8px}p{color:#93a4bf;margin:0 0 22px}.field{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #34435d;border-radius:9px;background:#060a12;color:#fff;font-size:16px}.btn{width:100%;padding:13px;border:0;border-radius:9px;background:#0891b2;color:white;font-weight:800;font-size:15px}.err{color:#fb7185;min-height:20px;margin-top:12px}\n
+/* Premium Social & Public Publishing workspace */
+.social-publishing-panel{margin:16px 0 18px;border:1px solid rgba(76,190,210,.24);border-radius:18px;background:radial-gradient(ellipse at 5% 0%,rgba(29,125,151,.16),transparent 42%),linear-gradient(145deg,#111d2e 0%,#0b1423 72%);box-shadow:0 16px 38px rgba(0,0,0,.22);overflow:hidden}
+.social-publishing-panel>summary{position:relative;display:flex;align-items:center;gap:12px;min-height:70px;padding:15px 16px;list-style:none;cursor:pointer;background:linear-gradient(100deg,rgba(26,55,76,.7),rgba(15,26,43,.35))}
+.social-publishing-panel>summary::-webkit-details-marker{display:none}
+.social-publishing-panel>summary:before{content:'↗';display:grid;place-items:center;flex:0 0 40px;width:40px;height:40px;border:1px solid rgba(72,211,202,.28);border-radius:13px;background:linear-gradient(145deg,rgba(32,177,173,.2),rgba(40,102,155,.2));color:#66e0d2;font-size:21px;font-weight:800}
+.social-publishing-panel>summary b{display:block;color:#f0f6ff;font-size:15px;letter-spacing:.01em}
+.social-publishing-panel>summary .hint{display:block;margin-top:4px;color:#92a8bf;font-size:10px;line-height:1.4}
+.social-publishing-panel>summary:after{content:'⌄';margin-left:auto;color:#83a6bd;font-size:21px;transition:transform .2s}
+.social-publishing-panel[open]>summary{border-bottom:1px solid rgba(130,160,190,.14)}
+.social-publishing-panel[open]>summary:after{transform:rotate(180deg)}
+.social-publishing-body{padding:14px;display:grid;gap:12px}
+.social-publishing-body>.exchange-warning{margin:0;padding:11px 13px;border-color:rgba(59,130,246,.22);background:rgba(30,64,104,.16);color:#a9bdd2;border-radius:12px}
+.social-platform{position:relative;isolation:isolate;border:1px solid rgba(125,153,184,.19);border-radius:15px;padding:14px;display:grid;gap:11px;background:linear-gradient(145deg,rgba(24,39,60,.88),rgba(12,21,36,.94));box-shadow:inset 0 1px rgba(255,255,255,.025),0 8px 22px rgba(0,0,0,.12)}
+.social-platform:before{content:'';position:absolute;z-index:-1;left:0;top:13px;bottom:13px;width:3px;border-radius:0 5px 5px 0;background:linear-gradient(#58d8c6,#3985c9)}
+.social-platform-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:1px 0 10px 7px;border-bottom:1px solid rgba(140,165,190,.13)}
+.social-platform-head>b{font-size:14px;letter-spacing:.01em;color:#edf5ff}
+.social-platform-head label{display:flex;align-items:center;gap:7px;padding:6px 9px;border:1px solid rgba(148,163,184,.16);border-radius:20px;background:rgba(2,8,18,.28);font-size:10px;font-weight:750;color:#b8c8d9}
+.social-publishing-body label{font-size:11px;color:#b8c8d9}
+.social-publishing-body input:not([type=checkbox]),.social-publishing-body select{width:100%;min-height:39px;margin-top:5px;padding:9px 10px;border:1px solid #30435a;border-radius:9px;background:#091321;color:#edf5ff;font-size:11px;box-sizing:border-box}
+.social-publishing-body input:focus,.social-publishing-body select:focus{outline:none;border-color:#45c9c1;box-shadow:0 0 0 3px rgba(69,201,193,.1)}
+.social-publishing-body input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:#38c6b7;vertical-align:middle}
+.social-platform .row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:0}
+.social-platform .row2>label{display:flex;align-items:center;gap:7px;padding:9px 10px;border:1px solid rgba(125,153,184,.13);border-radius:9px;background:rgba(2,8,18,.2)}
+.social-platform .row2>div{min-width:0}
+.social-running{display:grid;gap:9px;padding:11px;border:1px solid rgba(56,189,173,.17);border-radius:11px;background:linear-gradient(130deg,rgba(15,89,86,.12),rgba(16,35,54,.2))}
+.social-running>b{font-size:11px;color:#6bd9cb;letter-spacing:.035em}
+.social-running>label:first-of-type{display:flex;align-items:center;gap:7px}
+.social-running .row2{margin:0}
+.social-publishing-body>.row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:0}
+.social-publishing-body>.row2>div{min-width:0}
+.social-publishing-body>.row2>div>label{display:block}
+.social-publishing-body>.row2>div input{width:100%}
+.social-publishing-body>.row2>label{display:flex;align-items:center;gap:8px}
+.social-publishing-body .hint{font-size:10px;line-height:1.5;color:#8ea5bd}
+.social-publishing-body .actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-top:3px}
+.social-publishing-body .actions .btn{min-height:40px;padding:10px 16px;border-radius:11px;background:linear-gradient(120deg,#168f91,#2877b7);box-shadow:0 7px 18px rgba(19,128,151,.2);font-weight:800}
+.social-credential-note{display:flex;gap:11px;align-items:flex-start;padding:13px;border:1px solid rgba(245,177,77,.22);border-radius:13px;background:linear-gradient(120deg,rgba(105,74,26,.16),rgba(33,36,46,.35))}
+.social-credential-note>span{display:grid;place-items:center;flex:0 0 30px;height:30px;border-radius:9px;background:rgba(245,177,77,.12);color:#f3c477;font-size:16px;font-weight:900}
+.social-credential-note b{display:block;margin-bottom:4px;color:#f1d29b;font-size:11px}
+.social-credential-note small{display:block;color:#aebbd0;font-size:10px;line-height:1.55}
+@media(max-width:520px){.social-publishing-body{padding:11px}.social-platform{padding:12px}.social-platform .row2,.social-publishing-body>.row2{grid-template-columns:1fr}.social-platform-head{align-items:center}.social-publishing-panel>summary{padding:13px}.social-publishing-panel>summary:before{flex-basis:36px;width:36px;height:36px}}
+</style></head><body><form class="panel" id="login"><h1>Daily Signal</h1><p>Sign in to open your trading dashboard</p><label>Username<input class="field" name="username" value="admin" autocomplete="username" required></label><label>Password<input class="field" name="password" type="password" autocomplete="current-password" autofocus required></label><button class="btn" id="submit">Login</button><div class="err" id="error"></div></form><script>\ndocument.getElementById('login').addEventListener('submit',async e=>{e.preventDefault();const b=document.getElementById('submit'),err=document.getElementById('error');b.disabled=true;b.textContent='Checking…';err.textContent='';try{const f=new FormData(e.target),r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:f.get('username'),password:f.get('password')})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Login failed');window.location.replace('/');}catch(x){err.textContent=x.message||'Could not sign in';b.disabled=false;b.textContent='Login';}});\n</script></body></html>"""
 
 def _make_session_token():
     expires = str(int(time_mod.time()) + _SESSION_TTL)
@@ -3970,9 +4012,9 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="exchange-mode"><label for="exchangeMode">Account mode</label><select id="exchangeMode" onchange="changeExchangeMode()"><option value="demo">Demo</option><option value="live">Main / Live</option></select></div>
     </div>
     <details class="social-publishing-panel" id="socialPublishingPanel" open>
-      <summary><b>Social &amp; Public Publishing</b><span class="hint">Telegram · Facebook Page · Binance Square · Running + Closed Trades</span></summary>
+      <summary><span class="social-summary-copy"><b>Social &amp; Public Publishing</b><span class="hint">Publish signals, running updates &amp; verified trade results</span></span></summary>
       <div class="social-publishing-body">
-        <div class="exchange-warning">Set a separate profit/loss filter for each platform. Filters are preferences only; automatic publishing is not active until platform adapters and credentials are connected.</div>
+        <div class="exchange-warning">Set a separate profit/loss filter for each platform. Filters are preferences only; automatic publishing is not active until platform adapters and credentials are connected.</div>\n        <div class="social-credential-note"><span>!</span><div><b>API Credentials · Setup not available yet</b><small>This panel currently saves publishing preferences only. Telegram Bot Token + Chat ID, Facebook Page ID + Page Access Token, and Binance Square OpenAPI Key do not have secure input fields or active publishing adapters yet. Do not paste API secrets into these settings or ordinary chat. A dedicated encrypted credential setup will be added with the publishing integrations.</small></div></div>
         <div class="social-platform"><div class="social-platform-head"><b>Telegram</b><label><input type="checkbox" id="social_telegram_enabled"> Enable</label></div>
         <div class="row2"><label><input type="checkbox" id="social_telegram_signals"> Auto-post signals</label><label><input type="checkbox" id="social_telegram_results"> Auto-post closed trades</label></div>
         <label>Closed trade filter</label><select id="social_telegram_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
