@@ -3969,8 +3969,6 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div><h2>Exchange Connections</h2><p>Connect and inspect Demo or Live accounts. API secrets stay on the backend.</p></div>
       <div class="exchange-mode"><label for="exchangeMode">Account mode</label><select id="exchangeMode" onchange="changeExchangeMode()"><option value="demo">Demo</option><option value="live">Main / Live</option></select></div>
     </div>
-    <div class="exchange-warning" id="exchangeModeWarning">Demo mode uses separate Demo/Testnet API credentials. Switching modes disables all exchange toggles.</div>
-    <div class="exchange-grid" id="exchangeGrid"><div class="empty">Loading exchange status…</div></div>
     <details class="social-publishing-panel" id="socialPublishingPanel" open>
       <summary><b>Social &amp; Public Publishing</b><span class="hint">Telegram · Facebook Page · Binance Square · Running + Closed Trades</span></summary>
       <div class="social-publishing-body">
@@ -4012,6 +4010,9 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <div class="actions"><button class="btn good" onclick="saveSocialPublishingSettings()">Save publishing settings</button><span id="socialPublishingStatus" class="hint"></span></div>
       </div>
     </details>
+    <div class="exchange-warning" id="exchangeModeWarning">Demo mode uses separate Demo/Testnet API credentials. Switching modes disables all exchange toggles.</div>
+    <div class="exchange-grid" id="exchangeGrid"><div class="empty">Loading exchange status…</div></div>
+
     <div class="exchange-foot"><button class="btn dim" onclick="loadExchanges(true)">Refresh statuses</button><span id="exchangeUpdated" class="hint"></span></div>
     <div class="exchange-warning">Enabled exchanges receive Manual and Auto Trade orders independently. Demo and Live credentials are isolated. Orders are rejected per exchange when balance, market limits, leverage or native stop protection checks fail. Verify Demo mode before enabling Live.</div>
 
