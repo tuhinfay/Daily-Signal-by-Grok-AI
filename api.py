@@ -2471,9 +2471,15 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             t["tp1_filled"] = True
             if t.get("scalp_full_exit"):
                 if t.get("exchange_executions"):
-                    t["estimated_exchange_exit_pnl"] = round(float(t.get("estimated_exchange_realized_pnl") or 0), 4)
-                    t["realized_pnl"] = t["estimated_exchange_exit_pnl"]
-                    t["pnl_source"] = "exchange_price_estimate_excludes_fees_and_funding"
+                    close_rows = [x for x in (t.get("exchange_executions") or {}).values() if x.get("status") == "CLOSED"]
+                    net_rows = [x.get("net_realized_pnl") for x in close_rows]
+                    pnl_ready = bool(close_rows) and all(value is not None for value in net_rows)
+                    t["realized_pnl"] = round(sum(float(value) for value in net_rows), 8) if pnl_ready else None
+                    t["pnl_sync_pending"] = not pnl_ready
+                    t["pnl_source"] = "exchange_fills_fees_funding" if pnl_ready else "exchange_close_history_pending"
+                    close_prices = [(float(x.get("actual_closed_amount") or 0), float(x.get("actual_close_price") or 0)) for x in close_rows if float(x.get("actual_closed_amount") or 0) > 0 and float(x.get("actual_close_price") or 0) > 0]
+                    close_qty = sum(q for q, _ in close_prices)
+                    t["close_price"] = round(sum(q * p for q, p in close_prices) / close_qty, 12) if close_qty > 0 else None
                 _freeze_trade_market_context(t)
                 t.update({"status":"CLOSED","hit":"SCALP_TP","unrealized_pnl":0.0,"close_price":price,"needs_alert":True,"closed_at":datetime.now(timezone.utc).isoformat()})
                 t["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -2544,9 +2550,15 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                     t["unrealized_pnl"] = round(pnl, 4)
                     db.save_trade(t)
                     continue
-                t["estimated_exchange_exit_pnl"] = round(float(t.get("estimated_exchange_realized_pnl") or 0), 4)
-                t["realized_pnl"] = t["estimated_exchange_exit_pnl"]
-                t["pnl_source"] = "exchange_price_estimate_excludes_fees_and_funding"
+                close_rows = [x for x in (t.get("exchange_executions") or {}).values() if x.get("status") == "CLOSED"]
+                net_rows = [x.get("net_realized_pnl") for x in close_rows]
+                pnl_ready = bool(close_rows) and all(value is not None for value in net_rows)
+                t["realized_pnl"] = round(sum(float(value) for value in net_rows), 8) if pnl_ready else None
+                t["pnl_sync_pending"] = not pnl_ready
+                t["pnl_source"] = "exchange_fills_fees_funding" if pnl_ready else "exchange_close_history_pending"
+                close_prices = [(float(x.get("actual_closed_amount") or 0), float(x.get("actual_close_price") or 0)) for x in close_rows if float(x.get("actual_closed_amount") or 0) > 0 and float(x.get("actual_close_price") or 0) > 0]
+                close_qty = sum(q for q, _ in close_prices)
+                t["close_price"] = round(sum(q * p for q, p in close_prices) / close_qty, 12) if close_qty > 0 else None
             else:
                 _account["balance"] = round(float(_account.get("balance", 0)) + pnl, 2)
                 _account["realized_pnl"] = round(float(_account.get("realized_pnl", 0)) + pnl, 2)
