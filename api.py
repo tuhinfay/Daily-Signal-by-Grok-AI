@@ -523,6 +523,31 @@ def _sync_exchange_execution_state():
                                     row["close_history_pending"] = True
                                     row["close_history_error"] = str(history_exc)[:180]
                     trade_changed = True
+                elif row.get("status") == "CLOSED" and row.get("close_history_pending"):
+                    last_checked = row.get("close_history_checked_at")
+                    retry_history = True
+                    if last_checked:
+                        try:
+                            retry_history = (datetime.now(timezone.utc) - datetime.fromisoformat(last_checked)).total_seconds() >= 10
+                        except Exception:
+                            retry_history = True
+                    if retry_history:
+                        close_summary = execution_manager.fetch_position_close_summary(
+                            execution=row, exchange_id=exchange_id, mode=mode,
+                            side=trade["side"], entry_price=row.get("actual_entry_price") or row.get("average_price"))
+                        row["close_history_checked_at"] = datetime.now(timezone.utc).isoformat()
+                        if close_summary.get("available"):
+                            row.update({
+                                "actual_close_price": close_summary.get("close_price"),
+                                "actual_closed_amount": close_summary.get("closed_amount"),
+                                "gross_realized_pnl": close_summary.get("gross_realized_pnl"),
+                                "trading_fees": close_summary.get("trading_fees"),
+                                "funding_pnl": close_summary.get("funding_pnl"),
+                                "net_realized_pnl": close_summary.get("net_realized_pnl"),
+                                "accounting_status": close_summary.get("accounting_status"),
+                                "close_history_pending": False,
+                            })
+                        trade_changed = True
             except Exception as exc:
                 row["last_sync_error"] = str(exc)[:200]
                 trade_changed = True
@@ -547,9 +572,10 @@ def _sync_exchange_execution_state():
                 for child in (row.get("entry_orders") if isinstance(row.get("entry_orders"), list) else [row])
             )
             trade["status"] = "CLOSED" if was_filled else "CANCELED"
-            if trade["status"] == "CLOSED" and not trade.get("closed_at"):
-                _freeze_trade_market_context(trade)
-                trade["closed_at"] = datetime.now(timezone.utc).isoformat()
+            if trade["status"] == "CLOSED":
+                if not trade.get("closed_at"):
+                    _freeze_trade_market_context(trade)
+                    trade["closed_at"] = datetime.now(timezone.utc).isoformat()
                 close_rows = [x for x in executions.values() if x.get("status") == "CLOSED"]
                 prices = [(float(x.get("actual_closed_amount") or 0), float(x.get("actual_close_price") or 0)) for x in close_rows if float(x.get("actual_closed_amount") or 0) > 0 and float(x.get("actual_close_price") or 0) > 0]
                 total_closed = sum(q for q, _ in prices)
