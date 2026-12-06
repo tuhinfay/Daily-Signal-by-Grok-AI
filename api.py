@@ -489,9 +489,29 @@ def _sync_exchange_execution_state():
                     else:
                         row["missing_position_checks"] = int(row.get("missing_position_checks") or 0) + 1
                         if row["missing_position_checks"] >= 2:
-                            row["status"] = "CLOSED"
-                            row["close_reason"] = "POSITION_NO_LONGER_PRESENT_ON_EXCHANGE"
-                            row["closed_at"] = datetime.now(timezone.utc).isoformat()
+                            try:
+                                close_summary = execution_manager.fetch_position_close_summary(
+                                    execution=row, exchange_id=exchange_id, mode=mode,
+                                    side=trade["side"], entry_price=row.get("actual_entry_price") or row.get("average_price"))
+                                row["close_history_checked_at"] = datetime.now(timezone.utc).isoformat()
+                                if close_summary.get("available"):
+                                    row.update({
+                                        "status": "CLOSED", "close_reason": "EXCHANGE_POSITION_CLOSED",
+                                        "closed_at": datetime.now(timezone.utc).isoformat(),
+                                        "actual_close_price": close_summary.get("close_price"),
+                                        "actual_closed_amount": close_summary.get("closed_amount"),
+                                        "gross_realized_pnl": close_summary.get("gross_realized_pnl"),
+                                        "trading_fees": close_summary.get("trading_fees"),
+                                        "funding_pnl": close_summary.get("funding_pnl"),
+                                        "net_realized_pnl": close_summary.get("net_realized_pnl"),
+                                        "accounting_status": close_summary.get("accounting_status"),
+                                    })
+                                else:
+                                    row["close_history_pending"] = True
+                                    row["close_history_error"] = close_summary.get("reason") or "Closing fills not returned yet"
+                            except Exception as history_exc:
+                                row["close_history_pending"] = True
+                                row["close_history_error"] = str(history_exc)[:180]
                     trade_changed = True
             except Exception as exc:
                 row["last_sync_error"] = str(exc)[:200]
@@ -527,7 +547,7 @@ def exchange_order_sync_loop():
             _sync_exchange_execution_state()
         except Exception as exc:
             print(f"[exchange-sync] reconciliation error: {exc}")
-        time_mod.sleep(20)
+        time_mod.sleep(5)
 
 
 @app.get("/api/exchanges")
@@ -3630,8 +3650,11 @@ async def dca_trade(tid: str, body: DcaBody):
         return JSONResponse({"ok": False, "error": "need amount/margin/qty"}, status_code=400)
 
     if t.get("exchange_executions"):
+        import asyncio
         add_notional = add_qty * float(price)
-        execution_result = _execute_exchange_add(t, add_notional, price)
+        # Keep blocking CCXT network calls off FastAPI's event loop so other
+        # trade/close requests and dashboard polling remain responsive.
+        execution_result = await asyncio.to_thread(_execute_exchange_add, t, add_notional, price)
         db.save_trade(t)
         if not execution_result.get("ok"):
             return JSONResponse({"ok": False, "error": execution_result.get("error"),
