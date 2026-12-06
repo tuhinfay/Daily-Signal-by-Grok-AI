@@ -4673,6 +4673,7 @@ function drawBinanceShareCard(t){
    tx((pct>=0?'+':'')+fmt(pct)+'%',68,865,55,positive?green:red,'700');
    tx('Entry Price',68,1002,34,'#999','400');
    tx(closed?'Average Close Price':'Mark Price',550,1002,34,'#999','400');
+   ctx.fillStyle='#000';ctx.fillRect(220,965,165,125); // Clean the template's erased sample-price residue without touching the price text.
    tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),68,1070,47,'#fff','500');
    tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),550,1070,47,'#fff','500');
    resolve();
