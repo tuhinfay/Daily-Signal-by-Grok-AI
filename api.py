@@ -1553,7 +1553,7 @@ def _run_paper_auto_bot(signals):
                 runtime.update({"status": "MARKET_CHECK_FAILED", "last_error": errors or "Could not load enabled exchange markets"})
                 _store_auto_trade_runtime(runtime)
                 return
-        if cfg.get("advanced_enabled") and cfg.get("dca_enabled") and strategy != "hybrid":
+        if cfg.get("advanced_enabled") and cfg.get("dca_enabled"):
             gap = max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
             max_adds = max(1, min(int(cfg.get("dca_max_orders") or 2), 10))
             multiplier = max(1.0, min(float(cfg.get("dca_multiplier") or 1.5), 5.0))
@@ -1566,10 +1566,17 @@ def _run_paper_auto_bot(signals):
                 if mark <= 0 or entry0 <= 0: continue
                 history = position.get("dca_history") or []
                 side0 = str(position.get("side") or "").upper()
+                if side0 not in ("LONG", "SHORT"):
+                    position["last_dca_rejection"] = "Invalid position side; expected LONG or SHORT"
+                    position["last_dca_rejection_at"] = now.isoformat()
+                    db.save_trade(position)
+                    continue
+                if position.get("auto_dca_pending"):
+                    continue
                 ref_mode = str(cfg.get("dca_reference_mode") or "original").lower()
                 original = float(position.get("original_entry") or (history[0].get("price") if history else entry0) or entry0)
+                step = max(1, int(position.get("dca_next_step") or (adds + 1)))
                 if ref_mode == "original":
-                    step = max(1, int(position.get("dca_next_step") or (adds + 1)))
                     anchor = original
                     threshold = gap * step
                 elif ref_mode == "average":
@@ -1592,20 +1599,57 @@ def _run_paper_auto_bot(signals):
                 add_notional = base_notional * (multiplier ** adds)
                 lev0 = max(1, int(position.get("leverage") or 1))
                 add_margin = add_notional / lev0
-                if not position.get("exchange_executions") and add_margin > max(0.0, float(_account.get("balance") or 0)): continue
+                if not position.get("exchange_executions") and add_margin > max(0.0, float(_account.get("balance") or 0)):
+                    position["last_dca_rejection"] = f"Insufficient paper balance for DCA margin (need {add_margin:.2f} USDT)"
+                    position["last_dca_rejection_at"] = now.isoformat()
+                    db.save_trade(position)
+                    continue
+                old_qty = float(position.get("qty") or 0)
                 if position.get("exchange_executions"):
-                    execution_result = _execute_exchange_add(position, add_notional, mark)
+                    execution_result = _execute_exchange_add(position, add_notional, mark, auto_dca=True)
                     if not execution_result.get("ok"):
                         position["last_dca_rejection"] = execution_result.get("error")
                         position["last_dca_rejection_at"] = now.isoformat()
                         db.save_trade(position)
                         continue
-                old_qty = float(position.get("qty") or 0)
-                add_qty = add_notional / mark
-                new_qty = old_qty + add_qty
-                if new_qty <= 0: continue
-                position["entry"] = round((entry0 * old_qty + mark * add_qty) / new_qty, 8)
-                position["qty"] = round(new_qty, 8)
+                    if execution_result.get("pending"):
+                        position["auto_dca_pending"] = True
+                        position["auto_dca_pending_batch_id"] = execution_result.get("batch_id")
+                        position["auto_dca_pending_before_qty"] = old_qty
+                        position["auto_dca_pending_before_entry"] = entry0
+                        position["last_dca_pending_at"] = now.isoformat()
+                        db.save_trade(position)
+                        continue
+                    active_rows = [x for x in (position.get("exchange_executions") or {}).values()
+                                   if x.get("status") == "OPEN" and x.get("actual_position_amount") and x.get("actual_entry_price")]
+                    actual_qty = sum(float(x.get("actual_position_amount") or 0) for x in active_rows)
+                    actual_cost = sum(float(x.get("actual_position_amount") or 0) * float(x.get("actual_entry_price") or 0) for x in active_rows)
+                    if actual_qty <= old_qty + 1e-12 or actual_cost <= 0:
+                        position["auto_dca_pending"] = True
+                        position["auto_dca_pending_batch_id"] = execution_result.get("batch_id")
+                        position["auto_dca_pending_before_qty"] = old_qty
+                        position["auto_dca_pending_before_entry"] = entry0
+                        position["last_dca_pending_at"] = now.isoformat()
+                        db.save_trade(position)
+                        continue
+                    new_qty = actual_qty
+                    position["entry"] = round(actual_cost / actual_qty, 12)
+                    position["qty"] = round(new_qty, 12)
+                    add_qty = max(0.0, new_qty - old_qty)
+                    actual_add_cost = max(0.0, actual_cost - (old_qty * entry0))
+                    add_fill_price = actual_add_cost / add_qty if add_qty > 0 else mark
+                    add_notional = actual_add_cost if actual_add_cost > 0 else add_notional
+                    for venue in (position.get("exchange_executions") or {}).values():
+                        for child in venue.get("add_orders") or []:
+                            if child.get("dca_batch_id") == execution_result.get("batch_id"):
+                                child["dca_counted"] = True
+                else:
+                    add_qty = add_notional / mark
+                    new_qty = old_qty + add_qty
+                    if new_qty <= 0: continue
+                    position["entry"] = round((entry0 * old_qty + mark * add_qty) / new_qty, 8)
+                    position["qty"] = round(new_qty, 8)
+                    add_fill_price = mark
                 avg_entry = float(position["entry"])
                 if float(position.get("sl_pct_setting") or 0) > 0 and not position.get("exchange_executions"):
                     p = float(position["sl_pct_setting"]) / 100.0
@@ -1619,6 +1663,8 @@ def _run_paper_auto_bot(signals):
                 position["notional"] = round(float(position.get("notional") or 0) + add_notional, 2)
                 position["margin"] = round(float(position.get("margin") or 0) + add_margin, 2)
                 position["dca_count"] = adds + 1
+                position.pop("last_dca_rejection", None)
+                position.pop("last_dca_rejection_at", None)
                 if bool(cfg.get("dca_smart_catchup", True)) and ref_mode == "original" and gap > 0 and original > 0:
                     skipped_steps = int(max(0.0, adverse_pct) / (gap * 100.0))
                     position["dca_next_step"] = max(step + 1, skipped_steps + 1)
@@ -1627,7 +1673,7 @@ def _run_paper_auto_bot(signals):
                 if bool(cfg.get("dca_smart_catchup", True)) and ref_mode != "original":
                     position["dca_wait_rearm"] = True
                 position["auto_dca_base_usd"] = base_notional
-                position.setdefault("dca_history", []).append({"price": mark, "qty": round(add_qty, 8), "notional": round(add_notional, 2), "margin": round(add_margin, 2), "created_at": now.isoformat(), "auto": True})
+                position.setdefault("dca_history", []).append({"price": round(float(add_fill_price), 12), "qty": round(add_qty, 8), "notional": round(add_notional, 8), "margin": round(add_margin, 8), "created_at": now.isoformat(), "auto": True, "exchange": bool(position.get("exchange_executions"))})
                 position["current_price"] = mark
                 if position.get("scalp_full_exit"):
                     tp_pct = float(position.get("scalp_tp_pct") or cfg.get("scalp_tp_pct") or 0.5) / 100.0
@@ -1743,7 +1789,7 @@ def _run_paper_auto_bot(signals):
                 quantity=quantity,
                 amount_usd=None if strategy == "hybrid" else float(cfg.get("amount_usd") or 50),
                 risk_pct=None, advanced_enabled=advanced,
-                dca_enabled=bool(cfg.get("dca_enabled")) if advanced else False,
+                dca_enabled=bool(cfg.get("advanced_enabled") and cfg.get("dca_enabled")),
                 dca_gap_pct=cfg.get("dca_gap_pct"), dca_max_orders=cfg.get("dca_max_orders"), dca_multiplier=cfg.get("dca_multiplier"),
                 dca_reference_mode=cfg.get("dca_reference_mode"), dca_smart_catchup=bool(cfg.get("dca_smart_catchup", True)),
                 scalp_full_exit=bool(cfg.get("scalp_full_exit", False)), scalp_tp_pct=cfg.get("scalp_tp_pct"), scalp_sl_pct=cfg.get("scalp_sl_pct"),
