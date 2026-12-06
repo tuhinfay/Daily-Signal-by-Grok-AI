@@ -372,6 +372,26 @@ def _execute_exchange_reduce(trade, fraction=1.0):
                     row["estimated_realized_pnl"] = round(previous_estimate + float(result["estimated_realized_pnl"]), 8)
                 if result.get("status") == "CLOSED":
                     row["status"] = "CLOSED"
+                    try:
+                        close_summary = execution_manager.fetch_position_close_summary(
+                            execution=row, exchange_id=exchange_id, mode=mode,
+                            side=trade["side"], entry_price=row.get("actual_entry_price") or row.get("average_price"))
+                        if close_summary.get("available"):
+                            row.update({
+                                "actual_close_price": close_summary.get("close_price"),
+                                "actual_closed_amount": close_summary.get("closed_amount"),
+                                "gross_realized_pnl": close_summary.get("gross_realized_pnl"),
+                                "trading_fees": close_summary.get("trading_fees"),
+                                "funding_pnl": close_summary.get("funding_pnl"),
+                                "net_realized_pnl": close_summary.get("net_realized_pnl"),
+                                "accounting_status": close_summary.get("accounting_status"),
+                                "close_history_pending": False,
+                            })
+                        else:
+                            row["close_history_pending"] = True
+                    except Exception as history_exc:
+                        row["close_history_pending"] = True
+                        row["close_history_error"] = str(history_exc)[:180]
                 else:
                     row["status"] = "OPEN"
                     row["amount"] = result.get("remaining_amount")
@@ -3879,12 +3899,19 @@ async def close_trade(tid: str):
             return JSONResponse({"ok": False, "error": "One or more exchange positions could not be closed; trade remains partially open",
                                  "exchange_failures": execution_result.get("failures"), "trade": t}, status_code=409)
         _freeze_trade_market_context(t)
+        close_rows = [x for x in (t.get("exchange_executions") or {}).values() if x.get("status") == "CLOSED"]
+        net_rows = [x.get("net_realized_pnl") for x in close_rows]
+        close_prices = [(float(x.get("actual_closed_amount") or 0), float(x.get("actual_close_price") or 0)) for x in close_rows if float(x.get("actual_closed_amount") or 0) > 0 and float(x.get("actual_close_price") or 0) > 0]
+        close_qty = sum(q for q, _ in close_prices)
+        close_price = round(sum(q * p for q, p in close_prices) / close_qty, 12) if close_qty > 0 else None
+        pnl_ready = bool(close_rows) and all(value is not None for value in net_rows)
         t.update({"status": "CLOSED", "needs_alert": False,
                   "closed_at": datetime.now(timezone.utc).isoformat(),
-                  "close_price": float(t.get("current_price") or t.get("entry") or 0),
+                  "close_price": close_price,
                   "hit": t.get("hit") or "MANUAL",
-                  "realized_pnl": round(float(t.get("estimated_exchange_realized_pnl") or 0), 4),
-                  "pnl_source": "exchange_price_estimate_excludes_fees_and_funding",
+                  "realized_pnl": round(sum(float(value) for value in net_rows), 8) if pnl_ready else None,
+                  "pnl_sync_pending": not pnl_ready,
+                  "pnl_source": "exchange_fills_fees_funding" if pnl_ready else "exchange_close_history_pending",
                   "unrealized_pnl": 0.0, "exchange_close_confirmed": True})
         db.save_trade(t)
         _calc_equity()
