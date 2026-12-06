@@ -629,30 +629,35 @@ def _sync_exchange_execution_state():
                 after_entry = float(trade.get("entry") or 0)
                 add_qty = max(0.0, after_qty - before_qty)
                 add_cost = max(0.0, after_qty * after_entry - before_qty * before_entry)
-                if filled_children and add_qty > 1e-12:
-                    fill_price = add_cost / add_qty if add_cost > 0 else (
-                        sum(float(x.get("filled_notional") or 0) for x in filled_children) /
-                        max(1e-12, sum(float(x.get("filled_amount") or 0) for x in filled_children)))
-                    trade["dca_count"] = int(trade.get("dca_count") or 0) + 1
-                    trade.setdefault("dca_history", []).append({
-                        "price": round(fill_price, 12), "qty": round(add_qty, 8),
-                        "notional": round(add_cost or sum(float(x.get("filled_notional") or 0) for x in filled_children), 8),
-                        "margin": round((add_cost or 0) / max(1, float(trade.get("leverage") or 1)), 8),
-                        "created_at": datetime.now(timezone.utc).isoformat(), "auto": True, "exchange": True,
-                    })
-                    for child in batch_children:
-                        child["dca_counted"] = True
-                    trade.pop("last_dca_rejection", None)
-                    trade.pop("last_dca_rejection_at", None)
-                elif not filled_children:
-                    trade["last_dca_rejection"] = "; ".join(
-                        str(x.get("reason") or x.get("status") or "DCA not filled") for x in batch_children)[:240]
+                if filled_children and add_qty <= 1e-12:
+                    trade["last_dca_rejection"] = "Exchange confirmed the DCA order but the position update is not visible yet; duplicate DCA is paused pending reconciliation"
                     trade["last_dca_rejection_at"] = datetime.now(timezone.utc).isoformat()
-                trade["auto_dca_pending"] = False
-                trade.pop("auto_dca_pending_batch_id", None)
-                trade.pop("auto_dca_pending_before_qty", None)
-                trade.pop("auto_dca_pending_before_entry", None)
-                trade_changed = True
+                    trade_changed = True
+                else:
+                    if filled_children:
+                        fill_price = add_cost / add_qty if add_cost > 0 else (
+                            sum(float(x.get("filled_notional") or 0) for x in filled_children) /
+                            max(1e-12, sum(float(x.get("filled_amount") or 0) for x in filled_children)))
+                        trade["dca_count"] = int(trade.get("dca_count") or 0) + 1
+                        trade.setdefault("dca_history", []).append({
+                            "price": round(fill_price, 12), "qty": round(add_qty, 8),
+                            "notional": round(add_cost or sum(float(x.get("filled_notional") or 0) for x in filled_children), 8),
+                            "margin": round((add_cost or 0) / max(1, float(trade.get("leverage") or 1)), 8),
+                            "created_at": datetime.now(timezone.utc).isoformat(), "auto": True, "exchange": True,
+                        })
+                        for child in batch_children:
+                            child["dca_counted"] = True
+                        trade.pop("last_dca_rejection", None)
+                        trade.pop("last_dca_rejection_at", None)
+                    else:
+                        trade["last_dca_rejection"] = "; ".join(
+                            str(x.get("reason") or x.get("status") or "DCA not filled") for x in batch_children)[:240]
+                        trade["last_dca_rejection_at"] = datetime.now(timezone.utc).isoformat()
+                    trade["auto_dca_pending"] = False
+                    trade.pop("auto_dca_pending_batch_id", None)
+                    trade.pop("auto_dca_pending_before_qty", None)
+                    trade.pop("auto_dca_pending_before_entry", None)
+                    trade_changed = True
         states = [x.get("status") for x in executions.values()]
         if "OPEN" in states:
             trade["status"] = "OPEN"
@@ -5302,7 +5307,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
     const openedStamp=t.opened_at||t.filled_at||t.created_at;const openedAt=openedStamp?new Date(openedStamp).toLocaleString():'—';
     const closedAt=t.closed_at?new Date(t.closed_at).toLocaleString():'—';
     const tradeAmount=Array.isArray(t.dca_history)&&t.dca_history.length?t.dca_history.reduce((sum,x)=>sum+(Number(x.notional)||0),0):(Number(t.notional)||((Number(t.entry)||0)*(Number(t.qty)||0)));
-    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} \${t.auto_trade?'<span class="tag">BOT</span>':''} \${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} · \${{SL_TRAILING:'SL · Trail',TP_TRAILING:'TP · Trail',TP1_TRAILING:'TP1 · Trail',TP2_TRAILING:'TP2 · Trail',SCALP_TP_TRAILING:'TP · Trail'}[t.hit]||(t.hit==="EXCHANGE_POSITION_CLOSED"?"Exchange Position Closed":(t.hit||"Closed").replace(/_/g," "))}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
+    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} ${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} · ${{SL_TRAILING:'SL · Trail',TP_TRAILING:'TP · Trail',TP1_TRAILING:'TP1 · Trail',TP2_TRAILING:'TP2 · Trail',SCALP_TP_TRAILING:'TP · Trail'}[t.hit]||(t.hit==="EXCHANGE_POSITION_CLOSED"?"Exchange Position Closed":(t.hit||"Closed").replace(/_/g," "))}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
   }).join('');h+='</details>';}
   patchTradeList(h||'<div class="empty">No trades</div>');
   for(const oldNode of openCharts){const fresh=document.getElementById(oldNode.id);if(fresh)fresh.replaceWith(oldNode);}
