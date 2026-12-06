@@ -579,6 +579,7 @@ def _sync_exchange_execution_state():
                                 "close_history_pending": False,
                             })
                         trade_changed = True
+                    trade_changed = True
             except Exception as exc:
                 row["last_sync_error"] = str(exc)[:200]
                 trade_changed = True
