@@ -558,6 +558,72 @@ def update_exchange_settings(body: Dict[str, Any]):
     return {"ok": True, "mode": state["mode"], "enabled": state["enabled"]}
 
 
+def _social_publishing_defaults():
+    return {"platforms": {name: {"enabled": False, "signals_enabled": False, "results_enabled": False,
+        "result_filter": "all", "min_profit_usdt": 0.0, "max_loss_usdt": 0.0, "daily_limit": 20, "min_gap_minutes": 5}
+        for name in ("telegram", "facebook", "binance_square")},
+        "referral_code": "", "result_delay_minutes": 2, "manual_approval": True}
+
+
+def _get_social_publishing_settings():
+    defaults = _social_publishing_defaults()
+    try:
+        saved = json.loads(db.get_meta("social_publishing_settings", "{}") or "{}")
+        if not isinstance(saved, dict): return defaults
+        raw = saved.get("platforms") if isinstance(saved.get("platforms"), dict) else {}
+        for name, base in defaults["platforms"].items():
+            item = raw.get(name) if isinstance(raw.get(name), dict) else {}
+            merged = {**base, **item}
+            if merged.get("result_filter") not in ("all", "profit", "loss"): merged["result_filter"] = "all"
+            for key, low, high in (("daily_limit", 1, 500), ("min_gap_minutes", 0, 1440)):
+                try: merged[key] = max(low, min(high, int(merged.get(key, base[key]))))
+                except (ValueError, TypeError): merged[key] = base[key]
+            for key in ("min_profit_usdt", "max_loss_usdt"):
+                try: merged[key] = max(0.0, min(1e12, float(merged.get(key, 0) or 0)))
+                except (ValueError, TypeError): merged[key] = 0.0
+            for key in ("enabled", "signals_enabled", "results_enabled"): merged[key] = bool(merged.get(key))
+            defaults["platforms"][name] = merged
+        defaults["referral_code"] = str(saved.get("referral_code") or "")[:80]
+        defaults["result_delay_minutes"] = max(0, min(60, int(saved.get("result_delay_minutes", 2))))
+        defaults["manual_approval"] = bool(saved.get("manual_approval", True))
+    except Exception: pass
+    return defaults
+
+
+@app.get("/api/social-publishing/settings")
+def get_social_publishing_settings():
+    return {"ok": True, "settings": _get_social_publishing_settings(),
+            "publishing_ready": {"telegram": False, "facebook": False, "binance_square": False}}
+
+
+@app.post("/api/social-publishing/settings")
+def save_social_publishing_settings(body: Dict[str, Any]):
+    clean = _social_publishing_defaults()
+    incoming = body.get("platforms") if isinstance(body.get("platforms"), dict) else {}
+    for name, base in clean["platforms"].items():
+        item = incoming.get(name) if isinstance(incoming.get(name), dict) else {}
+        merged = {**base, **item}
+        if merged.get("result_filter") not in ("all", "profit", "loss"):
+            return JSONResponse({"ok": False, "error": "Invalid closed-trade filter: " + name}, status_code=400)
+        try:
+            merged["daily_limit"] = max(1, min(500, int(merged.get("daily_limit", 20))))
+            merged["min_gap_minutes"] = max(0, min(1440, int(merged.get("min_gap_minutes", 5))))
+            merged["min_profit_usdt"] = max(0.0, min(1e12, float(merged.get("min_profit_usdt", 0) or 0)))
+            merged["max_loss_usdt"] = max(0.0, min(1e12, float(merged.get("max_loss_usdt", 0) or 0)))
+        except (ValueError, TypeError):
+            return JSONResponse({"ok": False, "error": "Invalid publishing limits: " + name}, status_code=400)
+        clean["platforms"][name] = {key: merged[key] for key in ("enabled", "signals_enabled", "results_enabled",
+            "result_filter", "min_profit_usdt", "max_loss_usdt", "daily_limit", "min_gap_minutes")}
+        for key in ("enabled", "signals_enabled", "results_enabled"): clean["platforms"][name][key] = bool(clean["platforms"][name][key])
+    clean["referral_code"] = str(body.get("referral_code") or "")[:80]
+    try: clean["result_delay_minutes"] = max(0, min(60, int(body.get("result_delay_minutes", 2))))
+    except (ValueError, TypeError): clean["result_delay_minutes"] = 2
+    clean["manual_approval"] = bool(body.get("manual_approval", True))
+    db.set_meta("social_publishing_settings", json.dumps(clean, separators=(",", ":")))
+    return {"ok": True, "settings": clean, "publishing_ready": {"telegram": False, "facebook": False, "binance_square": False},
+            "note": "Preferences saved. Publishing adapters are not active yet."}
+
+
 @app.post("/api/exchanges/{exchange_id}/agreement-blocks/clear")
 def clear_exchange_agreement_block(exchange_id: str, body: Dict[str, Any]):
     if exchange_id not in exchange_manager.EXCHANGES:
@@ -3752,6 +3818,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 
 .bot-panel{margin:14px 0;border:1px solid #29364a;border-radius:18px;overflow:hidden;background:linear-gradient(145deg,rgba(24,37,57,.98),rgba(12,20,34,.98));box-shadow:0 12px 32px rgba(0,0,0,.18)}
 .bot-summary{list-style:none;display:flex;align-items:center;gap:12px;padding:16px;cursor:pointer}.bot-summary::-webkit-details-marker{display:none}.bot-mark{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(135deg,#173d4b,#1d2b52);color:#63d8cf;font-size:22px}.bot-summary-copy{display:grid;gap:3px;flex:1}.bot-summary-copy b{font-size:16px}.bot-summary-copy small,.bot-enable-row small,.bot-style small,.bot-help{display:block;color:var(--muted,#8995a8);font-size:11px;font-weight:400}.bot-status{font-size:11px;font-weight:800;letter-spacing:.08em;padding:6px 10px;border-radius:20px;background:#303b4d;color:#aab5c6}.bot-chevron{color:#98a7ba;font-size:20px}.bot-panel[open] .bot-chevron{transform:rotate(180deg)}.bot-content{padding:0 16px 16px;border-top:1px solid #29364a}.bot-enable-row{display:flex;justify-content:space-between;align-items:center;padding:14px 0;border-bottom:1px solid #29364a}.bot-enable-row small{margin-top:4px}.bot-section{padding:15px 0;border-bottom:1px solid #29364a}.bot-section-title{font-size:13px;font-weight:750;margin-bottom:12px}.bot-section-title span{color:#59cfc2;margin-right:8px;font-size:11px}.bot-style-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:14px}.bot-style{display:flex;align-items:flex-start;gap:6px;padding:10px 8px;border:1px solid #35445a;border-radius:12px;background:#111d2d;min-width:0}.bot-style:has(input:checked){border-color:#45bfb4;background:rgba(31,112,108,.2);box-shadow:inset 0 0 0 1px rgba(69,191,180,.2)}.bot-style input{margin:2px 0 0;accent-color:#4bd0c2}.bot-style b{font-size:11px;display:block}.bot-style small{font-size:9px;line-height:1.35;margin-top:4px}.bot-content .row2{gap:10px;margin:10px 0}.bot-content label{font-size:12px;color:#c2ccda}.bot-content input:not([type=checkbox]):not([type=radio]),.bot-content select{margin-top:6px;border:1px solid #34445a;border-radius:10px;background:#0d1828;color:#eef4ff;padding:11px 12px;min-height:42px;width:100%;box-sizing:border-box}.bot-content> .bot-section>label{display:block;margin-top:12px}.bot-help{display:inline;font-size:10px;margin-left:4px}.bot-safety{padding:14px 0}.bot-safety label{display:flex;gap:9px;align-items:center;font-size:12px}.bot-safety input{accent-color:#4bd0c2}.bot-safety small{display:block;color:#8995a8;font-size:10px;line-height:1.5;margin:8px 0 0 24px}.bot-footer{display:flex;align-items:center;justify-content:space-between;gap:10px}.bot-paper-note{font-size:9px;color:#55c8b4;letter-spacing:.07em;font-weight:800}.bot-footer .btn{border-radius:11px;padding:11px 16px}.bot-panel[open] .bot-status{background:rgba(32,180,132,.16);color:#53d5aa}
+.social-publishing-panel{margin-top:18px;border:1px solid var(--line);border-radius:13px;background:var(--panel);overflow:hidden}.social-publishing-panel>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;gap:12px;padding:15px;font-size:14px}.social-publishing-panel>summary::-webkit-details-marker{display:none}.social-publishing-panel>summary:after{content:'⌄';margin-left:auto}.social-publishing-body{padding:0 14px 16px;display:grid;gap:12px}.social-platform{border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:9px}.social-platform-head{display:flex;justify-content:space-between;align-items:center}.social-platform .row2{margin:0}.social-publishing-body input[type=checkbox]{width:auto}.social-publishing-body .actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .exchange-wrap{padding:16px 0 30px}.exchange-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:14px}.exchange-head h2{font-size:18px;margin:0 0 5px}.exchange-head p{font-size:12px;color:var(--muted);margin:0}.exchange-mode{display:grid;gap:5px;min-width:120px}.exchange-mode label{font-size:11px;color:var(--muted)}.exchange-mode select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:9px}.exchange-warning{font-size:11px;color:var(--muted);padding:11px 13px;border:1px solid var(--line);border-radius:10px;margin:10px 0 14px;line-height:1.5}.exchange-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}.exchange-card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:14px;min-width:0}.exchange-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px}.exchange-card h3{font-size:15px;margin:0}.exchange-status{font-size:10px;font-weight:800;border-radius:20px;padding:5px 8px;background:rgba(148,163,184,.12);color:var(--muted)}.exchange-status.ok{background:rgba(34,197,94,.12);color:#4ade80}.exchange-status.bad{background:rgba(239,68,68,.12);color:#fb7185}.exchange-status.warn{background:rgba(245,158,11,.12);color:#fbbf24}.exchange-message{font-size:11px;color:var(--muted);min-height:32px;margin:10px 0;overflow-wrap:anywhere}.exchange-balance{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}.exchange-balance div{background:rgba(148,163,184,.07);border-radius:8px;padding:8px}.exchange-balance em{display:block;font-style:normal;font-size:9px;color:var(--muted)}.exchange-balance b{font-size:12px}.exchange-data{margin:11px 0 0;font-size:11px}.exchange-data>b{display:block;margin-bottom:5px;color:var(--text)}.exchange-blocked-panel{margin:10px 0;padding:9px;border:1px solid rgba(245,158,11,.3);border-radius:9px;background:rgba(245,158,11,.05)}.exchange-blocked-panel> b{font-size:10px;color:#fbbf24}.exchange-blocked-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;margin-top:7px;border-top:1px solid var(--line)}.exchange-blocked-row span{display:flex;flex-direction:column;gap:3px;min-width:0}.exchange-blocked-row span b{font-size:11px}.exchange-blocked-row small{font-size:9px;color:var(--muted)}.exchange-blocked-row .btn{font-size:9px;padding:6px 7px;white-space:nowrap}.exchange-position{padding:12px 13px;margin:8px 0;border:1px solid rgba(119,143,177,.2);border-radius:12px;background:linear-gradient(145deg,rgba(27,42,64,.52),rgba(10,18,31,.72));box-shadow:inset 0 1px 0 rgba(255,255,255,.025)}.exchange-position-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.exchange-position-identity{display:flex;align-items:center;gap:8px;min-width:0}.exchange-position-identity>b{font-size:13px;letter-spacing:.01em;overflow-wrap:anywhere}.exchange-position-identity small{font-size:9px;color:var(--muted);border-left:1px solid var(--line);padding-left:8px}.exchange-side-pill{font-size:10px;font-weight:900;letter-spacing:.07em;padding:4px 9px;border:1px solid transparent;border-radius:7px}.exchange-side-pill.long{color:#16c784;border-color:rgba(22,199,132,.35);background:rgba(22,199,132,.1)}.exchange-side-pill.short{color:#f6465d;border-color:rgba(246,70,93,.35);background:rgba(246,70,93,.1)}.exchange-position-value{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:9px 10px;margin-bottom:9px;border-radius:8px;background:rgba(0,0,0,.16)}.exchange-position-value em,.exchange-position-metrics em,.exchange-position-pnl em{font-style:normal;color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.055em}.exchange-position-value b{font-size:15px;font-weight:850;font-variant-numeric:tabular-nums}.exchange-position-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.exchange-position-metrics>span{display:flex;flex-direction:column;gap:3px;min-width:0}.exchange-position-metrics b{font-size:11px;font-weight:750;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.exchange-position-pnl{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:9px;border-top:1px solid rgba(119,143,177,.15)}.exchange-position-pnl>span{display:flex;flex-direction:column;gap:3px}.exchange-position-pnl b{font-size:12px;font-weight:850;font-variant-numeric:tabular-nums}.exchange-position-pnl small{font-size:9px;font-weight:850;letter-spacing:.08em}@media(max-width:520px){.exchange-position{padding:10px}.exchange-position-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.exchange-position-metrics b{font-size:10px}.exchange-position-value b{font-size:13px}}.exchange-data-row{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-top:1px solid var(--line);font-size:10px}.exchange-data-row span{color:var(--muted);text-align:right}.exchange-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}.exchange-actions .btn{font-size:11px;padding:8px 10px}.exchange-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px}.exchange-toggle{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--muted)}.exchange-toggle input{accent-color:#22c55e}@media(max-width:560px){.exchange-head{align-items:stretch;flex-direction:column}.exchange-mode{max-width:180px}}
 
 /* Exchange account panels and linked trade details */
@@ -3896,6 +3963,29 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <div class="exchange-grid" id="exchangeGrid"><div class="empty">Loading exchange status…</div></div>
     <div class="exchange-foot"><button class="btn dim" onclick="loadExchanges(true)">Refresh statuses</button><span id="exchangeUpdated" class="hint"></span></div>
     <div class="exchange-warning">Enabled exchanges receive Manual and Auto Trade orders independently. Demo and Live credentials are isolated. Orders are rejected per exchange when balance, market limits, leverage or native stop protection checks fail. Verify Demo mode before enabling Live.</div>
+    <details class="social-publishing-panel" id="socialPublishingPanel">
+      <summary><b>Social &amp; Public Publishing</b><span class="hint">Signal posts · Closed trade results · Manual posts</span></summary>
+      <div class="social-publishing-body">
+        <div class="exchange-warning">Set a separate profit/loss filter for each platform. Filters are preferences only; automatic publishing is not active until platform adapters and credentials are connected.</div>
+        <div class="social-platform"><div class="social-platform-head"><b>Telegram</b><label><input type="checkbox" id="social_telegram_enabled"> Enable</label></div>
+        <div class="row2"><label><input type="checkbox" id="social_telegram_signals"> Auto-post signals</label><label><input type="checkbox" id="social_telegram_results"> Auto-post closed trades</label></div>
+        <label>Closed trade filter</label><select id="social_telegram_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
+        <div class="row2"><div><label>Minimum profit (USDT)</label><input type="number" id="social_telegram_min_profit" min="0" step="any" value="0"></div><div><label>Maximum loss (USDT)</label><input type="number" id="social_telegram_max_loss" min="0" step="any" value="0"></div></div>
+        <div class="row2"><div><label>Daily post limit</label><input type="number" id="social_telegram_daily_limit" min="1" max="500" value="20"></div><div><label>Minimum gap (minutes)</label><input type="number" id="social_telegram_gap" min="0" max="1440" value="5"></div></div></div><div class="social-platform"><div class="social-platform-head"><b>Facebook Page</b><label><input type="checkbox" id="social_facebook_enabled"> Enable</label></div>
+        <div class="row2"><label><input type="checkbox" id="social_facebook_signals"> Auto-post signals</label><label><input type="checkbox" id="social_facebook_results"> Auto-post closed trades</label></div>
+        <label>Closed trade filter</label><select id="social_facebook_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
+        <div class="row2"><div><label>Minimum profit (USDT)</label><input type="number" id="social_facebook_min_profit" min="0" step="any" value="0"></div><div><label>Maximum loss (USDT)</label><input type="number" id="social_facebook_max_loss" min="0" step="any" value="0"></div></div>
+        <div class="row2"><div><label>Daily post limit</label><input type="number" id="social_facebook_daily_limit" min="1" max="500" value="20"></div><div><label>Minimum gap (minutes)</label><input type="number" id="social_facebook_gap" min="0" max="1440" value="5"></div></div></div><div class="social-platform"><div class="social-platform-head"><b>Binance Square</b><label><input type="checkbox" id="social_binance_square_enabled"> Enable</label></div>
+        <div class="row2"><label><input type="checkbox" id="social_binance_square_signals"> Auto-post signals</label><label><input type="checkbox" id="social_binance_square_results"> Auto-post closed trades</label></div>
+        <label>Closed trade filter</label><select id="social_binance_square_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
+        <div class="row2"><div><label>Minimum profit (USDT)</label><input type="number" id="social_binance_square_min_profit" min="0" step="any" value="0"></div><div><label>Maximum loss (USDT)</label><input type="number" id="social_binance_square_max_loss" min="0" step="any" value="0"></div></div>
+        <div class="row2"><div><label>Daily post limit</label><input type="number" id="social_binance_square_daily_limit" min="1" max="500" value="20"></div><div><label>Minimum gap (minutes)</label><input type="number" id="social_binance_square_gap" min="0" max="1440" value="5"></div></div></div>
+        <div class="social-platform"><b>Bybit / ByX</b><span class="hint">Official public publishing API support is not yet verified.</span></div>
+        <div class="row2"><div><label>Referral code (optional)</label><input id="social_referral_code" maxlength="80"></div><div><label>Result verification delay (minutes)</label><input type="number" id="social_result_delay" min="0" max="60" value="2"></div></div>
+        <label><input type="checkbox" id="social_manual_approval" checked> Require manual approval for closed-trade posts</label>
+        <div class="actions"><button class="btn good" onclick="saveSocialPublishingSettings()">Save publishing settings</button><span id="socialPublishingStatus" class="hint"></span></div>
+      </div>
+    </details>
   </div>
 </section>
 
@@ -4001,7 +4091,7 @@ function beep(n=2){if(!soundOn)return;try{const c=new(window.AudioContext||windo
 function toast(m,ms=2800){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',ms);}
 function toggleSound(){soundOn=!soundOn;voiceOn=soundOn;soundBtn.textContent=soundOn?'Voice ON':'Voice OFF';if(soundOn)speak('Voice on');}
 async function toggleAuto(){autoScan=!autoScan;await fetch('/api/auto-scan?enabled='+(autoScan?'true':'false'),{method:'POST'});autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';toast(autoScan?'Auto-scan started':'Auto-scan stopped');if(autoScan)runScan();}
-function showTab(n){['signals','trades','movers','account','exchanges'].forEach(x=>{const el=document.getElementById('tab-'+x);if(el)el.style.display=x===n?'block':'none';});document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===n));if(n==='trades')loadTrades();if(n==='movers')loadMovers();if(n==='account')loadAccount();if(n==='exchanges')loadExchanges();}
+function showTab(n){['signals','trades','movers','account','exchanges'].forEach(x=>{const el=document.getElementById('tab-'+x);if(el)el.style.display=x===n?'block':'none';});document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===n));if(n==='trades')loadTrades();if(n==='movers')loadMovers();if(n==='account')loadAccount();if(n==='exchanges'){loadExchanges();loadSocialPublishingSettings();}}
 function setStyle(s){style=s;pinManual=false;document.querySelectorAll('.filters button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));loadSignals();}
 function exchangeEscape(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function exchangeStatusLabel(s){return ({CONNECTED:'CONNECTED',NOT_CONFIGURED:'NOT CONFIGURED',INVALID_API:'INVALID API',PERMISSION_ERROR:'PERMISSION ERROR',IP_RESTRICTION:'IP RESTRICTION',NETWORK_ERROR:'NETWORK ERROR',RATE_LIMITED:'RATE LIMITED',CONNECTION_FAILED:'CONNECTION FAILED',UNSUPPORTED:'UNSUPPORTED'})[s]||s||'UNKNOWN';}
@@ -4257,6 +4347,29 @@ function finishSignalCopy(event){
  clearTimeout(window._signalCopyTimer);window._signalCopyTimer=null;
 }
 function cancelSignalCopy(){clearTimeout(window._signalCopyTimer);window._signalCopyTimer=null;window._signalCopyDidFire=false;}
+function socialField(id){return document.getElementById(id);}
+async function loadSocialPublishingSettings(){
+ try{const r=await fetch('/api/social-publishing/settings',{cache:'no-store'}),d=await r.json();if(!r.ok||!d.ok)return;
+  const c=d.settings||{};for(const [name,p] of Object.entries(c.platforms||{})){
+   for(const [key,value] of Object.entries({enabled:p.enabled,signals:p.signals_enabled,results:p.results_enabled,filter:p.result_filter,min_profit:p.min_profit_usdt,max_loss:p.max_loss_usdt,daily_limit:p.daily_limit,gap:p.min_gap_minutes})){
+    const el=socialField('social_'+name+'_'+key);if(el)el.type==='checkbox'?el.checked=!!value:el.value=value??'';
+   }}
+  socialField('social_referral_code').value=c.referral_code||'';socialField('social_result_delay').value=c.result_delay_minutes??2;
+  socialField('social_manual_approval').checked=c.manual_approval!==false;
+ }catch(e){}
+}
+async function saveSocialPublishingSettings(){
+ const platforms={};for(const name of ['telegram','facebook','binance_square']){
+  const get=k=>socialField('social_'+name+'_'+k);
+  platforms[name]={enabled:get('enabled').checked,signals_enabled:get('signals').checked,results_enabled:get('results').checked,result_filter:get('filter').value,
+   min_profit_usdt:Number(get('min_profit').value||0),max_loss_usdt:Number(get('max_loss').value||0),daily_limit:Number(get('daily_limit').value||20),min_gap_minutes:Number(get('gap').value||5)};
+ }
+ const body={platforms,referral_code:socialField('social_referral_code').value,result_delay_minutes:Number(socialField('social_result_delay').value||2),manual_approval:socialField('social_manual_approval').checked};
+ const status=socialField('socialPublishingStatus');status.textContent='Saving…';
+ try{const r=await fetch('/api/social-publishing/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();
+  if(!r.ok||!d.ok)throw new Error(d.error||'Save failed');status.textContent='Saved · publishing adapters are not active yet';toast('Publishing preferences saved');
+ }catch(e){status.textContent=e.message||'Save failed';}
+}
 async function copyPublicSignal(s){
  const base=String(s.symbol||'').toUpperCase().replace('/','').replace(':USDT','').replace(/USDT$/,'');
  const selectedStyle=(typeof style!=='undefined'&&style!=='all')?String(style).toLowerCase():'';
@@ -4288,11 +4401,11 @@ async function copyPublicSignal(s){
   tokenTag+' '+coin+' / '+base+'USDT · '+(side==='LONG'?'🟢 LONG':'🔴 SHORT'),
   '📊 '+styleLabel+' · Entry TF '+String(tf).toUpperCase(),
   '',
-  '📍 ENTRY ZONE: '+price(low)+(Number(high)!==Number(low)?' – '+price(high):''),
-  '🛑 STOP LOSS: '+price(s.stop_loss),
-  '🎯 TP1: '+price(s.tp1),
-  '🚀 TP2: '+price(s.tp2),
-  '⚖️ TP1 R:R: '+(s.rr==null?'—':'1:'+s.rr),
+  'Entry Zone: '+price(low)+(Number(high)!==Number(low)?' – '+price(high):''),
+  'Stop Loss: '+price(s.stop_loss),
+  'Take Profit 1: '+price(s.tp1),
+  'Take Profit 2: '+price(s.tp2),
+  'Risk : Reward: TP1 '+(s.rr==null?'—':'1:'+s.rr)+' | TP2 '+(s.rr2==null?'—':'1:'+s.rr2),
   ...(proof.length?['','🔎 ANALYSIS: '+proof.join(' · ')]:[]),
   '',
   '💡 '+plan,
