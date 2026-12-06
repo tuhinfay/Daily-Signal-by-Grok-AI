@@ -696,7 +696,7 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     for row in (body.get("signal_time_ranges") if isinstance(body.get("signal_time_ranges"), list) else [])[:24]:
         if not isinstance(row, dict): continue
         start, end = str(row.get("from") or ""), str(row.get("to") or "")
-        if not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", start) or not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", end) or start == end:
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", start) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", end) or start == end:
             return JSONResponse({"ok": False, "error": "Use valid 24-hour time ranges; start and end cannot match."}, status_code=400)
         clean["signal_time_ranges"].append({"from": start, "to": end})
     hours = body.get("signal_time_hours") if isinstance(body.get("signal_time_hours"), list) else []
@@ -4635,7 +4635,7 @@ function toggleSocialSignalTimeMode(){
  if(hours)hours.style.display=mode==='hours'?'grid':'none';
 }
 async function saveSocialPublishingSettings(){
-
+ const status=socialField('socialPublishingStatus');status.textContent='Saving…';
  const platforms={};for(const name of ['telegram','facebook','binance_square']){
   const get=k=>socialField('social_'+name+'_'+k);
   platforms[name]={enabled:get('enabled').checked,signals_enabled:get('signals').checked,results_enabled:get('results').checked,result_filter:get('filter').value,
@@ -4650,7 +4650,6 @@ async function saveSocialPublishingSettings(){
   signal_time_filter_enabled:socialField('social_signal_time_enabled').checked,signal_time_mode:socialField('social_signal_time_mode').value,
   signal_time_ranges:ranges,signal_time_hours:[...socialField('social_signal_hours').querySelectorAll('input:checked')].map(x=>Number(x.value)),
   coin_daily_limit:Number(socialField('social_coin_daily_limit').value||1)};
- const status=socialField('socialPublishingStatus');status.textContent='Saving…';
  try{const r=await fetch('/api/social-publishing/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();
   if(!r.ok||!d.ok)throw new Error(d.error||'Save failed');status.textContent='Publishing preferences saved';toast('Publishing preferences saved');
  }catch(e){status.textContent=e.message||'Save failed';}
