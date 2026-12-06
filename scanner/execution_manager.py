@@ -777,7 +777,11 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
             if not isinstance(fill, dict):
                 continue
             info = fill.get("info") or {}
-            position_side = str(info.get("positionSide") or info.get("position_side") or "").upper()
+            position_side = str(info.get("positionSide") or info.get("position_side") or info.get("positionIdx") or "").upper()
+            if position_side == "1":
+                position_side = "LONG"
+            elif position_side == "2":
+                position_side = "SHORT"
             if position_side in ("LONG", "SHORT") and position_side != wanted:
                 continue
             matched.append(fill)
@@ -818,7 +822,11 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
         if callable(ledger_fn):
             try:
                 ledger = ledger_fn("USDT", since, 1000) or []
-                funding = sum(float(x.get("amount") or 0) for x in ledger
+                market_id = str(market.get("id") or "").upper()
+                relevant_ledger = [x for x in ledger
+                                   if not (str((x.get("info") or {}).get("symbol") or "").upper())
+                                   or str((x.get("info") or {}).get("symbol") or "").upper() == market_id]
+                funding = sum(float(x.get("amount") or 0) for x in relevant_ledger
                               if "fund" in str(x.get("type") or (x.get("info") or {}).get("incomeType") or "").lower())
             except Exception:
                 funding = None
