@@ -403,7 +403,8 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                         number = float(value)
                         precision = payload.get("price_precision")
                         if precision is not None:
-                            return f"{number:.{max(0, min(12, int(precision)))}f}"
+                            decimals = max(0, min(12, int(precision)))
+                            return format(number, f".{decimals}f")
                         return f"{number:.12f}".rstrip("0").rstrip(".")
                     except (TypeError, ValueError):
                         return str(value)
