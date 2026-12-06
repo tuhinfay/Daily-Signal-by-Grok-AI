@@ -844,7 +844,7 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
         if callable(ledger_fn):
             try:
                 ledger = ledger_fn("USDT", since, 1000) or []
-                market_id = str(market.get("id") or "").upper()
+                market_id = str(market.get("id") or (str(market.get("base") or "") + str(market.get("quote") or "USDT"))).upper()
                 relevant_ledger = [x for x in ledger
                                    if not (str((x.get("info") or {}).get("symbol") or "").upper())
                                    or str((x.get("info") or {}).get("symbol") or "").upper() == market_id]
