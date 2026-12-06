@@ -290,24 +290,30 @@ def _execute_exchange_add(trade, notional, price):
     enabled = [key for key, row in executions.items() if row.get("status") == "OPEN"]
     if not enabled:
         return {"ok": False, "error": "No exchange position is currently open for DCA"}
-    result = execution_manager.execute_entry(
-        exchange_ids=enabled, mode=state["mode"], symbol=trade["symbol"],
-        side=trade["side"], order_type="MARKET", price=float(price),
-        notional_usd=float(notional), requested_leverage=int(trade.get("leverage") or 1),
-        use_max_leverage=bool(trade.get("use_max_leverage")),
-        margin_mode=trade.get("margin_mode") or "CROSS",
-        stop_loss=float(trade.get("stop_loss") or 0),
-        take_profit=None,  # DCA must not recreate a full-position TP2 order.
-    )
-    successes = []
-    for exchange_id, row in result["results"].items():
+    def _one(exchange_id):
+        parent = executions[exchange_id]
+        return exchange_id, execution_manager.execute_add(
+            execution=parent, exchange_id=exchange_id, mode=state["mode"],
+            symbol=trade["symbol"], side=trade["side"],
+            notional_usd=float(notional), reference_price=float(price))
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(len(enabled), 4), thread_name_prefix="exchange-dca") as pool:
+        results = dict(pool.map(_one, enabled))
+    accepted = []
+    for exchange_id, row in results.items():
         parent = executions[exchange_id]
         parent.setdefault("add_orders", []).append(row)
-        if row.get("status") in ("OPEN", "PENDING"):
-            successes.append(exchange_id)
+        if row.get("status") == "OPEN":
+            parent["actual_position_amount"] = row.get("actual_position_amount")
+            parent["actual_entry_price"] = row.get("actual_entry_price")
+            parent["actual_mark_price"] = row.get("actual_mark_price")
+            accepted.append(exchange_id)
+        elif row.get("status") == "PENDING":
+            accepted.append(exchange_id)
     trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
-    return {"ok": bool(successes), "results": result["results"], "error": None if successes else "DCA rejected by all active exchanges"}
-
+    return {"ok": bool(accepted), "results": results,
+            "pending": any(x.get("status") == "PENDING" for x in results.values()),
+            "error": None if accepted else "DCA rejected by all active exchanges"}
 
 def _cancel_exchange_pending(trade):
     executions = trade.get("exchange_executions") or {}
@@ -3707,23 +3713,37 @@ async def dca_trade(tid: str, body: DcaBody):
     else:
         return JSONResponse({"ok": False, "error": "need amount/margin/qty"}, status_code=400)
 
+    old_qty = float(t.get("qty") or 0)
     if t.get("exchange_executions"):
         import asyncio
         add_notional = add_qty * float(price)
-        # Keep blocking CCXT network calls off FastAPI's event loop so other
-        # trade/close requests and dashboard polling remain responsive.
+        # DCA uses a lean market-order path and runs off the event loop.
         execution_result = await asyncio.to_thread(_execute_exchange_add, t, add_notional, price)
         db.save_trade(t)
         if not execution_result.get("ok"):
             return JSONResponse({"ok": False, "error": execution_result.get("error"),
                                  "exchange_results": execution_result.get("results", {})}, status_code=409)
-
-    old_qty = t["qty"]
-    new_qty = old_qty + add_qty
-    # weighted avg entry
-    t["entry"] = round(((t["entry"] * old_qty) + (price * add_qty)) / new_qty, 6)
-    t["qty"] = round(new_qty, 6)
-    t["notional"] = round(new_qty * t["entry"], 2)
+        actual_rows = [x for x in (t.get("exchange_executions") or {}).values()
+                       if x.get("status") == "OPEN" and x.get("actual_position_amount") and x.get("actual_entry_price")]
+        actual_qty = sum(float(x.get("actual_position_amount") or 0) for x in actual_rows)
+        actual_cost = sum(float(x.get("actual_position_amount") or 0) * float(x.get("actual_entry_price") or 0) for x in actual_rows)
+        if actual_qty <= old_qty + 1e-12:
+            _calc_equity()
+            db.save_trade(t)
+            return {"ok": True, "pending": True, "message": "DCA order submitted; waiting for exchange fill confirmation",
+                    "exchange_results": execution_result.get("results", {}), "trade": t, "account": _account}
+        add_qty = actual_qty - old_qty
+        new_qty = actual_qty
+        price = actual_cost / actual_qty
+        t["entry"] = round(price, 12)
+        t["qty"] = round(new_qty, 12)
+        t["notional"] = round(actual_cost, 8)
+    else:
+        new_qty = old_qty + add_qty
+        # weighted average entry for paper trades
+        t["entry"] = round(((t["entry"] * old_qty) + (price * add_qty)) / new_qty, 6)
+        t["qty"] = round(new_qty, 6)
+        t["notional"] = round(new_qty * t["entry"], 2)
     t["margin"] = round(t["notional"] / lev, 2)
     t["dca_count"] = (t.get("dca_count") or 0) + 1
     t.setdefault("dca_history", []).append({"price": price, "qty": round(add_qty, 8), "notional": round(price * add_qty, 2), "margin": round(price * add_qty / lev, 2), "created_at": datetime.now(timezone.utc).isoformat()})
