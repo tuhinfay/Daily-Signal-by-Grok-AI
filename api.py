@@ -22,6 +22,7 @@ from scanner.movers_analysis import analyze_daily_history, select_mover_batch
 from scanner import db
 from scanner import exchange_manager
 from scanner import execution_manager
+from scanner import social_publishing
 exchange_manager.load_local_env()  # Load local credentials before APP_USERNAME / APP_PASSWORD are read.
 import config
 
@@ -639,8 +640,9 @@ def _get_social_publishing_settings():
 
 @app.get("/api/social-publishing/settings")
 def get_social_publishing_settings():
-    return {"ok": True, "settings": _get_social_publishing_settings(),
-            "publishing_ready": {"telegram": False, "facebook": False, "binance_square": False}}
+    credentials = social_publishing.credential_status()
+    return {"ok": True, "settings": _get_social_publishing_settings(), "credentials": credentials,
+            "publishing_ready": {name: bool(row.get("configured")) for name, row in credentials.items()}}
 
 
 @app.post("/api/social-publishing/settings")
@@ -672,8 +674,39 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     except (ValueError, TypeError): clean["result_delay_minutes"] = 2
     clean["manual_approval"] = bool(body.get("manual_approval", True))
     db.set_meta("social_publishing_settings", json.dumps(clean, separators=(",", ":")))
-    return {"ok": True, "settings": clean, "publishing_ready": {"telegram": False, "facebook": False, "binance_square": False},
-            "note": "Preferences saved. Publishing adapters are not active yet."}
+    credentials = social_publishing.credential_status()
+    return {"ok": True, "settings": clean, "publishing_ready": {name: bool(row.get("configured")) for name, row in credentials.items()}}
+
+
+@app.post("/api/social-publishing/credentials")
+def save_social_publishing_credentials(body: Dict[str, Any]):
+    platform = str(body.get("platform") or "").lower()
+    try:
+        return {"ok": True, "credentials": social_publishing.save_credentials(platform, body)}
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)[:220]}, status_code=500)
+
+
+@app.post("/api/social-publishing/test")
+def test_social_publishing_connection(body: Dict[str, Any]):
+    try:
+        return social_publishing.test_connection(str(body.get("platform") or "").lower())
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)[:220]}, status_code=400)
+
+
+@app.post("/api/social-publishing/publish")
+def publish_social_post(body: Dict[str, Any]):
+    try:
+        return social_publishing.publish_text(str(body.get("platform") or "").lower(), str(body.get("text") or ""))
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)[:220]}, status_code=400)
 
 
 @app.post("/api/exchanges/{exchange_id}/agreement-blocks/clear")
@@ -1963,6 +1996,9 @@ def run_scan(top_n: int = 12):
                 db.save_trade(position)
         _cache["signals"] = signals
         _cache["prices"] = prices
+        for public_signal in signals:
+            try: social_publishing.publish_auto_event("signal", public_signal)
+            except Exception as social_exc: print("[social-publishing] signal post skipped:", str(social_exc)[:180])
         _run_paper_auto_bot(signals)
         _cache["last_updated"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         _cache["scanned_count"] = len(pairs)
@@ -2386,6 +2422,10 @@ def _persist_live_prices(symbols):
     for t in list(_trades.values()):
         trade_symbol = str(t.get("symbol", "")).upper().replace("/", "").split(":")[0]
         if t.get("status") in ("OPEN", "CLOSED") and trade_symbol in symbols:
+            try:
+                social_publishing.publish_auto_event("running" if t.get("status") == "OPEN" else "closed", t)
+            except Exception as social_exc:
+                print("[social-publishing] trade post skipped:", str(social_exc)[:180])
             db.save_trade(t)
     _calc_equity()
     db.save_account(_account)
@@ -3689,6 +3729,8 @@ async def close_trade(tid: str):
                   "unrealized_pnl": 0.0, "exchange_close_confirmed": True})
         db.save_trade(t)
         _calc_equity()
+        try: social_publishing.publish_auto_event("closed", t)
+        except Exception as social_exc: print("[social-publishing] close post skipped:", str(social_exc)[:180])
         return {"ok": True, "trade": t, "account": _account, "stats": _stats()}
     symbol_key = str(t.get("symbol") or "").upper().replace("/", "").replace(":USDT", "")
     daily_snapshot = _daily_open_cache.get(symbol_key) or {}
@@ -3708,6 +3750,8 @@ async def close_trade(tid: str):
     db.save_trade(t)
     _calc_equity()
     db.save_account(_account)
+    try: social_publishing.publish_auto_event("closed", t)
+    except Exception as social_exc: print("[social-publishing] close post skipped:", str(social_exc)[:180])
     return {"ok": True, "trade": t, "account": _account, "stats": _stats()}
 
 
@@ -4014,7 +4058,22 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <details class="social-publishing-panel" id="socialPublishingPanel" open>
       <summary><span class="social-summary-copy"><b>Social &amp; Public Publishing</b><span class="hint">Publish signals, running updates &amp; verified trade results</span></span></summary>
       <div class="social-publishing-body">
-        <div class="exchange-warning">Set a separate profit/loss filter for each platform. Filters are preferences only; automatic publishing is not active until platform adapters and credentials are connected.</div>\n        <div class="social-credential-note"><span>!</span><div><b>API Credentials · Setup not available yet</b><small>This panel currently saves publishing preferences only. Telegram Bot Token + Chat ID, Facebook Page ID + Page Access Token, and Binance Square OpenAPI Key do not have secure input fields or active publishing adapters yet. Do not paste API secrets into these settings or ordinary chat. A dedicated encrypted credential setup will be added with the publishing integrations.</small></div></div>
+        <div class="exchange-warning">Set a separate profit/loss filter for each platform. Filters are preferences only; automatic publishing is not active until platform adapters and credentials are connected.</div>\n        <div class="social-credential-note"><span>🔐</span><div><b>Secure API Connections</b><small>Credentials are encrypted before being saved to the app database. Secret values are never returned to the browser. Keep the local .social_credentials.key file with your database backup; do not commit it to GitHub.</small></div></div>
+        <div class="social-platform"><div class="social-platform-head"><b>Telegram API</b><span id="social_telegram_credential_status" class="hint">Not connected</span></div>
+          <div class="row2"><div><label>Bot Token</label><input type="password" id="social_telegram_bot_token" autocomplete="new-password" placeholder="Paste Telegram bot token"></div><div><label>Chat ID / Channel @username</label><input id="social_telegram_chat_id" placeholder="@yourchannel or chat ID"></div></div>
+          <div class="actions"><button class="btn dim" onclick="saveSocialCredentials('telegram')">Save Telegram API</button><button class="btn dim" onclick="testSocialCredentials('telegram')">Test Connection</button></div></div>
+        <div class="social-platform"><div class="social-platform-head"><b>Facebook Page API</b><span id="social_facebook_credential_status" class="hint">Not connected</span></div>
+          <div class="row2"><div><label>Facebook Page ID</label><input id="social_facebook_page_id" placeholder="Page ID"></div><div><label>Page Access Token</label><input type="password" id="social_facebook_page_access_token" autocomplete="new-password" placeholder="Paste Page Access Token"></div></div>
+          <div class="actions"><button class="btn dim" onclick="saveSocialCredentials('facebook')">Save Facebook API</button><button class="btn dim" onclick="testSocialCredentials('facebook')">Test Connection</button></div>
+          <span class="hint">Requires a Page token with Page publishing permissions, including pages_manage_posts.</span></div>
+        <div class="social-platform"><div class="social-platform-head"><b>Binance Square API</b><span id="social_binance_square_credential_status" class="hint">Not connected</span></div>
+          <label>Square OpenAPI Key</label><input type="password" id="social_binance_square_openapi_key" autocomplete="new-password" placeholder="Paste Binance Square OpenAPI Key">
+          <div class="actions"><button class="btn dim" onclick="saveSocialCredentials('binance_square')">Save Square API</button><button class="btn dim" onclick="testSocialCredentials('binance_square')">Check Key Setup</button></div>
+          <span class="hint">Square has no documented read-only key test endpoint. This checks saved-key status; a real post is the publishing test.</span></div>
+        <div class="social-platform"><div class="social-platform-head"><b>Manual Public Post</b><span class="hint">Publishes immediately</span></div>
+          <label>Platform</label><select id="social_manual_platform"><option value="telegram">Telegram</option><option value="facebook">Facebook Page</option><option value="binance_square">Binance Square</option></select>
+          <label>Post text</label><textarea id="social_manual_text" rows="5" maxlength="12000" placeholder="Write the post you want to publish..."></textarea>
+          <div class="actions"><button class="btn good" onclick="publishManualSocialPost()">Publish Now</button><span id="socialManualStatus" class="hint">This action publishes a real post.</span></div></div>
         <div class="social-platform"><div class="social-platform-head"><b>Telegram</b><label><input type="checkbox" id="social_telegram_enabled"> Enable</label></div>
         <div class="row2"><label><input type="checkbox" id="social_telegram_signals"> Auto-post signals</label><label><input type="checkbox" id="social_telegram_results"> Auto-post closed trades</label></div>
         <label>Closed trade filter</label><select id="social_telegram_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
@@ -4428,7 +4487,32 @@ async function loadSocialPublishingSettings(){
    }}
   socialField('social_referral_code').value=c.referral_code||'';socialField('social_result_delay').value=c.result_delay_minutes??2;
   socialField('social_manual_approval').checked=c.manual_approval!==false;
+  for(const [name,row] of Object.entries(d.credentials||{})){const el=socialField('social_'+name+'_credential_status');if(el)el.textContent=row.configured?'Credentials saved · encrypted':'Not configured';}
  }catch(e){}
+}
+async function saveSocialCredentials(platform){
+ const fields={telegram:['bot_token','chat_id'],facebook:['page_id','page_access_token'],binance_square:['openapi_key']},body={platform};
+ for(const key of fields[platform]||[]){const el=socialField('social_'+platform+'_'+key);if(el&&el.value.trim())body[key]=el.value.trim();}
+ const status=socialField('social_'+platform+'_credential_status');status.textContent='Saving securely…';
+ try{const r=await fetch('/api/social-publishing/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Credential save failed');
+  for(const key of fields[platform]||[]){const el=socialField('social_'+platform+'_'+key);if(el)el.value='';}
+  status.textContent='Credentials saved · encrypted';toast('API credentials saved securely');
+ }catch(e){status.textContent=e.message||'Save failed';}
+}
+async function testSocialCredentials(platform){
+ const status=socialField('social_'+platform+'_credential_status');status.textContent='Testing…';
+ try{const r=await fetch('/api/social-publishing/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({platform})}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Connection test failed');
+  status.textContent=d.verification==='manual_post_required'?'Key saved · actual post required':'Connected · '+(d.account||'Verified');toast(status.textContent);
+ }catch(e){status.textContent=e.message||'Connection failed';}
+}
+async function publishManualSocialPost(){
+ const platform=socialField('social_manual_platform').value,text=socialField('social_manual_text').value.trim(),status=socialField('socialManualStatus');
+ if(!text){status.textContent='Write post text first';return;}
+ if(!confirm('Publish this post now to '+platform.replace('_',' ')+'? This will create a real post.'))return;
+ status.textContent='Publishing…';
+ try{const r=await fetch('/api/social-publishing/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({platform,text})}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Publishing failed');
+  status.textContent='Published · '+(d.post_id||'post ID unavailable')+(d.url?' · '+d.url:'');toast('Post published successfully');
+ }catch(e){status.textContent=e.message||'Publishing failed';}
 }
 async function saveSocialPublishingSettings(){
  const platforms={};for(const name of ['telegram','facebook','binance_square']){
@@ -4441,7 +4525,7 @@ async function saveSocialPublishingSettings(){
  const body={platforms,referral_code:socialField('social_referral_code').value,result_delay_minutes:Number(socialField('social_result_delay').value||2),manual_approval:socialField('social_manual_approval').checked};
  const status=socialField('socialPublishingStatus');status.textContent='Saving…';
  try{const r=await fetch('/api/social-publishing/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();
-  if(!r.ok||!d.ok)throw new Error(d.error||'Save failed');status.textContent='Saved · publishing adapters are not active yet';toast('Publishing preferences saved');
+  if(!r.ok||!d.ok)throw new Error(d.error||'Save failed');status.textContent='Publishing preferences saved';toast('Publishing preferences saved');
  }catch(e){status.textContent=e.message||'Save failed';}
 }
 async function copyPublicSignal(s){
