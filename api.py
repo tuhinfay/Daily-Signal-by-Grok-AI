@@ -1696,6 +1696,8 @@ def _run_paper_auto_bot(signals):
                 if float(position.get("sl_pct_setting") or 0) > 0 and not position.get("exchange_executions"):
                     p = float(position["sl_pct_setting"]) / 100.0
                     position["stop_loss"] = avg_entry * (1-p if position.get("side") == "LONG" else 1+p)
+                    if not position.get("trailing_active") and not position.get("smart_trailing_last_stop"):
+                        position["initial_stop_loss"] = position["stop_loss"]
                 if float(position.get("tp1_pct_setting") or 0) > 0 and not position.get("exchange_executions"):
                     p = float(position["tp1_pct_setting"]) / 100.0
                     position["tp1"] = avg_entry * (1+p if position.get("side") == "LONG" else 1-p)
@@ -2544,6 +2546,21 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 )
             )
 
+        initial_stop = float(t.get("initial_stop_loss") or 0)
+        current_stop = float(t.get("stop_loss") or 0)
+        if initial_stop > 0 and current_stop > 0:
+            trailing_stop_moved = (current_stop > initial_stop + max(1e-12, initial_stop * 1e-9)) if side == "LONG" else (current_stop < initial_stop - max(1e-12, initial_stop * 1e-9))
+        else:
+            trailing_stop_moved = bool(t.get("trailing_active") or t.get("smart_trailing_last_stop") or t.get("tp1_filled"))
+        hit_label = trigger
+        if trigger == "SL" and trailing_stop_moved:
+            stop_is_profit = current_stop > entry if side == "LONG" else current_stop < entry
+            hit_label = "TP_TRAILING" if stop_is_profit else "SL_TRAILING"
+            t["trailing_exit"] = True
+        elif trigger in ("TP1", "TP2") and trailing_stop_moved:
+            hit_label = trigger + "_TRAILING"
+            t["trailing_exit"] = True
+
         if trigger == "TP1":
             close_pct = 100.0 if t.get("scalp_full_exit") else max(1.0, min(float(t.get("tp1_close_pct") or TP1_CLOSE_PCT), 99.0))
             if t.get("exchange_executions"):
@@ -2583,7 +2600,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 _update_trade_liquidation_fields(t)
                 changed = True
                 continue
-            t["hit"] = "TP1"
+            t["hit"] = hit_label
             t["tp1_profit_lock_price"] = _tp1_profit_lock_price(entry, side, market_price=price)
             fee_safe_target = _tp1_profit_lock_price(entry, side)
             t["tp1_fee_buffer_met"] = (t["tp1_profit_lock_price"] >= fee_safe_target if side == "LONG" else t["tp1_profit_lock_price"] <= fee_safe_target)
@@ -2623,7 +2640,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             t["margin"] = round(float(t.get("margin") or 0) * (remaining_qty / qty), 2)
             t["notional"] = round(entry * remaining_qty, 2)
             t["tp2_filled"] = True
-            t["hit"] = "TP2"
+            t["hit"] = hit_label
             if t.get("exchange_executions"):
                 _apply_tp1_exchange_profit_lock(t)  # resize the protective stop to the remaining runner
             if t.get("exchange_executions") and t.get("trailing_active"):
@@ -2662,7 +2679,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 t["realized_pnl"] = round(float(t.get("realized_pnl") or 0) + pnl, 4)
             _freeze_trade_market_context(t)
             t.update({
-                "status": "CLOSED", "hit": trigger, "unrealized_pnl": 0.0,
+                "status": "CLOSED", "hit": hit_label, "unrealized_pnl": 0.0,
                 "close_price": (t.get("close_price") if t.get("exchange_executions") else float(t.get("current_price") or t.get("entry") or 0)),
                 "needs_alert": True, "closed_at": datetime.now(timezone.utc).isoformat(),
             })
@@ -3544,7 +3561,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
     tid = str(uuid.uuid4())[:8]
     trade = {
         "id": tid, "symbol": sym, "side": side, "position_mode": "HEDGE", "order_type": order_type, "order_price": entry_price if order_type == "LIMIT" else None, "limit_price": entry_price if order_type == "LIMIT" else None,
-        "entry": entry_price, "stop_loss": body.stop_loss, "tp1": body.tp1, "tp2": body.tp2,
+        "entry": entry_price, "stop_loss": body.stop_loss, "initial_stop_loss": body.stop_loss, "tp1": body.tp1, "tp2": body.tp2,
         "tp1_close_pct": TP1_CLOSE_PCT, "tp2_remaining_close_pct": TP2_REMAINING_CLOSE_PCT,
         "tp1_filled": False, "tp2_filled": False,
         "leverage": lev, "use_max_leverage": bool(body.use_max_leverage), "max_leverage": (None if active_exchanges else max_lev), "leverage_verified": (False if active_exchanges else max_lev is not None), "margin_mode": margin_mode,
@@ -4008,6 +4025,8 @@ async def update_trade(tid: str, body: TradeUpdate):
                                  "exchange_failures": failures, "trade": t}, status_code=409)
     if body.stop_loss is not None:
         t["stop_loss"] = body.stop_loss
+        if not t.get("trailing_active") and not t.get("smart_trailing_last_stop"):
+            t["initial_stop_loss"] = body.stop_loss
     if body.tp1 is not None:
         t["tp1"] = body.tp1
         t["tp1_filled"] = False
@@ -5213,6 +5232,8 @@ async function loadTrades(){
         ${(t.dca_count||0)?`<span class="tag">DCA ${t.dca_count}</span>`:''}</div>
         <div class="score" style="color:${up?'var(--gn)':'var(--rd)'}">${up?'+':''}$${fmt(t.unrealized_pnl||0)}</div></div>
 ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8px;margin:8px 0;border-radius:8px">⚠ '+t.analysis_alert+'</div>':''}
+      ${t.last_dca_rejection?'<div class="hint" style="border:1px solid #d9a441;padding:8px;margin:8px 0;border-radius:8px">DCA not placed: '+String(t.last_dca_rejection).slice(0,200)+'</div>':''}
+      ${t.auto_dca_pending?'<div class="hint" style="border:1px solid #22d3ee;padding:8px;margin:8px 0;border-radius:8px">DCA submitted · waiting for exchange fill confirmation</div>':''}
       ${t.trailing_recommendation&&!t.exchange_executions?'<div class="hint" style="border:1px solid #22d3ee;padding:8px;margin:8px 0;border-radius:8px">Suggested trailing: activate at +'+t.trailing_recommendation.activation_profit_pct+'% profit · callback '+t.trailing_recommendation.callback_pct+'% <button class="btn dim" onclick="applySuggestedTrail(\''+t.id+'\','+t.trailing_recommendation.activation_profit_pct+','+t.trailing_recommendation.callback_pct+')">Apply</button></div>':''}
       ${marketSummaryHTML(t)}
       ${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}
@@ -5251,7 +5272,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
     const openedStamp=t.opened_at||t.filled_at||t.created_at;const openedAt=openedStamp?new Date(openedStamp).toLocaleString():'—';
     const closedAt=t.closed_at?new Date(t.closed_at).toLocaleString():'—';
     const tradeAmount=Array.isArray(t.dca_history)&&t.dca_history.length?t.dca_history.reduce((sum,x)=>sum+(Number(x.notional)||0),0):(Number(t.notional)||((Number(t.entry)||0)*(Number(t.qty)||0)));
-    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} · ${t.hit==="EXCHANGE_POSITION_CLOSED"?"Exchange Position Closed":(t.hit||"Closed").replace(/_/g," ")}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
+    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} \${t.auto_trade?'<span class="tag">BOT</span>':''} \${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} · \${{SL_TRAILING:'SL · Trail',TP_TRAILING:'TP · Trail',TP1_TRAILING:'TP1 · Trail',TP2_TRAILING:'TP2 · Trail',SCALP_TP_TRAILING:'TP · Trail'}[t.hit]||(t.hit==="EXCHANGE_POSITION_CLOSED"?"Exchange Position Closed":(t.hit||"Closed").replace(/_/g," "))}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
   }).join('');h+='</details>';}
   patchTradeList(h||'<div class="empty">No trades</div>');
   for(const oldNode of openCharts){const fresh=document.getElementById(oldNode.id);if(fresh)fresh.replaceWith(oldNode);}
