@@ -2079,6 +2079,7 @@ def run_scan(top_n: int = 12):
                                 r["score"] = min(100, int(r["score"]) + 3)
                                 r["reasons"].append("BTC relative strength aligned")
                     r["styles"] = [style_name]
+                    r["trade_style"] = style_name
                     r["summary"] = f"{r.get('setup','')} · {style_name.upper()} · RR TP1 1:{r['rr']} / TP2 1:{r.get('rr_tp2', 0)} · SL {r['risk_pct']}% · TP1 {r['tp1_pct']}%"
                     signals.append(r)
             except Exception as e:
@@ -3275,6 +3276,7 @@ def analyze_one(symbol: str, style: str = Query("day")):
     r["max_leverage"] = lev
     r["liquidity"] = liq
     r["styles"] = [selected_style]
+    r["trade_style"] = selected_style
     r["summary"] = f"{r.get('setup','')} · {selected_style.upper()} · RR TP1 1:{r['rr']} / TP2 1:{r.get('rr_tp2', 0)} · SL {r['risk_pct']}% · TP1 {r['tp1_pct']}%"
     return {"ok": True, "signal": r}
 
@@ -5022,9 +5024,10 @@ async function saveSocialPublishingSettings(){
 }
 async function copyPublicSignal(s){
  const base=String(s.symbol||'').toUpperCase().replace('/','').replace(':USDT','').replace(/USDT$/,'').replace(/[^A-Z0-9]/g,'');
- const selectedStyle=(typeof style!=='undefined'&&style!=='all')?String(style).toLowerCase():'';
- const styleName=String(s.trade_style||selectedStyle||(String(s.entry_timeframe||'15m').toLowerCase()==='5m'?'scalp':String(s.entry_timeframe||'15m').toLowerCase()==='1h'?'swing':'day')).toLowerCase();
- const styleMap={scalp:'SCALPING',day:'DAY',swing:'SWING',hybrid:'DAY'};
+ const styleList=Array.isArray(s.styles)?s.styles.map(x=>String(x||'').toLowerCase()):[];
+ const timeframeStyle=String(s.entry_timeframe||'15m').toLowerCase()==='5m'?'scalp':String(s.entry_timeframe||'15m').toLowerCase()==='1h'?'swing':'day';
+ const styleName=String(styleList[0]||s.style||s.trade_style||timeframeStyle).toLowerCase();
+ const styleMap={scalp:'SCALPING',scalping:'SCALPING',day:'DAY',swing:'SWING',hybrid:'DAY'};
  const styleLabel=styleMap[styleName]||'DAY';
  const tf=String(s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[styleName]||'15m')).toUpperCase();
  const price=v=>v==null||v===''?'—':fmtSymbolPrice(s.symbol,v,s.price_precision);
