@@ -4099,8 +4099,16 @@ async def update_trade(tid: str, body: TradeUpdate):
         t["exchange_protection_update_failures"] = failures
         t["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
         if failures:
+            # Persist the requested trailing configuration so exchanges that
+            # failed this attempt are retried by the normal reconciliation loop.
+            if trailing_rate_input is not None:
+                t["callback_rate"] = trailing_rate or None
+                t["trailing_pct"] = trailing_rate or None
+                t["trailing_active"] = False
+            if body.trailing_activation_price is not None:
+                t["trailing_activation_price"] = requested_activation or None
             db.save_trade(t)
-            return JSONResponse({"ok": False, "error": "Protection update did not succeed on every active exchange",
+            return JSONResponse({"ok": False, "error": "Protection update did not succeed on every active exchange; failed venues will be retried",
                                  "exchange_failures": failures, "trade": t}, status_code=409)
     if body.stop_loss is not None:
         t["stop_loss"] = body.stop_loss
