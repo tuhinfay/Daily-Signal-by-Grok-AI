@@ -480,6 +480,31 @@ def _apply_tp1_exchange_profit_lock(trade):
     return {"ok": not failures, "stop_loss": stop_price, "failures": failures}
 
 
+def _native_trailing_config_needs_update(row: Dict[str, Any], exchange_id: str,
+                                             callback_rate: float, activation_price: float,
+                                             actual_contracts: float) -> bool:
+    """Only replace venue-native trailing when its requested config or covered size changed."""
+    if not row.get("native_trailing"):
+        return True
+    try:
+        if abs(float(row.get("native_trailing_callback_rate") or 0) - float(callback_rate)) >= 1e-9:
+            return True
+        stored_activation = row.get("native_trailing_requested_activation_price")
+        if stored_activation is None:
+            stored_activation = row.get("native_trailing_activation_price")
+        if abs(float(stored_activation or 0) - float(activation_price or 0)) >= 1e-9:
+            return True
+        # Binance trailingStopMarket orders carry a fixed quantity. Recreate only
+        # when DCA or a partial close changes the actual position size.
+        if exchange_id == "binance":
+            stored_amount = row.get("native_trailing_amount")
+            if stored_amount is None or abs(float(stored_amount) - float(actual_contracts)) > max(1e-10, abs(float(actual_contracts)) * 1e-8):
+                return True
+    except (TypeError, ValueError, OverflowError):
+        return True
+    return False
+
+
 def _sync_exchange_execution_state():
     """Reconcile pending orders and open positions from each selected venue."""
     changed = 0
@@ -521,17 +546,32 @@ def _sync_exchange_execution_state():
                         row["actual_stop_loss"] = pos.get("stop_loss")
                         row["actual_take_profit"] = pos.get("take_profit")
                         configured_trailing = float(trade.get("callback_rate") or trade.get("trailing_pct") or 0)
-                        if configured_trailing >= 0.1 and not row.get("native_trailing") and not row.get("native_trailing_error"):
-                            try:
-                                row.update(execution_manager.update_position_trailing(
-                                    execution=row, exchange_id=exchange_id, mode=mode,
-                                    side=trade["side"], callback_rate=min(configured_trailing, 5.0),
-                                    activation_price=trade.get("trailing_activation_price") or trade.get("entry")))
-                                row["native_trailing_error"] = None
-                            except Exception as trailing_exc:
-                                row["native_trailing"] = False
-                                row["native_trailing_error"] = str(trailing_exc)[:200]
-                            trade_changed = True
+                        configured_activation = float(trade.get("trailing_activation_price") or trade.get("entry") or 0)
+                        actual_contracts = float(pos.get("contracts") or 0)
+                        if configured_trailing >= 0.1:
+                            needs_trailing_update = _native_trailing_config_needs_update(
+                                row, exchange_id, min(configured_trailing, 5.0),
+                                configured_activation, actual_contracts)
+                            last_attempt = row.get("native_trailing_last_attempt")
+                            retry_ready = True
+                            if last_attempt:
+                                try:
+                                    retry_ready = (datetime.now(timezone.utc) - datetime.fromisoformat(last_attempt)).total_seconds() >= 30
+                                except Exception:
+                                    retry_ready = True
+                            if needs_trailing_update and retry_ready:
+                                row["native_trailing_last_attempt"] = datetime.now(timezone.utc).isoformat()
+                                try:
+                                    row.update(execution_manager.update_position_trailing(
+                                        execution=row, exchange_id=exchange_id, mode=mode,
+                                        side=trade["side"], callback_rate=min(configured_trailing, 5.0),
+                                        activation_price=configured_activation))
+                                    row.pop("native_trailing_error", None)
+                                except Exception as trailing_exc:
+                                    # Keep the last confirmed exchange-side protection state.
+                                    # A failed update must not make an existing trailing order look removed.
+                                    row["native_trailing_error"] = str(trailing_exc)[:220]
+                                trade_changed = True
                         row["leverage_verified"] = bool(pos.get("leverage") is not None and int(float(pos.get("leverage"))) == int(row.get("leverage") or 0))
                         expected_sl = float(row.get("stop_loss") or 0)
                         expected_tp = float(row.get("take_profit") or 0)
@@ -1567,7 +1607,7 @@ def _auto_dca_trigger_plan(position: Dict[str, Any], mark: float, cfg: Dict[str,
         if mark <= 0 or entry <= 0 or side not in ("LONG", "SHORT"):
             return None
         gap = max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
-        max_adds = max(1, min(int(cfg.get("dca_max_orders") or 2), 10))
+        max_adds = max(1, min(int(cfg.get("dca_max_orders") or 2), 100))
         if adds >= max_adds or position.get("auto_dca_pending"):
             return None
         history = position.get("dca_history") or []
@@ -1655,7 +1695,7 @@ def _run_paper_auto_bot(signals):
                 return
         if cfg.get("advanced_enabled") and cfg.get("dca_enabled"):
             gap = max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
-            max_adds = max(1, min(int(cfg.get("dca_max_orders") or 2), 10))
+            max_adds = max(1, min(int(cfg.get("dca_max_orders") or 2), 100))
             multiplier = max(1.0, min(float(cfg.get("dca_multiplier") or 1.5), 5.0))
             for position in list(opened):
                 if not position.get("auto_trade") or position.get("status") != "OPEN" or position.get("tp1_filled"): continue
@@ -2544,7 +2584,9 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             ap=float(t.get("profit_activation_pct") or 0.8)/100
             activation=entry*(1+ap if side=="LONG" else 1-ap)
         active = bool(t.get("trailing_active"))
-        if callback > 0:
+        # Exchange-backed callback trailing is server-side at the venue. Do not
+        # simulate a second local trailing stop that competes with the exchange order.
+        if callback > 0 and not t.get("exchange_executions"):
             if not active:
                 active = (price >= activation if side == "LONG" else price <= activation) if activation > 0 else (price >= entry if side == "LONG" else price <= entry)
                 if active:
@@ -2562,30 +2604,6 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                     t["trough_price"] = trough
                     trail_sl = trough * (1 + callback / 100)
                     if trail_sl < float(t.get("stop_loss") or float("inf")): t["stop_loss"] = round(trail_sl, 8)
-                if t.get("exchange_executions"):
-                    for exchange_id, execution in (t.get("exchange_executions") or {}).items():
-                        if execution.get("status") != "OPEN":
-                            continue
-                        already_set = (execution.get("native_trailing")
-                                       and abs(float(execution.get("native_trailing_callback_rate") or 0) - callback) < 1e-9)
-                        last_attempt = execution.get("native_trailing_last_attempt")
-                        retry_ready = True
-                        if last_attempt:
-                            try:
-                                retry_ready = (datetime.now(timezone.utc) - datetime.fromisoformat(last_attempt)).total_seconds() >= 30
-                            except Exception:
-                                retry_ready = True
-                        if already_set or not retry_ready:
-                            continue
-                        execution["native_trailing_last_attempt"] = datetime.now(timezone.utc).isoformat()
-                        try:
-                            execution.update(execution_manager.update_position_trailing(
-                                execution=execution, exchange_id=exchange_id,
-                                mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
-                                side=side, callback_rate=callback, activation_price=activation or entry))
-                            execution.pop("native_trailing_error", None)
-                        except Exception as exc:
-                            execution["native_trailing_error"] = str(exc)[:220]
 
         previous_hit = t.get("hit")
         if side == "LONG":
@@ -3161,7 +3179,7 @@ async def get_auto_trade():
 @app.post("/api/auto-trade")
 async def set_auto_trade(body: Dict[str, Any]):
     try:
-        _bot_config.update({"advanced_enabled": bool(body.get("advanced_enabled", False)), "advanced_sl_pct": max(0.0,min(float(body.get("advanced_sl_pct",0)),50.0)), "advanced_tp1_pct": max(0.0,min(float(body.get("advanced_tp1_pct",0)),100.0)), "advanced_tp2_pct": max(0.0,min(float(body.get("advanced_tp2_pct",0)),200.0)), "advanced_limit_offset_pct": max(0.0,min(float(body.get("advanced_limit_offset_pct",0)),20.0)), "advanced_profit_lock": bool(body.get("advanced_profit_lock",False)), "advanced_profit_activation_pct": max(0.1,min(float(body.get("advanced_profit_activation_pct",0.8)),50.0)), "advanced_profit_callback_pct": max(0.1,min(float(body.get("advanced_profit_callback_pct",0.5)),5.0)), "dca_range_min_pct": max(0.0,min(float(body.get("dca_range_min_pct",0)),50.0)), "dca_range_max_pct": max(0.0,min(float(body.get("dca_range_max_pct",0)),100.0)), "enabled": bool(body.get("enabled", False)), "symbols": str(body.get("symbols") or "").upper().replace(" ", "")[:500], "min_score": max(60,min(int(body.get("min_score",75)),100)), "min_quality": str(body.get("min_quality") or "A").upper(), "amount_usd": max(5.0,min(float(body.get("amount_usd",50)),1000000.0)), "max_open": max(1,min(int(body.get("max_open",2)),100)), "trailing_pct": max(0.0,min(float(body.get("trailing_pct",0.8)),5.0)), "exit_on_opposite": bool(body.get("exit_on_opposite",True)), "hedge_opposite_enabled": bool(body.get("hedge_opposite_enabled",False)), "trade_style": str(body.get("trade_style") or "day").lower(), "cooldown_minutes": max(0,min(int(body.get("cooldown_minutes",30)),1440)), "max_symbol_trades_day": max(1,min(int(body.get("max_symbol_trades_day",3)),30)), "max_daily_loss_pct": max(0.0,min(float(body.get("max_daily_loss_pct",2.0)),20.0)), "min_rr": max(1.0,min(float(body.get("min_rr",1.5)),10.0)), "direction": str(body.get("direction") or "both").lower(), "dca_enabled": bool(body.get("dca_enabled", False)), "dca_gap_pct": max(0.1,min(float(body.get("dca_gap_pct",1.5)),20.0)), "dca_max_orders": max(1,min(int(body.get("dca_max_orders",2)),10)), "dca_multiplier": max(1.0,min(float(body.get("dca_multiplier",1.5)),5.0)), "dca_reference_mode": (str(body.get("dca_reference_mode") or "original").lower() if str(body.get("dca_reference_mode") or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.get("dca_smart_catchup",True)), "scalp_full_exit": bool(body.get("scalp_full_exit",False)), "scalp_tp_pct": max(0.05,min(float(body.get("scalp_tp_pct",0.5)),20.0)), "scalp_sl_pct": max(0.05,min(float(body.get("scalp_sl_pct",1.0)),20.0)), "smart_trailing_mode": (str(body.get("smart_trailing_mode") or "off").lower() if str(body.get("smart_trailing_mode") or "off").lower() in ("off","atr","supertrend","combined") else "off"), "smart_trailing_activation_pct": max(0.1,min(float(body.get("smart_trailing_activation_pct",0.8)),20.0)), "smart_trailing_atr_multiplier": max(0.5,min(float(body.get("smart_trailing_atr_multiplier",2.0)),6.0)), "smart_trailing_timeframe": (str(body.get("smart_trailing_timeframe") or "15m").lower() if str(body.get("smart_trailing_timeframe") or "15m").lower() in ("5m","15m","1h","4h") else "15m")})
+        _bot_config.update({"advanced_enabled": bool(body.get("advanced_enabled", False)), "advanced_sl_pct": max(0.0,min(float(body.get("advanced_sl_pct",0)),50.0)), "advanced_tp1_pct": max(0.0,min(float(body.get("advanced_tp1_pct",0)),100.0)), "advanced_tp2_pct": max(0.0,min(float(body.get("advanced_tp2_pct",0)),200.0)), "advanced_limit_offset_pct": max(0.0,min(float(body.get("advanced_limit_offset_pct",0)),20.0)), "advanced_profit_lock": bool(body.get("advanced_profit_lock",False)), "advanced_profit_activation_pct": max(0.1,min(float(body.get("advanced_profit_activation_pct",0.8)),50.0)), "advanced_profit_callback_pct": max(0.1,min(float(body.get("advanced_profit_callback_pct",0.5)),5.0)), "dca_range_min_pct": max(0.0,min(float(body.get("dca_range_min_pct",0)),50.0)), "dca_range_max_pct": max(0.0,min(float(body.get("dca_range_max_pct",0)),100.0)), "enabled": bool(body.get("enabled", False)), "symbols": str(body.get("symbols") or "").upper().replace(" ", "")[:500], "min_score": max(60,min(int(body.get("min_score",75)),100)), "min_quality": str(body.get("min_quality") or "A").upper(), "amount_usd": max(5.0,min(float(body.get("amount_usd",50)),1000000.0)), "max_open": max(1,min(int(body.get("max_open",2)),100)), "trailing_pct": max(0.0,min(float(body.get("trailing_pct",0.8)),5.0)), "exit_on_opposite": bool(body.get("exit_on_opposite",True)), "hedge_opposite_enabled": bool(body.get("hedge_opposite_enabled",False)), "trade_style": str(body.get("trade_style") or "day").lower(), "cooldown_minutes": max(0,min(int(body.get("cooldown_minutes",30)),1440)), "max_symbol_trades_day": max(1,min(int(body.get("max_symbol_trades_day",3)),30)), "max_daily_loss_pct": max(0.0,min(float(body.get("max_daily_loss_pct",2.0)),20.0)), "min_rr": max(1.0,min(float(body.get("min_rr",1.5)),10.0)), "direction": str(body.get("direction") or "both").lower(), "dca_enabled": bool(body.get("dca_enabled", False)), "dca_gap_pct": max(0.1,min(float(body.get("dca_gap_pct",1.5)),20.0)), "dca_max_orders": max(1,min(int(body.get("dca_max_orders",2)),100)), "dca_multiplier": max(1.0,min(float(body.get("dca_multiplier",1.5)),5.0)), "dca_reference_mode": (str(body.get("dca_reference_mode") or "original").lower() if str(body.get("dca_reference_mode") or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.get("dca_smart_catchup",True)), "scalp_full_exit": bool(body.get("scalp_full_exit",False)), "scalp_tp_pct": max(0.05,min(float(body.get("scalp_tp_pct",0.5)),20.0)), "scalp_sl_pct": max(0.05,min(float(body.get("scalp_sl_pct",1.0)),20.0)), "smart_trailing_mode": (str(body.get("smart_trailing_mode") or "off").lower() if str(body.get("smart_trailing_mode") or "off").lower() in ("off","atr","supertrend","combined") else "off"), "smart_trailing_activation_pct": max(0.1,min(float(body.get("smart_trailing_activation_pct",0.8)),20.0)), "smart_trailing_atr_multiplier": max(0.5,min(float(body.get("smart_trailing_atr_multiplier",2.0)),6.0)), "smart_trailing_timeframe": (str(body.get("smart_trailing_timeframe") or "15m").lower() if str(body.get("smart_trailing_timeframe") or "15m").lower() in ("5m","15m","1h","4h") else "15m")})
         if _bot_config["dca_range_max_pct"] and _bot_config["dca_range_max_pct"] < _bot_config["dca_range_min_pct"]:
             return JSONResponse({"ok":False,"error":"DCA range maximum must be greater than minimum"},status_code=400)
         if _bot_config["trade_style"] not in ("scalp","day","swing"): _bot_config["trade_style"] = "day"
@@ -3633,7 +3651,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         "dca_reference_entry": entry_price,
         "advanced_dca_enabled": bool(body.advanced_enabled and body.dca_enabled),
         "dca_gap_pct": max(0.1, min(float(body.dca_gap_pct or 1.5), 20.0)),
-        "dca_max_orders": max(1, min(int(body.dca_max_orders or 2), 10)),
+        "dca_max_orders": max(1, min(int(body.dca_max_orders or 2), 100)),
         "dca_multiplier": max(1.0, min(float(body.dca_multiplier or 1.5), 5.0)),
         "dca_reference_mode": (str(body.dca_reference_mode or "original").lower() if str(body.dca_reference_mode or "original").lower() in ("original","average","last") else "original"),
         "dca_smart_catchup": bool(body.dca_smart_catchup),
@@ -3852,7 +3870,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         existing_trade["dca_count"] = int(existing_trade.get("dca_count") or 0) + 1
         existing_trade.setdefault("dca_history", []).append({"price": body.entry, "qty": round(qty, 8), "notional": round(notional, 2), "margin": round(margin, 2), "created_at": datetime.now(timezone.utc).isoformat()})
         if body.advanced_enabled:
-            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 2),10)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.5),5.0)), "dca_reference_mode": (str(body.dca_reference_mode or "original").lower() if str(body.dca_reference_mode or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.dca_smart_catchup), "scalp_full_exit": bool(body.scalp_full_exit), "scalp_tp_pct": max(0.05,min(float(body.scalp_tp_pct or 0.5),20.0)), "scalp_sl_pct": max(0.05,min(float(body.scalp_sl_pct or 1.0),20.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5), "smart_trailing_mode": (str(body.smart_trailing_mode or "off").lower() if str(body.smart_trailing_mode or "off").lower() in ("off","atr","supertrend","combined") else "off"), "smart_trailing_activation_pct": max(0.1,min(float(body.smart_trailing_activation_pct or 0.8),20.0)), "smart_trailing_atr_multiplier": max(0.5,min(float(body.smart_trailing_atr_multiplier or 2.0),6.0))})
+            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 2),100)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.5),5.0)), "dca_reference_mode": (str(body.dca_reference_mode or "original").lower() if str(body.dca_reference_mode or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.dca_smart_catchup), "scalp_full_exit": bool(body.scalp_full_exit), "scalp_tp_pct": max(0.05,min(float(body.scalp_tp_pct or 0.5),20.0)), "scalp_sl_pct": max(0.05,min(float(body.scalp_sl_pct or 1.0),20.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5), "smart_trailing_mode": (str(body.smart_trailing_mode or "off").lower() if str(body.smart_trailing_mode or "off").lower() in ("off","atr","supertrend","combined") else "off"), "smart_trailing_activation_pct": max(0.1,min(float(body.smart_trailing_activation_pct or 0.8),20.0)), "smart_trailing_atr_multiplier": max(0.5,min(float(body.smart_trailing_atr_multiplier or 2.0),6.0))})
             if existing_trade["profit_lock_enabled"]:
                 existing_trade["callback_rate"] = existing_trade["profit_callback_pct"]
                 existing_trade["trailing_pct"] = existing_trade["profit_callback_pct"]
@@ -4049,28 +4067,35 @@ async def update_trade(tid: str, body: TradeUpdate):
             except Exception as exc:
                 failures[exchange_id] = str(exc)[:200]
                 execution["protection_update_error"] = failures[exchange_id]
-        trailing_rate = body.callback_rate if body.callback_rate is not None else body.trailing_pct
-        if trailing_rate is not None:
-            trailing_rate = max(0.0, min(float(trailing_rate), 5.0))
-            if 0 < trailing_rate < 0.1:
-                return JSONResponse({"ok": False, "error": "Callback rate must be 0 or between 0.1% and 5%"}, status_code=400)
-            if trailing_rate == 0 and any(row.get("native_trailing") for row in (t.get("exchange_executions") or {}).values()):
-                return JSONResponse({"ok": False, "error": "Native trailing protection is active. Disable it directly in the exchange app, then reconcile before changing this setting."}, status_code=409)
-            if trailing_rate > 0:
-                for exchange_id, execution in (t.get("exchange_executions") or {}).items():
-                    if execution.get("status") != "OPEN":
-                        continue
-                    try:
-                        execution.update(execution_manager.update_position_trailing(
-                            execution=execution, exchange_id=exchange_id,
-                            mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
-                            side=side, callback_rate=trailing_rate,
-                            activation_price=body.trailing_activation_price))
-                        execution["native_trailing_error"] = None
-                    except Exception as exc:
-                        execution["native_trailing"] = False
-                        execution["native_trailing_error"] = str(exc)[:200]
-                        failures[exchange_id] = execution["native_trailing_error"]
+        trailing_rate_input = body.callback_rate if body.callback_rate is not None else body.trailing_pct
+        trailing_rate = max(0.0, min(float(trailing_rate_input), 5.0)) if trailing_rate_input is not None else float(t.get("callback_rate") or t.get("trailing_pct") or 0)
+        requested_activation = (float(body.trailing_activation_price) if body.trailing_activation_price is not None
+                                else float(t.get("trailing_activation_price") or entry or 0))
+        if 0 < trailing_rate < 0.1:
+            return JSONResponse({"ok": False, "error": "Callback rate must be 0 or between 0.1% and 5%"}, status_code=400)
+        if trailing_rate == 0 and any(row.get("native_trailing") for row in (t.get("exchange_executions") or {}).values()):
+            return JSONResponse({"ok": False, "error": "Native trailing protection is active. Disable it directly in the exchange app, then reconcile before changing this setting."}, status_code=409)
+        rate_was_supplied = trailing_rate_input is not None
+        old_rate = float(t.get("callback_rate") or t.get("trailing_pct") or 0)
+        old_activation = float(t.get("trailing_activation_price") or entry or 0)
+        trailing_config_changed = ((rate_was_supplied and abs(trailing_rate - old_rate) > 1e-9)
+                                   or (body.trailing_activation_price is not None and abs(requested_activation - old_activation) > 1e-9))
+        if trailing_rate >= 0.1 and trailing_config_changed:
+            for exchange_id, execution in (t.get("exchange_executions") or {}).items():
+                if execution.get("status") != "OPEN":
+                    continue
+                try:
+                    execution.update(execution_manager.update_position_trailing(
+                        execution=execution, exchange_id=exchange_id,
+                        mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
+                        side=side, callback_rate=trailing_rate,
+                        activation_price=requested_activation))
+                    execution.pop("native_trailing_error", None)
+                except Exception as exc:
+                    # Preserve last confirmed order metadata; a failed replacement
+                    # does not prove that the previous venue-side trailing is gone.
+                    execution["native_trailing_error"] = str(exc)[:220]
+                    failures[exchange_id] = execution["native_trailing_error"]
         t["exchange_protection_update_failures"] = failures
         t["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
         if failures:
@@ -4456,7 +4481,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <small class="bot-help">Uses the last completed 15m candle. Stop only tightens; exchange-linked trades update native exchange SL and retain the last confirmed stop if an update fails. VPS monitoring must remain online for calculations.</small>
         <div class="bot-section-title" style="margin-top:14px">DCA & scale management</div>
         <div class="row2"><div><label>Auto DCA / Scale</label><select id="botDcaEnabled"><option value="false">OFF</option><option value="true">ON</option></select></div><div><label>Entry gap (%)</label><input id="botDcaGap" type="number" min="0.1" max="20" step="0.1" value="1.5"></div></div>
-        <div class="row2"><div><label>Maximum add orders</label><input id="botDcaMax" type="number" min="1" max="10" value="2"></div><div><label>Martingale multiplier</label><input id="botDcaMultiplier" type="number" min="1" max="5" step="0.1" value="1.5"></div></div>
+        <div class="row2"><div><label>Maximum add orders</label><input id="botDcaMax" type="number" min="1" max="100" value="2"></div><div><label>Martingale multiplier</label><input id="botDcaMultiplier" type="number" min="1" max="5" step="0.1" value="1.5"></div></div>
         <div class="row2"><div><label>DCA reference</label><select id="botDcaReference"><option value="original" selected>Original first entry</option><option value="average">Current average entry</option><option value="last">Previous DCA fill</option></select></div><div><label>Smart catch-up</label><select id="botDcaSmart"><option value="true" selected>ON</option><option value="false">OFF</option></select></div></div>
         <div class="bot-section-title" style="margin-top:14px">Optional Scalping · Full Exit</div>
         <label><input id="botScalpFullExit" type="checkbox"> Close 100% at one TP</label>
@@ -4638,7 +4663,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     </div>
     <details class="trade-details" id="addAdvanced"><summary>Advanced Option</summary>
       <label><input type="checkbox" id="m_adv_dca"> Enable DCA</label>
-      <div class="row2"><div><label>DCA gap %</label><input type="number" id="m_dca_gap" min="0.1" max="20" step="0.1" value="1.5"></div><div><label>Maximum DCA orders</label><input type="number" id="m_dca_max" min="1" max="10" value="2"></div></div>
+      <div class="row2"><div><label>DCA gap %</label><input type="number" id="m_dca_gap" min="0.1" max="20" step="0.1" value="1.5"></div><div><label>Maximum DCA orders</label><input type="number" id="m_dca_max" min="1" max="100" value="2"></div></div>
       <div class="row2"><div><label>DCA multiplier (Martingale)</label><input type="number" id="m_dca_mult" min="1" max="5" step="0.1" value="1.5"></div><div><label>Limit Entry Offset %</label><input type="number" id="m_limit_offset" min="0" max="20" step="0.1" placeholder="Optional"></div></div>
       <div class="row2"><div><label>DCA trigger reference</label><select id="m_dca_reference"><option value="original" selected>Original first entry</option><option value="average">Current average entry</option><option value="last">Previous DCA fill</option></select></div><div><label>Smart catch-up</label><select id="m_dca_smart"><option value="true" selected>ON · one order after a large gap</option><option value="false">OFF</option></select></div></div>
       <div class="row2"><div><label>DCA lower price (optional)</label><input type="number" id="m_dca_low" min="0" step="any"></div><div><label>DCA upper price (optional)</label><input type="number" id="m_dca_high" min="0" step="any"></div></div>
