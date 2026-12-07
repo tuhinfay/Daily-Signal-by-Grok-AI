@@ -54,6 +54,31 @@ class AutoDcaTriggerPlanTests(unittest.TestCase):
         self.assertFalse(position["dca_wait_rearm"])
         self.assertIsNotNone(api._auto_dca_trigger_plan(position, 98.0, self.cfg(dca_reference_mode="average")))
 
+    def test_dca_allows_the_configured_maximum_of_100_adds(self):
+        position = self.position(dca_count=99, dca_next_step=100)
+        plan = api._auto_dca_trigger_plan(
+            position, 98.0,
+            self.cfg(dca_max_orders=100, dca_reference_mode="average"))
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan["step"], 100)
+        position["dca_count"] = 100
+        self.assertIsNone(api._auto_dca_trigger_plan(
+            position, 98.0,
+            self.cfg(dca_max_orders=100, dca_reference_mode="average")))
+
+    def test_native_trailing_update_detection_uses_exchange_config_and_binance_size(self):
+        row = {
+            "native_trailing": True,
+            "native_trailing_callback_rate": 0.5,
+            "native_trailing_requested_activation_price": 100.0,
+            "native_trailing_amount": 1.25,
+        }
+        self.assertFalse(api._native_trailing_config_needs_update(row, "binance", 0.5, 100.0, 1.25))
+        self.assertTrue(api._native_trailing_config_needs_update(row, "binance", 0.8, 100.0, 1.25))
+        self.assertTrue(api._native_trailing_config_needs_update(row, "binance", 0.5, 101.0, 1.25))
+        self.assertTrue(api._native_trailing_config_needs_update(row, "binance", 0.5, 100.0, 1.50))
+        self.assertFalse(api._native_trailing_config_needs_update(row, "bybit", 0.5, 100.0, 1.50))
+
     def test_range_filter_blocks_out_of_range_add(self):
         plan = api._auto_dca_trigger_plan(
             self.position(), 95.0, self.cfg(dca_range_max_pct=3.0))
