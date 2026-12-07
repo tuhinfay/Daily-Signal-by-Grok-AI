@@ -659,9 +659,14 @@ def update_position_trailing(
         if not position:
             raise RuntimeError("EXCHANGE_POSITION_NOT_FOUND")
         mark = float(position.get("markPrice") or position.get("last") or 0)
-        activation = float(activation_price or 0)
-        if activation <= 0:
-            activation = float(position.get("entryPrice") or mark)
+        requested_activation = float(activation_price or 0)
+        if requested_activation <= 0:
+            requested_activation = float(position.get("entryPrice") or mark)
+        # If price has already crossed the requested activation, start tracking
+        # immediately. Sending a stale activation can be rejected by Binance or
+        # leave a Bybit trailing stop waiting for a price that has already passed.
+        activation_reached = (mark >= requested_activation if wanted == "LONG" else mark <= requested_activation)
+        effective_activation = 0.0 if activation_reached else requested_activation
         if exchange_id == "bybit":
             # Bybit trailingStop is a price distance, not a percentage.
             distance = mark * rate / 100.0
@@ -669,8 +674,9 @@ def update_position_trailing(
                 "category": "linear", "symbol": market.get("id"),
                 "positionIdx": 1 if wanted == "LONG" else 2,
                 "trailingStop": client.price_to_precision(market_symbol, distance),
-                "activePrice": client.price_to_precision(market_symbol, activation),
             }
+            if effective_activation > 0:
+                params["activePrice"] = client.price_to_precision(market_symbol, effective_activation)
             method = getattr(client, "private_post_v5_position_trading_stop", None) or getattr(client, "privatePostV5PositionTradingStop", None)
             if not callable(method):
                 raise RuntimeError("BYBIT_NATIVE_TRAILING_ENDPOINT_UNAVAILABLE")
@@ -680,16 +686,17 @@ def update_position_trailing(
             if int(ret_code or 0) != 0:
                 raise RuntimeError("BYBIT_TRAILING_UPDATE_FAILED: " + str(response.get("retMsg") or ret_code)[:180])
             return {"native_trailing": True, "native_trailing_type": "BYBIT_POSITION_TRAILING",
-                    "native_trailing_callback_rate": rate, "native_trailing_activation_price": activation,
-                    "native_trailing_distance": distance, "native_trailing_order_id": None,
-                    "native_trailing_updated_at": _now()}
+                    "native_trailing_callback_rate": rate, "native_trailing_activation_price": effective_activation or None,
+                    "native_trailing_requested_activation_price": requested_activation,
+                    "native_trailing_amount": None, "native_trailing_distance": distance,
+                    "native_trailing_order_id": None, "native_trailing_updated_at": _now()}
         if exchange_id == "binance":
             amount = float(client.amount_to_precision(market_symbol, float(position.get("contracts") or 0)))
             if amount <= 0:
                 raise RuntimeError("TRAILING_AMOUNT_ROUNDED_TO_ZERO")
             params = {"callbackRate": rate, "positionSide": wanted, "workingType": "MARK_PRICE"}
-            if activation > 0:
-                params["activationPrice"] = client.price_to_precision(market_symbol, activation)
+            if effective_activation > 0:
+                params["activationPrice"] = client.price_to_precision(market_symbol, effective_activation)
             old_id = execution.get("native_trailing_order_id")
             order = client.create_order(market_symbol, "trailingStopMarket",
                                         "sell" if wanted == "LONG" else "buy",
@@ -698,9 +705,15 @@ def update_position_trailing(
             if not order_id:
                 raise RuntimeError("BINANCE_TRAILING_ORDER_ID_MISSING")
             if old_id and not _cancel_order_if_open(client, str(old_id), market_symbol):
-                raise RuntimeError("OLD_BINANCE_TRAILING_ORDER_CANCEL_UNCONFIRMED")
+                # Keep the previous protection if replacement cannot be confirmed.
+                # Roll back the newly-created order to avoid two active close triggers.
+                rolled_back = _cancel_order_if_open(client, order_id, market_symbol)
+                suffix = "" if rolled_back else f"; NEW_ORDER_ROLLBACK_FAILED:{order_id}"
+                raise RuntimeError("OLD_BINANCE_TRAILING_ORDER_CANCEL_UNCONFIRMED" + suffix)
             return {"native_trailing": True, "native_trailing_type": "BINANCE_TRAILING_STOP_MARKET",
-                    "native_trailing_callback_rate": rate, "native_trailing_activation_price": activation,
+                    "native_trailing_callback_rate": rate, "native_trailing_activation_price": effective_activation or None,
+                    "native_trailing_requested_activation_price": requested_activation,
+                    "native_trailing_amount": float(position.get("contracts") or 0),
                     "native_trailing_order_id": order_id, "native_trailing_updated_at": _now()}
         raise RuntimeError("NATIVE_TRAILING_UNSUPPORTED_EXCHANGE")
     finally:
