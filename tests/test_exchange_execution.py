@@ -457,6 +457,43 @@ def test_binance_native_trailing_uses_callback_rate_and_hedge_side():
     assert params["positionSide"] == "LONG"
 
 
+def test_native_trailing_starts_immediately_when_activation_has_already_been_crossed():
+    class BybitTrailing(FakeExchange):
+        def __init__(self):
+            super().__init__()
+            self.trailing_payload = None
+
+        def private_post_v5_position_trading_stop(self, params):
+            self.trailing_payload = params
+            return {"retCode": 0, "retMsg": "OK", "result": {}}
+
+    client = BybitTrailing()
+    result = update_position_trailing(
+        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="bybit",
+        mode="demo", side="LONG", callback_rate=0.5, activation_price=99,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["native_trailing"] is True
+    assert "activePrice" not in client.trailing_payload
+    assert result["native_trailing_requested_activation_price"] == 99
+    assert result["native_trailing_activation_price"] is None
+
+
+def test_binance_trailing_replacement_covers_actual_position_and_cancels_old_order():
+    client = FakeExchange()
+    result = update_position_trailing(
+        execution={"symbol": "BTC/USDT:USDT", "native_trailing_order_id": "old-trailing"},
+        exchange_id="binance", mode="demo", side="LONG",
+        callback_rate=0.8, activation_price=99,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["native_trailing"] is True
+    assert result["native_trailing_amount"] == 1.25
+    assert result["native_trailing_requested_activation_price"] == 99
+    assert "activationPrice" not in client.created[-1][5]
+    assert client.cancelled == ["old-trailing"]
+
+
 def test_bybit_profit_lock_updates_native_position_stop():
     from scanner.execution_manager import update_position_stop
 
