@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
 from pydantic import BaseModel, Field
+import pandas as pd
 import uvicorn, os, json, traceback, uuid, threading, time as time_mod, secrets
 
 from scanner.binance_client import BinanceClient
@@ -1054,6 +1055,8 @@ _market_structure_refresh_at: Dict[str, float] = {}
 _market_structure_rotation = 0
 _daily_market_context_cache: Dict[str, Dict[str, Any]] = {}
 _trade_indicator_refresh_at: Dict[str, float] = {}
+_trade_indicator_frames: Dict[str, Dict[str, Any]] = {}
+_trade_indicator_ws_calc_at: Dict[tuple, float] = {}
 _open_trade_rotation = 0
 _movers_advanced_cache: Dict[str, Any] = {"data": {}, "updated_at": 0.0, "updated_by_symbol": {}, "symbols": 0, "errors": 0, "retry_after": 0.0}
 _movers_advanced_lock = threading.Lock()
@@ -1065,6 +1068,9 @@ def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
     trade["closed_indicator_snapshot"] = {
         "signal_adx": trade.get("signal_adx"),
         "signal_rsi": trade.get("signal_rsi"),
+        "signal_di_plus": trade.get("signal_di_plus"),
+        "signal_di_minus": trade.get("signal_di_minus"),
+        "signal_atr": trade.get("signal_atr"),
         "signal_adx_direction": trade.get("signal_adx_direction", "FLAT"),
         "signal_rsi_direction": trade.get("signal_rsi_direction", "FLAT"),
         "timeframe_trends": {tf: (trade.get("timeframe_trends") or {}).get(tf, "N/A") for tf in ("5m", "15m", "1h", "4h", "1d")},
@@ -1181,6 +1187,7 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             print(f"[trade-indicators] {key} {tf}: {exc}")
     if not frames:
         return
+    _trade_indicator_frames[key] = {tf: frame.copy() for tf, frame in frames.items()}
     trends = _timeframe_trend_map(frames)
     def _indicator_value(frame, column):
         try:
@@ -1188,7 +1195,8 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
                 return None
             completed = add_indicators(frame.iloc[:-1].copy())
             value = float(get_latest(completed).get(column))
-            return round(value, 1) if value == value and abs(value) != float("inf") else None
+            precision = 8 if column == "atr" else 1
+            return round(value, precision) if value == value and abs(value) != float("inf") else None
         except (TypeError, ValueError, KeyError, OverflowError):
             return None
     def _direction(frame, column):
@@ -1211,7 +1219,11 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
         adx_frame = frames.get("1h" if style == "scalp" else "4h")
         rsi_frame = frames.get("15m" if style == "scalp" else "4h" if style == "swing" else "1h")
         adx_value = _indicator_value(adx_frame, "adx")
+        di_plus_value = _indicator_value(adx_frame, "di_plus")
+        di_minus_value = _indicator_value(adx_frame, "di_minus")
         rsi_value = _indicator_value(rsi_frame, "rsi")
+        entry_tf = str(position.get("entry_timeframe") or {"scalp": "5m", "day": "15m", "swing": "1h"}.get(style, "15m")).lower()
+        atr_value = _indicator_value(frames.get(entry_tf), "atr")
         adx_direction = _direction(adx_frame, "adx")
         rsi_direction = _direction(rsi_frame, "rsi")
         previous = dict(position.get("timeframe_trends") or {})
@@ -1219,8 +1231,15 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
         position["timeframe_trends"] = {tf: previous.get(tf, "N/A") for tf in ("5m", "15m", "1h", "4h", "1d")}
         if adx_value is not None:
             position["signal_adx"] = adx_value
+        if di_plus_value is not None:
+            position["signal_di_plus"] = di_plus_value
+        if di_minus_value is not None:
+            position["signal_di_minus"] = di_minus_value
         if rsi_value is not None:
             position["signal_rsi"] = rsi_value
+        if atr_value is not None:
+            position["signal_atr"] = atr_value
+        position["indicator_source"] = "REST"
         position["signal_adx_direction"] = adx_direction
         position["signal_rsi_direction"] = rsi_direction
         management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
@@ -1266,6 +1285,128 @@ def trade_indicator_loop():
         except Exception as exc:
             print(f"[trade-indicators] background refresh failed: {exc}")
             time_mod.sleep(12)
+
+ 
+
+def _active_trade_indicator_streams():
+    symbols = {
+        _market_symbol_key(position.get("symbol")).lower()
+        for position in list(_trades.values())
+        if position.get("status") == "OPEN" and position.get("symbol")
+    }
+    return sorted(f"{symbol}@kline_{tf}" for symbol in symbols for tf in ("5m", "15m", "1h", "4h"))
+
+
+def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, Any]) -> None:
+    """Recalculate display indicators from a live Binance kline; never alters trade protection."""
+    key = _market_symbol_key(symbol)
+    now = time_mod.monotonic()
+    cache_key = (key, timeframe)
+    if now - _trade_indicator_ws_calc_at.get(cache_key, 0.0) < 0.8:
+        return
+    _trade_indicator_ws_calc_at[cache_key] = now
+    base_frame = (_trade_indicator_frames.get(key) or {}).get(timeframe)
+    if base_frame is None or len(base_frame) < 52:
+        return
+    try:
+        live_frame = base_frame.copy()
+        candle_time = pd.to_datetime(int(candle.get("t")), unit="ms")
+        columns = ["open", "high", "low", "close", "volume"]
+        values = [float(candle[name]) for name in ("o", "h", "l", "c", "v")]
+        live_frame.loc[candle_time, columns] = values
+        enriched = add_indicators(live_frame.sort_index())
+        row, previous = get_latest(enriched), get_prev(enriched, 1)
+        if not row:
+            return
+
+        def _finite_value(source, name):
+            try:
+                value = float(source.get(name))
+                return value if value == value and abs(value) != float("inf") else None
+            except (TypeError, ValueError, AttributeError):
+                return None
+
+        stamp = datetime.now(timezone.utc).isoformat()
+        candle_closed = bool(candle.get("x"))
+        for position in list(_trades.values()):
+            if position.get("status") != "OPEN" or _market_symbol_key(position.get("symbol")) != key:
+                continue
+            style = str(position.get("trade_style") or "day").lower()
+            adx_tf = "1h" if style == "scalp" else "4h"
+            rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
+            entry_tf = str(position.get("entry_timeframe") or {"scalp": "5m", "day": "15m", "swing": "1h"}.get(style, "15m")).lower()
+            if timeframe == adx_tf:
+                for field, column in (("signal_adx", "adx"), ("signal_di_plus", "di_plus"), ("signal_di_minus", "di_minus")):
+                    value = _finite_value(row, column)
+                    if value is not None:
+                        position[field] = round(value, 1)
+                current_adx, previous_adx = _finite_value(row, "adx"), _finite_value(previous, "adx")
+                if current_adx is not None and previous_adx is not None:
+                    delta = current_adx - previous_adx
+                    position["signal_adx_direction"] = "UP" if delta > 0.10 else "DOWN" if delta < -0.10 else "FLAT"
+            if timeframe == rsi_tf:
+                value = _finite_value(row, "rsi")
+                if value is not None:
+                    position["signal_rsi"] = round(value, 1)
+                current_rsi, previous_rsi = _finite_value(row, "rsi"), _finite_value(previous, "rsi")
+                if current_rsi is not None and previous_rsi is not None:
+                    delta = current_rsi - previous_rsi
+                    position["signal_rsi_direction"] = "UP" if delta > 0.05 else "DOWN" if delta < -0.05 else "FLAT"
+            if timeframe == entry_tf:
+                value = _finite_value(row, "atr")
+                if value is not None:
+                    position["signal_atr"] = round(value, 8)
+            position["indicator_source"] = "WEBSOCKET"
+            position["indicator_updated_at"] = stamp
+            # Persist candle-close snapshots only; intrabar updates stay in RAM.
+            if candle_closed:
+                db.save_trade(position)
+    except Exception as exc:
+        print(f"[trade-indicator-ws] {key} {timeframe}: {exc}")
+
+
+def trade_indicator_websocket_loop():
+    """Subscribe to live Futures klines; REST-based completed candles remain the fallback."""
+    while _monitor_running:
+        connection = None
+        streams = _active_trade_indicator_streams()
+        if not streams:
+            time_mod.sleep(2)
+            continue
+        try:
+            import websocket
+            url = "wss://fstream.binance.com/stream?streams=" + "/".join(streams)
+            connection = websocket.create_connection(url, timeout=5, enable_multithread=True)
+            connection.settimeout(1)
+            print(f"[trade-indicator-ws] connected to {len(streams)} kline streams")
+            while _monitor_running:
+                if _active_trade_indicator_streams() != streams:
+                    break
+                try:
+                    raw = connection.recv()
+                except websocket.WebSocketTimeoutException:
+                    continue
+                if not raw:
+                    break
+                payload = json.loads(raw)
+                data = payload.get("data", payload) if isinstance(payload, dict) else {}
+                kline = data.get("k") if isinstance(data, dict) else None
+                if not isinstance(kline, dict):
+                    continue
+                _apply_trade_indicator_kline(
+                    str(kline.get("s") or data.get("s") or ""),
+                    str(kline.get("i") or ""),
+                    kline,
+                )
+        except Exception as exc:
+            print(f"[trade-indicator-ws] disconnected; REST fallback remains active: {exc}")
+            time_mod.sleep(5)
+        finally:
+            try:
+                if connection is not None:
+                    connection.close()
+            except Exception:
+                pass
 
 
 _bot_config = {"enabled": False, "symbols": "", "min_score": 75, "min_quality": "A", "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8, "exit_on_opposite": True, "hedge_opposite_enabled": False, "trade_style": "day", "cooldown_minutes": 30, "max_symbol_trades_day": 3, "max_daily_loss_pct": 2.0, "min_rr": 1.5, "direction": "both", "advanced_enabled": False, "advanced_sl_pct": 0.0, "advanced_tp1_pct": 0.0, "advanced_tp2_pct": 0.0, "advanced_limit_offset_pct": 0.0, "advanced_profit_lock": False, "advanced_profit_activation_pct": 0.8, "advanced_profit_callback_pct": 0.3, "dca_range_min_pct": 0.0, "dca_range_max_pct": 0.0, "dca_enabled": False, "dca_gap_pct": 1.5, "dca_max_orders": 2, "dca_multiplier": 1.5, "dca_reference_mode": "original", "dca_smart_catchup": True, "scalp_full_exit": False, "scalp_tp_pct": 0.5, "scalp_sl_pct": 1.0, "smart_trailing_mode": "off", "smart_trailing_activation_pct": 0.8, "smart_trailing_atr_multiplier": 2.0, "smart_trailing_timeframe": "15m"}
@@ -1388,6 +1529,9 @@ class TradeCreate(BaseModel):
     smart_trailing_timeframe: Optional[str] = "15m"
     signal_adx: Optional[float] = None
     signal_rsi: Optional[float] = None
+    signal_di_plus: Optional[float] = None
+    signal_di_minus: Optional[float] = None
+    signal_atr: Optional[float] = None
     signal_adx_direction: Optional[str] = None
     signal_rsi_direction: Optional[str] = None
     timeframe_trends: Optional[Dict[str, str]] = None
@@ -2998,6 +3142,7 @@ def startup():
     threading.Thread(target=price_monitor_loop, daemon=True).start()
     threading.Thread(target=daily_open_cache_loop, daemon=True).start()
     threading.Thread(target=trade_indicator_loop, daemon=True).start()
+    threading.Thread(target=trade_indicator_websocket_loop, daemon=True).start()
     threading.Thread(target=exchange_order_sync_loop, daemon=True).start()
 
 
@@ -3640,6 +3785,8 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         "trade_style": (str(body.trade_style).lower() if str(body.trade_style or "").lower() in ("scalp", "day", "swing") else "day"),
         "entry_timeframe": (body.entry_timeframe if body.entry_timeframe in ("5m", "15m", "1h", "4h", "1d") else {"scalp":"5m","day":"15m","swing":"1h"}.get(str(body.trade_style or "day").lower(),"15m")),
         "signal_adx": body.signal_adx, "signal_rsi": body.signal_rsi,
+        "signal_di_plus": body.signal_di_plus, "signal_di_minus": body.signal_di_minus,
+        "signal_atr": body.signal_atr,
         "signal_adx_direction": body.signal_adx_direction if body.signal_adx_direction in ("UP", "DOWN", "FLAT") else "FLAT",
         "signal_rsi_direction": body.signal_rsi_direction if body.signal_rsi_direction in ("UP", "DOWN", "FLAT") else "FLAT",
         "timeframe_trends": {tf: (body.timeframe_trends or {}).get(tf, "N/A") for tf in ("5m", "15m", "1h", "4h", "1d")}, "bias_1d": body.bias_1d or "N/A", "bias_4h": body.bias_4h or "N/A",
@@ -4798,14 +4945,14 @@ function trendBadge(value){
 }
 function tradeIndicatorHTML(t){
  const snap=t.closed_indicator_snapshot||t, trends=snap.timeframe_trends||t.timeframe_trends||{};
- const adx=Number(snap.signal_adx??t.signal_adx),rsi=Number(snap.signal_rsi??t.signal_rsi);
+ const adx=Number(snap.signal_adx??t.signal_adx),diPlus=Number(snap.signal_di_plus??t.signal_di_plus),diMinus=Number(snap.signal_di_minus??t.signal_di_minus),rsi=Number(snap.signal_rsi??t.signal_rsi),atr=Number(snap.signal_atr??t.signal_atr);
  const direction=v=>({UP:"↑",DOWN:"↓",FLAT:"→"})[String(v||"FLAT").toUpperCase()]||"→";
  const directionColor=v=>String(v||"FLAT").toUpperCase()==="UP"?"var(--gn)":String(v||"FLAT").toUpperCase()==="DOWN"?"var(--rd)":"var(--gd)";
  const adxDir=snap.signal_adx_direction||t.signal_adx_direction||"FLAT",rsiDir=snap.signal_rsi_direction||t.signal_rsi_direction||"FLAT";
  const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':'var(--gd)'):'var(--mut)';
  const rsiColor=Number.isFinite(rsi)?((rsi>=70||rsi<=30)?'var(--rd)':((rsi>=45&&rsi<=55)?'var(--gd)':'var(--gn)')):'var(--mut)';
  const entryTf=t.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h'}[String(t.trade_style||'day').toLowerCase()]||'15m');
- const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · RSI <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b>'+'</div>';
+ const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'—')+'</b> · -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'—')+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> · ATR(14) <b>'+(Number.isFinite(atr)?fmt(atr):'—')+'</b></div>';
  return summary+timeframeHTML({timeframe_trends:trends,bias_1d:snap.bias_1d||t.bias_1d,bias_4h:snap.bias_4h||t.bias_4h,entry_timeframe:entryTf});
 }
 
@@ -5094,7 +5241,7 @@ function cardHTML(s){
     <div class="head"><div><span class="side ${L?'L':'S'}">${s.side}</span><span class="sym">${s.symbol}</span>
       <span class="tag q">${s.quality||'B'}</span><span class="tag">${lev?lev+'x max':'20x max'}</span><span class="tag ${(Number(s.daily_change_pct)||0)>=0?'up':'dn'}">${s.daily_change_pct==null?'—':(Number(s.daily_change_pct)>=0?'+':'')+Number(s.daily_change_pct).toFixed(2)+'% 24H'}</span></div>
       <div class="score" title="Confluence score capped at 100; it is not a win probability">${s.score}</div></div>
-      <div class="sub">${s.setup||''} · ${(s.styles||[]).map(x=>({scalp:'Scalp',day:'Day',swing:'Swing',hybrid:'Hybrid'}[String(x).toLowerCase()]||String(x))).join('/')} · Entry ${s.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h','hybrid':'15m'}[String((s.styles||['day'])[0]).toLowerCase()]||'15m')} · ADX <b style="color:${Number(s.adx)>=25?'var(--gn)':Number(s.adx)>=20?'var(--gd)':'var(--rd)'}">${s.adx??'—'}</b> <b title="ADX strength slope" style="color:${s.adx_direction==='UP'?'var(--gn)':s.adx_direction==='DOWN'?'var(--rd)':'var(--gd)'}">${s.adx_direction==='UP'?'↑':s.adx_direction==='DOWN'?'↓':'→'}</b> · RSI <b style="color:${Number(s.rsi)>=55&&Number(s.rsi)<70?'var(--gn)':((Number(s.rsi)<=45&&Number(s.rsi)>30)||Number(s.rsi)>=70||Number(s.rsi)<=30)?'var(--rd)':'var(--gd)'}">${s.rsi??'—'}</b> <b title="RSI momentum slope" style="color:${s.rsi_direction==='UP'?'var(--gn)':s.rsi_direction==='DOWN'?'var(--rd)':'var(--gd)'}">${s.rsi_direction==='UP'?'↑':s.rsi_direction==='DOWN'?'↓':'→'}</b></div>
+      <div class="sub">${s.setup||''} · ${(s.styles||[]).map(x=>({scalp:'Scalp',day:'Day',swing:'Swing',hybrid:'Hybrid'}[String(x).toLowerCase()]||String(x))).join('/')} · Entry ${s.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h','hybrid':'15m'}[String((s.styles||['day'])[0]).toLowerCase()]||'15m')} · ADX(14) <b style="color:${Number(s.adx)>=25?'var(--gn)':Number(s.adx)>=20?'var(--gd)':'var(--rd)'}">${s.adx??'—'}</b> <b title="ADX strength slope" style="color:${s.adx_direction==='UP'?'var(--gn)':s.adx_direction==='DOWN'?'var(--rd)':'var(--gd)'}">${s.adx_direction==='UP'?'↑':s.adx_direction==='DOWN'?'↓':'→'}</b> · +DI <b style="color:var(--gn)">${s.di_plus==null?'—':Number(s.di_plus).toFixed(1)}</b> · -DI <b style="color:var(--rd)">${s.di_minus==null?'—':Number(s.di_minus).toFixed(1)}</b> · RSI <b style="color:${Number(s.rsi)>=55&&Number(s.rsi)<70?'var(--gn)':((Number(s.rsi)<=45&&Number(s.rsi)>30)||Number(s.rsi)>=70||Number(s.rsi)<=30)?'var(--rd)':'var(--gd)'}">${s.rsi??'—'}</b> <b title="RSI momentum slope" style="color:${s.rsi_direction==='UP'?'var(--gn)':s.rsi_direction==='DOWN'?'var(--rd)':'var(--gd)'}">${s.rsi_direction==='UP'?'↑':s.rsi_direction==='DOWN'?'↓':'→'}</b> · ATR(14) <b>${s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr,s.price_precision)}</b></div>
       ${timeframeHTML(s)}
       ${marketSummaryHTML(s)}
     <div class="vals">
@@ -5195,7 +5342,7 @@ async function submitTrade(){
   if(offset>0&&typ!=='LIMIT'){toast('Choose Limit order to use Limit Entry Offset');return;}
   if(offset>0&&m_scale.value){toast('Limit offset cannot be combined with scaled entry');return;}
   const signalMeta=window._selectedSignal||{};
-  const body={symbol:m_symbol.value,side:m_side.value,trade_style:window._selectedTradeStrategy||'day',entry_timeframe:signalMeta.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h'}[String(window._selectedTradeStrategy||'day').toLowerCase()]||'15m'),signal_adx:signalMeta.adx??null,signal_rsi:signalMeta.rsi??null,signal_adx_direction:signalMeta.adx_direction||"FLAT",signal_rsi_direction:signalMeta.rsi_direction||"FLAT",timeframe_trends:signalMeta.timeframe_trends||{},bias_1d:signalMeta.bias_1d||null,bias_4h:signalMeta.bias_4h||null,order_type:typ,entry:px,limit_price:typ==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value,tp2:+m_tp2.value||null,leverage:+m_lev.value||20,use_max_leverage:!!m_use_max_leverage.checked,margin_mode:m_mm.value,scale_mode:m_scale.value||null,scale_orders:+m_scale_n.value||0,scale_lower_price:rangeLow||null,scale_upper_price:rangeHigh||null,advanced_enabled:adv,dca_enabled:adv&&m_adv_dca.checked,dca_gap_pct:+m_dca_gap.value||1.5,dca_max_orders:+m_dca_max.value||2,dca_multiplier:+m_dca_mult.value||1.5,dca_reference_mode:m_dca_reference.value,dca_smart_catchup:m_dca_smart.value==="true",scalp_full_exit:m_scalp_full_exit.checked,scalp_tp_pct:+m_scalp_tp.value||0.5,scalp_sl_pct:+m_scalp_sl.value||1,dca_lower_price:+m_dca_low.value||null,dca_upper_price:+m_dca_high.value||null,limit_offset_pct:offset,sl_pct:adv?(+m_sl_pct.value||null):null,tp1_pct:adv?(+m_tp1_pct.value||null):null,tp2_pct:adv?(+m_tp2_pct.value||null):null,profit_lock_enabled:adv&&m_profit_lock.checked,profit_activation_pct:+m_profit_activation.value||0.8,profit_callback_pct:+m_profit_callback.value||0.5,smart_trailing_mode:m_smart_trail_mode.value,smart_trailing_activation_pct:+m_smart_trail_activation.value||0.8,smart_trailing_atr_multiplier:+m_smart_trail_atr.value||2,smart_trailing_timeframe:m_smart_trail_tf.value};
+  const body={symbol:m_symbol.value,side:m_side.value,trade_style:window._selectedTradeStrategy||'day',entry_timeframe:signalMeta.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h'}[String(window._selectedTradeStrategy||'day').toLowerCase()]||'15m'),signal_adx:signalMeta.adx??null,signal_rsi:signalMeta.rsi??null,signal_di_plus:signalMeta.di_plus??null,signal_di_minus:signalMeta.di_minus??null,signal_atr:signalMeta.atr??null,signal_adx_direction:signalMeta.adx_direction||"FLAT",signal_rsi_direction:signalMeta.rsi_direction||"FLAT",timeframe_trends:signalMeta.timeframe_trends||{},bias_1d:signalMeta.bias_1d||null,bias_4h:signalMeta.bias_4h||null,order_type:typ,entry:px,limit_price:typ==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value,tp2:+m_tp2.value||null,leverage:+m_lev.value||20,use_max_leverage:!!m_use_max_leverage.checked,margin_mode:m_mm.value,scale_mode:m_scale.value||null,scale_orders:+m_scale_n.value||0,scale_lower_price:rangeLow||null,scale_upper_price:rangeHigh||null,advanced_enabled:adv,dca_enabled:adv&&m_adv_dca.checked,dca_gap_pct:+m_dca_gap.value||1.5,dca_max_orders:+m_dca_max.value||2,dca_multiplier:+m_dca_mult.value||1.5,dca_reference_mode:m_dca_reference.value,dca_smart_catchup:m_dca_smart.value==="true",scalp_full_exit:m_scalp_full_exit.checked,scalp_tp_pct:+m_scalp_tp.value||0.5,scalp_sl_pct:+m_scalp_sl.value||1,dca_lower_price:+m_dca_low.value||null,dca_upper_price:+m_dca_high.value||null,limit_offset_pct:offset,sl_pct:adv?(+m_sl_pct.value||null):null,tp1_pct:adv?(+m_tp1_pct.value||null):null,tp2_pct:adv?(+m_tp2_pct.value||null):null,profit_lock_enabled:adv&&m_profit_lock.checked,profit_activation_pct:+m_profit_activation.value||0.8,profit_callback_pct:+m_profit_callback.value||0.5,smart_trailing_mode:m_smart_trail_mode.value,smart_trailing_activation_pct:+m_smart_trail_activation.value||0.8,smart_trailing_atr_multiplier:+m_smart_trail_atr.value||2,smart_trailing_timeframe:m_smart_trail_tf.value};
   if(mode==='amount')body.amount_usd=+m_amount.value;
   if(mode==='margin')body.margin_usd=+m_margin.value;
   if(mode==='risk')body.risk_pct=+m_risk.value||1;
@@ -5651,7 +5798,7 @@ function loadMovers(){
  const mk=(arr,up)=>arr.map(x=>{
   const a=data[x.symbol]||{},hasAnalysis=advanced&&Object.prototype.hasOwnProperty.call(data,x.symbol);
   const cell=(label,value)=>'<span class="mv-cell"><small>'+label+'</small><b>'+value+'</b></span>';
-  return `<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${hasAnalysis?`<div class="mv-advanced">${cell('Price',mvPrice(x))}${cell('24H Volume',mvCompact(x.volume))}<div class="mv-horizons">${['1','2','3','4','7'].map(n=>cell(n+'D',mvFmt(a[n+'d_pct'],'%'))).join('')}</div>${cell('7D High / Low',mvFmt(a.high_7d)+' / '+mvFmt(a.low_7d))}${cell('20D Range / Position',mvFmt(a.range_20d_pct,'%')+' · '+mvFmt(a.range_position_pct,'%'))}${cell('ATR / RSI',mvFmt(a.atr14_pct,'%')+' / '+mvFmt(a.rsi14))}${cell('Momentum',mvWords(a.momentum))}${cell('Reversal Clue',mvWords(a.reversal))}${cell('7D Range Status',mvWords(a.range_status||'Waiting for data'))}${mvPlan(a)}</div>`:''}</div>`;
+  return `<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${hasAnalysis?`<div class="mv-advanced">${cell('Price',mvPrice(x))}${cell('24H Volume',mvCompact(x.volume))}<div class="mv-horizons">${['1','2','3','4','7'].map(n=>cell(n+'D',mvFmt(a[n+'d_pct'],'%'))).join('')}</div>${cell('7D High / Low',mvFmt(a.high_7d)+' / '+mvFmt(a.low_7d))}${cell('20D Range / Position',mvFmt(a.range_20d_pct,'%')+' · '+mvFmt(a.range_position_pct,'%'))}${cell('ATR / RSI',mvFmt(a.atr14_pct,'%')+' / '+mvFmt(a.rsi14))}${cell('ADX / +DI / -DI',mvFmt(a.adx14)+' / '+mvFmt(a.di_plus14)+' / '+mvFmt(a.di_minus14))}${cell('Momentum',mvWords(a.momentum))}${cell('Reversal Clue',mvWords(a.reversal))}${cell('7D Range Status',mvWords(a.range_status||'Waiting for data'))}${mvPlan(a)}</div>`:''}</div>`;
  }).join('')||'<div class="empty">Waiting for scan…</div>';
  gainers.innerHTML=mk(m.gainers||[],true);losers.innerHTML=mk(m.losers||[],false);
  gainers.scrollLeft=gainScroll;losers.scrollLeft=lossScroll;
@@ -5681,7 +5828,7 @@ setInterval(checkAlerts,10000);
 setInterval(refreshModalMarket,1500);
 // Refresh trade data in-place every 3 seconds; never reload the document.
 window.addEventListener('scroll',()=>{window._lastTradeScrollAt=Date.now();},{passive:true});
-setInterval(()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();},2000);
+setInterval(()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();},1000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();});
 setInterval(async()=>{const a=await(await fetch('/api/account')).json();setAcc(a);sOpen.textContent=a.open_trades||0;},8000);
 </script>

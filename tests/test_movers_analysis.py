@@ -49,3 +49,14 @@ def test_mover_batch_limits_large_requests_and_handles_missing_symbols():
     from scanner.movers_analysis import select_mover_batch
 
     assert select_mover_batch([{}, {"symbol": " btcusdt "}], [], limit=5000) == ["BTCUSDT"]
+
+
+
+def test_daily_history_exposes_display_only_atr_adx_and_directional_indicators():
+    result = analyze_daily_history(_rows(40), 141.0)
+    assert result["available"] is True
+    assert result["atr14"] is not None and result["atr14"] > 0
+    assert result["atr14_pct"] is not None
+    assert result["adx14"] is not None
+    assert result["di_plus14"] is not None
+    assert result["di_minus14"] is not None

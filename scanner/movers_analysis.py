@@ -7,6 +7,8 @@ against their closes/highs/lows.
 from __future__ import annotations
 
 import math
+import pandas as pd
+from ta.trend import ADXIndicator
 from typing import Any, Dict, Iterable, List, Optional
 
 
@@ -65,6 +67,22 @@ def analyze_daily_history(rows: Iterable[Iterable[Any]], current_price: float) -
     atr14 = sum(true_ranges[-14:]) / min(14, len(true_ranges)) if true_ranges else 0
     atr_pct = round(atr14 / price * 100.0, 2) if price else None
     rsi14 = _rsi(closes, 14)
+    adx14 = di_plus14 = di_minus14 = None
+    try:
+        adx_indicator = ADXIndicator(
+            high=pd.Series(highs, dtype=float),
+            low=pd.Series(lows, dtype=float),
+            close=pd.Series(closes, dtype=float),
+            window=14,
+        )
+        def _latest_finite(series):
+            value = float(series.iloc[-1])
+            return round(value, 1) if math.isfinite(value) else None
+        adx14 = _latest_finite(adx_indicator.adx())
+        di_plus14 = _latest_finite(adx_indicator.adx_pos())
+        di_minus14 = _latest_finite(adx_indicator.adx_neg())
+    except (TypeError, ValueError, IndexError, ZeroDivisionError):
+        pass
 
     last = candles[-1]
     previous = candles[-2]
@@ -135,7 +153,10 @@ def analyze_daily_history(rows: Iterable[Iterable[Any]], current_price: float) -
         "high_20d": round(recent20_high, 10), "low_20d": round(recent20_low, 10),
         "range_20d_pct": round(range20, 2) if range20 is not None else None,
         "range_position_pct": round(max(0.0, min(100.0, range_position)), 1) if range_position is not None else None,
-        "atr14_pct": atr_pct, "rsi14": rsi14, "momentum": momentum,
+        "atr14": round(atr14, 10) if atr14 > 0 else None,
+        "atr14_pct": atr_pct, "rsi14": rsi14,
+        "adx14": adx14, "di_plus14": di_plus14, "di_minus14": di_minus14,
+        "momentum": momentum,
         "reversal": reversal, "reversal_score": reversal_score,
         "range_status": outside, "abnormal_move": abnormal,
         "candle_timezone": "UTC+6 (Bangladesh 06:00 daily boundary)",

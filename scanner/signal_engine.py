@@ -295,6 +295,17 @@ class SignalEngine:
             l15, s15, lr15, sr15, atr, entry = self._score_15m(data.get("15m"))
             timeframe = "15m entry · 1h · 4h · 1d"
 
+        adx_timeframe = "1h" if style == "scalp" else "4h"
+        adx_frame = data.get(adx_timeframe)
+        di_plus_val = di_minus_val = None
+        if adx_frame is not None and len(adx_frame) >= 50:
+            try:
+                adx_row = get_latest(add_indicators(adx_frame))
+                di_plus_val = self._safe(adx_row, "di_plus", None)
+                di_minus_val = self._safe(adx_row, "di_minus", None)
+            except (TypeError, ValueError, KeyError, IndexError):
+                pass
+
         if adx_val > 0 and adx_val < config.MIN_ADX_FOR_SIGNAL:
             return None
 
@@ -406,6 +417,9 @@ class SignalEngine:
             "atr": round(float(atr), 6),
             "rsi": round(float(rsi_val), 1),
             "adx": round(float(adx_val), 1),
+            "di_plus": round(di_plus_val, 1) if di_plus_val is not None else None,
+            "di_minus": round(di_minus_val, 1) if di_minus_val is not None else None,
+            "entry_timeframe": {"scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"}[style],
             "rsi_direction": self._indicator_direction(data.get("15m" if style == "scalp" else "4h" if style == "swing" else "1h"), "rsi"),
             "adx_direction": self._indicator_direction(data.get("1h" if style == "scalp" else "4h"), "adx"),
             "bias_1d": bias_1d,
