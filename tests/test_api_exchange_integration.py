@@ -115,6 +115,88 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertTrue(trade["exchange_executions"]["bybit"]["add_orders"][0]["auto_dca"])
         self.assertTrue(trade["exchange_executions"]["bybit"]["add_orders"][0]["dca_batch_id"])
 
+    def test_manual_trailing_change_updates_exchange_and_persists_failed_venue_for_retry(self):
+        trade = {
+            "id": "trailing-update-test", "status": "OPEN", "symbol": "BTCUSDT",
+            "side": "LONG", "entry": 100.0, "current_price": 105.0,
+            "stop_loss": 95.0, "tp1": 110.0, "tp2": 120.0,
+            "callback_rate": 0.5, "trailing_pct": 0.5,
+            "exchange_mode": "demo",
+            "exchange_executions": {
+                "binance": {"status": "OPEN", "native_trailing": True,
+                            "native_trailing_callback_rate": 0.5,
+                            "native_trailing_requested_activation_price": 100.0,
+                            "native_trailing_amount": 1.0},
+                "bybit": {"status": "OPEN", "native_trailing": True,
+                          "native_trailing_callback_rate": 0.5,
+                          "native_trailing_requested_activation_price": 100.0},
+            },
+        }
+        api._trades = {trade["id"]: trade}
+        original = api.execution_manager.update_position_trailing
+        calls = []
+
+        def update(**kwargs):
+            calls.append(kwargs)
+            if kwargs["exchange_id"] == "bybit":
+                raise RuntimeError("temporary venue error")
+            return {
+                "native_trailing": True,
+                "native_trailing_callback_rate": kwargs["callback_rate"],
+                "native_trailing_requested_activation_price": kwargs["activation_price"],
+                "native_trailing_amount": 1.0,
+            }
+
+        api.execution_manager.update_position_trailing = update
+        try:
+            result = asyncio.run(api.update_trade(
+                trade["id"], api.TradeUpdate(callback_rate=0.8)))
+        finally:
+            api.execution_manager.update_position_trailing = original
+
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(trade["callback_rate"], 0.8)
+        self.assertEqual(trade["exchange_executions"]["binance"]["native_trailing_callback_rate"], 0.8)
+        self.assertIn("bybit", result.body.decode("utf-8"))
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(api._native_trailing_config_needs_update(
+            trade["exchange_executions"]["bybit"], "bybit", 0.8, 100.0, 1.0))
+
+    def test_activation_only_edit_updates_exchange_trailing_configuration(self):
+        trade = {
+            "id": "trailing-activation-test", "status": "OPEN", "symbol": "BTCUSDT",
+            "side": "LONG", "entry": 100.0, "current_price": 105.0,
+            "stop_loss": 95.0, "tp1": 110.0, "tp2": 120.0,
+            "callback_rate": 0.5, "trailing_pct": 0.5,
+            "exchange_mode": "demo",
+            "exchange_executions": {
+                "binance": {"status": "OPEN", "native_trailing": True,
+                            "native_trailing_callback_rate": 0.5,
+                            "native_trailing_requested_activation_price": 100.0,
+                            "native_trailing_amount": 1.0},
+            },
+        }
+        api._trades = {trade["id"]: trade}
+        original = api.execution_manager.update_position_trailing
+        calls = []
+        api.execution_manager.update_position_trailing = lambda **kwargs: (
+            calls.append(kwargs) or {
+                "native_trailing": True,
+                "native_trailing_callback_rate": kwargs["callback_rate"],
+                "native_trailing_requested_activation_price": kwargs["activation_price"],
+                "native_trailing_amount": 1.0,
+            }
+        )
+        try:
+            result = asyncio.run(api.update_trade(
+                trade["id"], api.TradeUpdate(trailing_activation_price=102.0)))
+        finally:
+            api.execution_manager.update_position_trailing = original
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["activation_price"], 102.0)
+        self.assertEqual(trade["trailing_activation_price"], 102.0)
+
     def test_all_exchange_rejections_include_venue_reason(self):
         api.execution_manager.execute_entry = lambda **kwargs: {
             "mode": "demo",
