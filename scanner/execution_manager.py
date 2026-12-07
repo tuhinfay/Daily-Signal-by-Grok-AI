@@ -665,7 +665,7 @@ def update_position_trailing(
         # If price has already crossed the requested activation, start tracking
         # immediately. Sending a stale activation can be rejected by Binance or
         # leave a Bybit trailing stop waiting for a price that has already passed.
-        activation_reached = (mark >= requested_activation if wanted == "LONG" else mark <= requested_activation)
+        activation_reached = mark > 0 and (mark >= requested_activation if wanted == "LONG" else mark <= requested_activation)
         effective_activation = 0.0 if activation_reached else requested_activation
         if exchange_id == "bybit":
             # Bybit trailingStop is a price distance, not a percentage.
