@@ -18,22 +18,9 @@ _STATUS_CACHE: Dict[str, Dict[str, Any]] = {}
 _STATUS_LOCK = threading.RLock()
 _CACHE_TTL = 20.0
 
-EXCHANGES = {
-    "bybit": {
-        "label": "Bybit",
-        "ccxt_id": "bybit",
-        "passphrase": False,
-        "demo_method": "demo",
-        "products": ["Spot", "USDT Perpetual"],
-    },
-    "binance": {
-        "label": "Binance",
-        "ccxt_id": "binanceusdm",
-        "passphrase": False,
-        "demo_method": "sandbox",
-        "products": ["USDT-M Futures"],
-    },
-}
+from scanner.exchange_adapters import exchange_configs, get_exchange_adapter
+
+EXCHANGES = exchange_configs()
 
 
 def _load_local_env() -> None:
@@ -130,7 +117,8 @@ def create_exchange(exchange_id: str, mode: str):
         raise RuntimeError("PASSPHRASE_NOT_CONFIGURED")
 
     import ccxt
-    class_name = EXCHANGES[exchange_id]["ccxt_id"]
+    adapter = get_exchange_adapter(exchange_id)
+    class_name = adapter.ccxt_id
     exchange_class = getattr(ccxt, class_name, None)
     if exchange_class is None:
         raise RuntimeError("INSTALLED_CCXT_MISSING_EXCHANGE_ADAPTER")
@@ -140,7 +128,7 @@ def create_exchange(exchange_id: str, mode: str):
         "enableRateLimit": True,
         "timeout": 10000,
         "options": {
-            "defaultType": "future" if exchange_id == "binance" else "swap",
+            "defaultType": "future" if adapter.ccxt_id == "binanceusdm" else "swap",
             "adjustForTimeDifference": True,
         },
     }
@@ -148,17 +136,19 @@ def create_exchange(exchange_id: str, mode: str):
 
     # Demo is deliberately explicit: never silently fall back to live or testnet.
     if mode == "demo":
-        if exchange_id == "bybit":
-            # Select Bybit Demo Trading (not the separate Testnet network).
+        if adapter.demo_mode == "demo_trading":
+            # Select the venue's demo environment, not a different testnet.
             enable_demo = getattr(client, "enable_demo_trading", None)
             if not callable(enable_demo):
                 raise RuntimeError("CCXT_UPDATE_REQUIRED_FOR_DEMO_TRADING")
             enable_demo(True)
-        else:
+        elif adapter.demo_mode == "sandbox":
             sandbox = getattr(client, "set_sandbox_mode", None)
             if not callable(sandbox):
                 raise RuntimeError("CCXT_SANDBOX_NOT_SUPPORTED")
             sandbox(True)
+        else:
+            raise RuntimeError("EXCHANGE_DEMO_MODE_UNSUPPORTED")
     return client
 
 
