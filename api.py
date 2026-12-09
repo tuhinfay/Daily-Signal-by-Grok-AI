@@ -4212,7 +4212,8 @@ async def update_trade(tid: str, body: TradeUpdate):
                 continue
             try:
                 if change_sl:
-                    execution.update(execution_manager.update_position_stop(
+                    execution.update(await asyncio.to_thread(
+                        execution_manager.update_position_stop,
                         execution=execution, exchange_id=exchange_id,
                         mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
                         side=side, stop_loss=new_sl))
@@ -4237,7 +4238,8 @@ async def update_trade(tid: str, body: TradeUpdate):
                 if execution.get("status") != "OPEN":
                     continue
                 try:
-                    execution.update(execution_manager.update_position_trailing(
+                    execution.update(await asyncio.to_thread(
+                        execution_manager.update_position_trailing,
                         execution=execution, exchange_id=exchange_id,
                         mode=t.get("exchange_mode") or _get_exchange_ui_state()["mode"],
                         side=side, callback_rate=trailing_rate,
