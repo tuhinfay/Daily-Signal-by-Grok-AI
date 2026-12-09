@@ -222,5 +222,72 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         )
 
 
+
+    def test_exchange_close_runs_venues_in_parallel(self):
+        from threading import Barrier
+        barrier = Barrier(2, timeout=3)
+        original_cancel = api._cancel_exchange_pending
+        original_reduce = api.execution_manager.execute_reduce
+        original_history = api.execution_manager.fetch_position_close_summary
+        api._cancel_exchange_pending = lambda trade: {"ok": True}
+        calls = []
+
+        def reduce(**kwargs):
+            calls.append(kwargs["exchange_id"])
+            barrier.wait()
+            return {"status": "CLOSED", "closed_amount": 1.0, "remaining_amount": 0.0,
+                    "estimated_realized_pnl": 1.0}
+
+        api.execution_manager.execute_reduce = reduce
+        api.execution_manager.fetch_position_close_summary = lambda **kwargs: {"available": False}
+        trade = {
+            "id": "parallel-close-test", "symbol": "BTCUSDT", "side": "LONG",
+            "exchange_mode": "demo",
+            "exchange_executions": {
+                "binance": {"status": "OPEN", "symbol": "BTC/USDT:USDT"},
+                "bybit": {"status": "OPEN", "symbol": "BTC/USDT:USDT"},
+            },
+        }
+        try:
+            result = api._execute_exchange_reduce(trade, fraction=1.0)
+        finally:
+            api._cancel_exchange_pending = original_cancel
+            api.execution_manager.execute_reduce = original_reduce
+            api.execution_manager.fetch_position_close_summary = original_history
+        self.assertTrue(result["ok"], result)
+        self.assertCountEqual(calls, ["binance", "bybit"])
+        self.assertEqual(trade["exchange_executions"]["binance"]["status"], "CLOSED")
+        self.assertEqual(trade["exchange_executions"]["bybit"]["status"], "CLOSED")
+
+    def test_manual_exchange_close_is_offloaded_from_event_loop(self):
+        import threading
+        import asyncio
+        trade = {
+            "id": "threaded-close-test", "symbol": "BTCUSDT", "side": "LONG",
+            "status": "OPEN", "entry": 100.0, "current_price": 101.0,
+            "exchange_executions": {"binance": {"status": "OPEN"}},
+        }
+        api._trades = {trade["id"]: trade}
+        caller_thread = threading.get_ident()
+        execution_threads = []
+        original_reduce = api._execute_exchange_reduce
+
+        def reduce(target, fraction=1.0):
+            execution_threads.append(threading.get_ident())
+            target["exchange_executions"]["binance"].update({
+                "status": "CLOSED", "net_realized_pnl": 1.0,
+                "actual_closed_amount": 1.0, "actual_close_price": 101.0,
+            })
+            return {"ok": True, "failures": {}, "remaining": 0}
+
+        api._execute_exchange_reduce = reduce
+        try:
+            result = asyncio.run(api.close_trade(trade["id"]))
+        finally:
+            api._execute_exchange_reduce = original_reduce
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(execution_threads), 1)
+        self.assertNotEqual(execution_threads[0], caller_thread)
+
 if __name__ == "__main__":
     unittest.main()
