@@ -11,7 +11,6 @@ import threading
 import time
 from typing import Any, Dict
 
-import ccxt
 import httpx
 
 _EXCHANGE_IDS = ("binanceusdm", "bybit", "okx", "gateio", "mexc", "kucoinfutures", "hyperliquid")
@@ -45,13 +44,12 @@ def _client(exchange_id: str):
     with _lock:
         if exchange_id in _clients:
             return _clients[exchange_id]
-        cls = getattr(ccxt, exchange_id, None)
-        if cls is None:
+        from scanner.market_data_adapters import create_public_market_data_client
+        try:
+            instance = create_public_market_data_client(exchange_id)
+        except Exception as exc:
+            print(f"[multi-market] public adapter unavailable for {exchange_id}: {str(exc)[:140]}")
             return None
-        options = {"defaultType": "swap"}
-        if exchange_id == "binanceusdm":
-            options["defaultType"] = "future"
-        instance = cls({"enableRateLimit": True, "timeout": _TIMEOUT_MS, "options": options})
         _clients[exchange_id] = instance
         return instance
 
