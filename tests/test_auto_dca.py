@@ -96,11 +96,11 @@ class AutoDcaTriggerPlanTests(unittest.TestCase):
         self.assertEqual(label, "SL_TRAILING")
         self.assertTrue(trailed)
 
-    def test_trailing_tp1_keeps_tp_label_with_trailing_suffix(self):
+    def test_tp1_target_is_not_mislabeled_as_trailing_exit(self):
         label, trailed = api._classify_trailing_exit_hit(
             "TP1", "SHORT", 100.0, 105.0, 98.0, True, False, False)
-        self.assertEqual(label, "TP1_TRAILING")
-        self.assertTrue(trailed)
+        self.assertEqual(label, "TP1")
+        self.assertFalse(trailed)
 
     def test_regular_sl_is_not_mislabeled_as_trailing(self):
         label, trailed = api._classify_trailing_exit_hit(
