@@ -203,5 +203,39 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
         self.assertIn("minimum order value about 40.0000 USDT", runtime["market_skips"][-1]["reason"])
 
 
+    def test_trailing_label_requires_a_real_stop_move(self):
+        label, trailing = api._classify_trailing_exit_hit(
+            "SL", "LONG", 100.0, 95.0, 95.0,
+            trailing_active=True, smart_trailing_active=False, tp1_filled=True,
+        )
+        self.assertEqual(label, "SL")
+        self.assertFalse(trailing)
+
+    def test_profitable_moved_stop_is_trailing_exit(self):
+        label, trailing = api._classify_trailing_exit_hit(
+            "SL", "LONG", 100.0, 95.0, 102.0,
+            trailing_active=True, smart_trailing_active=False, tp1_filled=False,
+        )
+        self.assertEqual(label, "TP_TRAILING")
+        self.assertTrue(trailing)
+
+    def test_tp1_and_tp2_are_never_labeled_as_trailing_exits(self):
+        for trigger in ("TP1", "TP2"):
+            label, trailing = api._classify_trailing_exit_hit(
+                trigger, "LONG", 100.0, 95.0, 102.0,
+                trailing_active=True, smart_trailing_active=True, tp1_filled=True,
+            )
+            self.assertEqual(label, trigger)
+            self.assertFalse(trailing)
+
+    def test_short_profitable_moved_stop_is_trailing_exit(self):
+        label, trailing = api._classify_trailing_exit_hit(
+            "SL", "SHORT", 100.0, 105.0, 98.0,
+            trailing_active=True, smart_trailing_active=False, tp1_filled=True,
+        )
+        self.assertEqual(label, "TP_TRAILING")
+        self.assertTrue(trailing)
+
+
 if __name__ == "__main__":
     unittest.main()
