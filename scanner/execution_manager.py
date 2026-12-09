@@ -193,11 +193,8 @@ def _fetch_order(client: Any, order_id: str, symbol: str) -> dict:
 
 
 def _position_params(exchange_id: str, side: str, margin_mode: str) -> dict:
-    if exchange_id == "bybit":
-        return {"positionIdx": 1 if side == "LONG" else 2}
-    if exchange_id == "binance":
-        return {"positionSide": side}
-    return {}
+    from scanner.exchange_adapters import get_exchange_adapter
+    return get_exchange_adapter(exchange_id).position_params(side)
 
 
 def execute_entry(
@@ -302,7 +299,8 @@ def execute_entry(
                 # Bybit returns retCode 110043 when the requested leverage is
                 # already configured. Treat only this exact no-op as success.
                 message = str(exc).lower()
-                already_set = exchange_id == "bybit" and "110043" in message and "leverage not modified" in message
+                from scanner.exchange_adapters import get_exchange_adapter
+                already_set = get_exchange_adapter(exchange_id).leverage_already_set(exc)
                 if not already_set:
                     raise
             params = _position_params(exchange_id, side, margin_mode)
@@ -534,7 +532,8 @@ def execute_reduce(
         if amount <= 0:
             raise RuntimeError("CLOSE_AMOUNT_ROUNDED_TO_ZERO")
         params = _position_params(exchange_id, wanted, "CROSS")
-        if exchange_id == "bybit":
+        from scanner.exchange_adapters import get_exchange_adapter
+        if get_exchange_adapter(exchange_id).reduce_only_required:
             params["reduceOnly"] = True
         # Binance hedge mode rejects reduceOnly; positionSide makes this close-side unambiguous.
         order = client.create_order(market_symbol, "market", "sell" if wanted == "LONG" else "buy", amount, None, params)
@@ -600,7 +599,9 @@ def update_position_stop(
         position = next((p for p in positions or [] if str(p.get("symbol")) == market_symbol and str(p.get("side") or "").upper() == wanted and float(p.get("contracts") or 0) > 0), None)
         if not position:
             raise RuntimeError("EXCHANGE_POSITION_NOT_FOUND")
-        if exchange_id == "bybit":
+        from scanner.exchange_adapters import get_exchange_adapter
+        adapter = get_exchange_adapter(exchange_id)
+        if adapter.native_stop_mode == "position":
             method = getattr(client, "private_post_v5_position_trading_stop", None) or getattr(client, "privatePostV5PositionTradingStop", None)
             if not callable(method):
                 raise RuntimeError("BYBIT_POSITION_STOP_ENDPOINT_UNAVAILABLE")
@@ -667,7 +668,9 @@ def update_position_trailing(
         # leave a Bybit trailing stop waiting for a price that has already passed.
         activation_reached = mark > 0 and (mark >= requested_activation if wanted == "LONG" else mark <= requested_activation)
         effective_activation = 0.0 if activation_reached else requested_activation
-        if exchange_id == "bybit":
+        from scanner.exchange_adapters import get_exchange_adapter
+        adapter = get_exchange_adapter(exchange_id)
+        if adapter.native_trailing_mode == "bybit_position":
             # Bybit trailingStop is a price distance, not a percentage.
             distance = mark * rate / 100.0
             params = {
@@ -690,7 +693,7 @@ def update_position_trailing(
                     "native_trailing_requested_activation_price": requested_activation,
                     "native_trailing_amount": None, "native_trailing_distance": distance,
                     "native_trailing_order_id": None, "native_trailing_updated_at": _now()}
-        if exchange_id == "binance":
+        if adapter.native_trailing_mode == "binance_order":
             amount = float(client.amount_to_precision(market_symbol, float(position.get("contracts") or 0)))
             if amount <= 0:
                 raise RuntimeError("TRAILING_AMOUNT_ROUNDED_TO_ZERO")
