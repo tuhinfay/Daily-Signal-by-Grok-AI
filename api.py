@@ -2515,22 +2515,16 @@ def _classify_trailing_exit_hit(trigger: Optional[str], side: str, entry: float,
                                trailing_active: bool, smart_trailing_active: bool,
                                tp1_filled: bool) -> tuple[Optional[str], bool]:
     """Label exits caused by a moved trailing/profit-lock stop without guessing."""
-    if not trigger:
+    # TP1/TP2 are target fills, never trailing-stop exits. Only classify an SL
+    # as trailing when the actual stop price moved from its original level.
+    if trigger != "SL" or initial_stop <= 0 or current_stop <= 0:
         return trigger, False
-    moved = False
-    if initial_stop > 0 and current_stop > 0:
-        tolerance = max(1e-12, initial_stop * 1e-9)
-        moved = (current_stop > initial_stop + tolerance) if side == "LONG" else (current_stop < initial_stop - tolerance)
-    else:
-        moved = bool(trailing_active or smart_trailing_active or tp1_filled)
+    tolerance = max(1e-12, initial_stop * 1e-9)
+    moved = (current_stop > initial_stop + tolerance) if side == "LONG" else (current_stop < initial_stop - tolerance)
     if not moved:
         return trigger, False
-    if trigger == "SL":
-        profitable_stop = current_stop > entry if side == "LONG" else current_stop < entry
-        return ("TP_TRAILING" if profitable_stop else "SL_TRAILING"), True
-    if trigger in ("TP1", "TP2"):
-        return trigger + "_TRAILING", True
-    return trigger, False
+    profitable_stop = current_stop > entry if side == "LONG" else current_stop < entry
+    return ("TP_TRAILING" if profitable_stop else "SL_TRAILING"), True
 
 
 def _apply_trade_price(symbol: str, price: float) -> bool:
@@ -2673,7 +2667,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                             except Exception as exc:
                                 t["dca_protection_error"] = str(exc)[:220]
                     print(f"[trade-dca] {t.get('symbol')} add {adds+1} @ {price}")
-        if t.get("tp1_filled") and t.get("exchange_executions") and not t.get("tp1_exchange_stop_verified"):
+        if t.get("tp1_filled") and t.get("profit_lock_enabled") and t.get("exchange_executions") and not t.get("tp1_exchange_stop_verified"):
             last_lock_attempt = t.get("tp1_profit_lock_last_attempt")
             retry_lock = True
             if last_lock_attempt:
@@ -2816,22 +2810,24 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 changed = True
                 continue
             t["hit"] = hit_label
-            t["tp1_profit_lock_price"] = _tp1_profit_lock_price(entry, side, market_price=price)
-            fee_safe_target = _tp1_profit_lock_price(entry, side)
-            t["tp1_fee_buffer_met"] = (t["tp1_profit_lock_price"] >= fee_safe_target if side == "LONG" else t["tp1_profit_lock_price"] <= fee_safe_target)
-            t["stop_loss"] = t["tp1_profit_lock_price"]
-            t["tp1_profit_lock_last_attempt"] = datetime.now(timezone.utc).isoformat()
-            if t.get("exchange_executions"):
-                lock_result = _apply_tp1_exchange_profit_lock(t)
-                if not lock_result.get("ok"):
-                    t["exchange_exit_error"] = "TP1 filled, but exchange profit-lock stop needs verification: " + str(lock_result.get("failures") or {})
-            t["callback_rate"] = max(0.1, min(float(t.get("callback_rate") or t.get("trailing_pct") or 0.3), 5.0))
-            t["trailing_pct"] = t["callback_rate"]
-            t["profit_lock_enabled"] = True
-            t["trailing_activation_price"] = price
-            t["trailing_active"] = True
-            t["peak_price"] = price
-            t["trough_price"] = price
+            # TP1 partial close is independent from optional profit-lock trailing.
+            # Never enable or install a trailing stop when the trade setting is OFF.
+            if t.get("profit_lock_enabled"):
+                t["tp1_profit_lock_price"] = _tp1_profit_lock_price(entry, side, market_price=price)
+                fee_safe_target = _tp1_profit_lock_price(entry, side)
+                t["tp1_fee_buffer_met"] = (t["tp1_profit_lock_price"] >= fee_safe_target if side == "LONG" else t["tp1_profit_lock_price"] <= fee_safe_target)
+                t["stop_loss"] = t["tp1_profit_lock_price"]
+                t["tp1_profit_lock_last_attempt"] = datetime.now(timezone.utc).isoformat()
+                if t.get("exchange_executions"):
+                    lock_result = _apply_tp1_exchange_profit_lock(t)
+                    if not lock_result.get("ok"):
+                        t["exchange_exit_error"] = "TP1 filled, but exchange profit-lock stop needs verification: " + str(lock_result.get("failures") or {})
+                t["callback_rate"] = max(0.1, min(float(t.get("callback_rate") or t.get("trailing_pct") or 0.3), 5.0))
+                t["trailing_pct"] = t["callback_rate"]
+                t["trailing_activation_price"] = price
+                t["trailing_active"] = True
+                t["peak_price"] = price
+                t["trough_price"] = price
             pnl = (price - entry) * remaining_qty if side == "LONG" else (entry - price) * remaining_qty
             t["unrealized_pnl"] = round(pnl, 4)
         elif trigger == "TP2":
@@ -2856,8 +2852,8 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             t["notional"] = round(entry * remaining_qty, 2)
             t["tp2_filled"] = True
             t["hit"] = hit_label
-            if t.get("exchange_executions"):
-                _apply_tp1_exchange_profit_lock(t)  # resize the protective stop to the remaining runner
+            if t.get("exchange_executions") and t.get("profit_lock_enabled"):
+                _apply_tp1_exchange_profit_lock(t)  # resize the optional profit-lock stop to the remaining runner
             if t.get("exchange_executions") and t.get("trailing_active"):
                 for exchange_id, execution in (t.get("exchange_executions") or {}).items():
                     if execution.get("status") != "OPEN": continue
