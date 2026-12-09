@@ -381,52 +381,55 @@ def _execute_exchange_reduce(trade, fraction=1.0):
     active = [key for key, row in executions.items() if row.get("status") == "OPEN"]
     if not active:
         return {"ok": False, "error": "No active exchange orders or positions"}
-    failures = {}
-    for exchange_id in active:
+    def _reduce_one(exchange_id):
         row = executions[exchange_id]
         try:
-            if row.get("status") == "PENDING":
-                result = execution_manager.cancel_entry_order(
-                    exchange_id=exchange_id, mode=mode, symbol=trade["symbol"], order_id=row["order_id"])
-                row.update(result)
-            else:
-                result = execution_manager.execute_reduce(
-                    execution=row, exchange_id=exchange_id, mode=mode,
-                    side=trade["side"], fraction=fraction)
-                previous_estimate = float(row.get("estimated_realized_pnl") or 0)
-                row.update(result)
-                if "stale_protection_orders" in result:
-                    row["stale_protection_order_ids"] = list(result.get("stale_protection_orders") or [])
-                if result.get("estimated_realized_pnl") is not None:
-                    row["estimated_realized_pnl"] = round(previous_estimate + float(result["estimated_realized_pnl"]), 8)
-                if result.get("status") == "CLOSED":
-                    row["status"] = "CLOSED"
-                    try:
-                        close_summary = execution_manager.fetch_position_close_summary(
-                            execution=row, exchange_id=exchange_id, mode=mode,
-                            side=trade["side"], entry_price=row.get("actual_entry_price") or row.get("average_price"))
-                        if close_summary.get("available"):
-                            row.update({
-                                "actual_close_price": close_summary.get("close_price"),
-                                "actual_closed_amount": close_summary.get("closed_amount"),
-                                "gross_realized_pnl": close_summary.get("gross_realized_pnl"),
-                                "trading_fees": close_summary.get("trading_fees"),
-                                "funding_pnl": close_summary.get("funding_pnl"),
-                                "net_realized_pnl": close_summary.get("net_realized_pnl"),
-                                "accounting_status": close_summary.get("accounting_status"),
-                                "close_history_pending": close_summary.get("net_realized_pnl") is None,
-                            })
-                        else:
-                            row["close_history_pending"] = True
-                    except Exception as history_exc:
+            result = execution_manager.execute_reduce(
+                execution=row, exchange_id=exchange_id, mode=mode,
+                side=trade["side"], fraction=fraction)
+            previous_estimate = float(row.get("estimated_realized_pnl") or 0)
+            row.update(result)
+            if "stale_protection_orders" in result:
+                row["stale_protection_order_ids"] = list(result.get("stale_protection_orders") or [])
+            if result.get("estimated_realized_pnl") is not None:
+                row["estimated_realized_pnl"] = round(previous_estimate + float(result["estimated_realized_pnl"]), 8)
+            if result.get("status") == "CLOSED":
+                row["status"] = "CLOSED"
+                try:
+                    close_summary = execution_manager.fetch_position_close_summary(
+                        execution=row, exchange_id=exchange_id, mode=mode,
+                        side=trade["side"], entry_price=row.get("actual_entry_price") or row.get("average_price"))
+                    if close_summary.get("available"):
+                        row.update({
+                            "actual_close_price": close_summary.get("close_price"),
+                            "actual_closed_amount": close_summary.get("closed_amount"),
+                            "gross_realized_pnl": close_summary.get("gross_realized_pnl"),
+                            "trading_fees": close_summary.get("trading_fees"),
+                            "funding_pnl": close_summary.get("funding_pnl"),
+                            "net_realized_pnl": close_summary.get("net_realized_pnl"),
+                            "accounting_status": close_summary.get("accounting_status"),
+                            "close_history_pending": close_summary.get("net_realized_pnl") is None,
+                        })
+                    else:
                         row["close_history_pending"] = True
-                        row["close_history_error"] = str(history_exc)[:180]
-                else:
-                    row["status"] = "OPEN"
-                    row["amount"] = result.get("remaining_amount")
+                except Exception as history_exc:
+                    row["close_history_pending"] = True
+                    row["close_history_error"] = str(history_exc)[:180]
+            else:
+                row["status"] = "OPEN"
+                row["amount"] = result.get("remaining_amount")
         except Exception as exc:
             row["close_error"] = str(exc)[:240]
-            failures[exchange_id] = row["close_error"]
+            return exchange_id, row["close_error"]
+        return exchange_id, None
+
+    # Each venue has an independent position and API client. Close them in
+    # parallel so the slowest exchange, not the sum of all exchange latencies,
+    # determines the market-order submission time.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(len(active), 4), thread_name_prefix="exchange-close") as pool:
+        outcomes = list(pool.map(_reduce_one, active))
+    failures = {exchange_id: error for exchange_id, error in outcomes if error}
     trade["estimated_exchange_realized_pnl"] = round(sum(float(x.get("estimated_realized_pnl") or 0) for x in executions.values()), 8)
     trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
     remaining = [x for x in executions.values() if x.get("status") in ("OPEN", "PENDING")]
