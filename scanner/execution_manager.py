@@ -906,7 +906,8 @@ def update_position_take_profit(
         amount = float(client.amount_to_precision(market_symbol, float(position.get("contracts") or 0)))
         params = _position_params(exchange_id, wanted, "CROSS")
         params["takeProfitPrice"] = client.price_to_precision(market_symbol, float(take_profit))
-        if exchange_id == "bybit":
+        from scanner.exchange_adapters import get_exchange_adapter
+        if get_exchange_adapter(exchange_id).reduce_only_required:
             params["reduceOnly"] = True
         previous_id = execution.get("take_profit_order_id")
         order = client.create_order(market_symbol, "market", "sell" if wanted == "LONG" else "buy", amount, None, params)
