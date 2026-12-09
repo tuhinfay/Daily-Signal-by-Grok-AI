@@ -8,7 +8,7 @@ from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
 from pydantic import BaseModel, Field
 import pandas as pd
-import uvicorn, os, json, traceback, uuid, threading, time as time_mod, secrets
+import uvicorn, os, json, traceback, uuid, threading, time as time_mod, secrets, asyncio
 
 from scanner.binance_client import BinanceClient
 from scanner.liquidation_feed import start_liquidation_feed, get_liquidation_summary
@@ -4130,10 +4130,16 @@ async def dca_trade(tid: str, body: DcaBody):
 
     old_qty = float(t.get("qty") or 0)
     if t.get("exchange_executions"):
-        import asyncio
+        if t.get("exchange_action_in_progress"):
+            return JSONResponse({"ok": False, "error": "Another exchange action is already running for this trade"}, status_code=409)
+        # Reserve the trade before yielding so simultaneous Add/Close requests
+        # cannot submit overlapping orders for the same exchange position.
+        t["exchange_action_in_progress"] = "DCA"
         add_notional = add_qty * float(price)
-        # DCA uses a lean market-order path and runs off the event loop.
-        execution_result = await asyncio.to_thread(_execute_exchange_add, t, add_notional, price)
+        try:
+            execution_result = await asyncio.to_thread(_execute_exchange_add, t, add_notional, price)
+        finally:
+            t.pop("exchange_action_in_progress", None)
         db.save_trade(t)
         if not execution_result.get("ok"):
             return JSONResponse({"ok": False, "error": execution_result.get("error"),
@@ -4305,7 +4311,19 @@ async def close_trade(tid: str):
     if t.get("status") != "OPEN":
         return {"ok": True, "trade": t}
     if t.get("exchange_executions"):
-        execution_result = _execute_exchange_reduce(t, fraction=1.0)
+        if t.get("exchange_action_in_progress"):
+            return JSONResponse({"ok": False, "error": "Another exchange action is already running for this trade"}, status_code=409)
+        # Reserve before the first await. Duplicate taps/retries must not send
+        # a second market-close order while the first exchange request is pending.
+        t["exchange_action_in_progress"] = "CLOSE"
+        try:
+            execution_result = await asyncio.to_thread(_execute_exchange_reduce, t, 1.0)
+        except Exception as exc:
+            t.pop("exchange_action_in_progress", None)
+            db.save_trade(t)
+            return JSONResponse({"ok": False, "error": f"Exchange close failed: {str(exc)[:180]}",
+                                 "trade": t}, status_code=502)
+        t.pop("exchange_action_in_progress", None)
         db.save_trade(t)
         if not execution_result.get("ok"):
             return JSONResponse({"ok": False, "error": "One or more exchange positions could not be closed; trade remains partially open",
