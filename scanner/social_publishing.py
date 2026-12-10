@@ -691,7 +691,16 @@ def _event_worker() -> None:
     while True:
         event_type, payload = _EVENT_QUEUE.get()
         try:
-            publish_auto_event(event_type, payload)
+            results = publish_auto_event(event_type, payload)
+            symbol = str(payload.get("symbol") or "unknown")
+            if not results:
+                print(f"[social-publishing] auto {event_type} {symbol}: no post (check signal eligibility, platform toggles, time window, dedupe and limits)")
+            else:
+                for platform, status in results.items():
+                    if status == "POSTED":
+                        print(f"[social-publishing] auto {event_type} {symbol} {platform}: POSTED")
+                    else:
+                        print(f"[social-publishing] auto {event_type} {symbol} {platform}: {status}")
         except Exception as exc:
             print("[social-publishing] background event failed:", safe_error(exc))
         finally:
