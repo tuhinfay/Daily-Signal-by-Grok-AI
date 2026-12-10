@@ -1407,8 +1407,9 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
                 return False
             try:
                 candle_at = frame.index[-1]
-                cache_key = (key, tf)
-                ws_fresh = (time_mod.monotonic() - _trade_indicator_ws_last_at.get(cache_key, 0.0)) < 15.0
+                cache_key = (key, tf, id(position))
+                ws_key = (key, tf)
+                ws_fresh = (time_mod.monotonic() - _trade_indicator_ws_last_at.get(ws_key, 0.0)) < 15.0
                 if ws_fresh or _trade_indicator_rest_candle_at.get(cache_key) == candle_at:
                     return False
                 _trade_indicator_rest_candle_at[cache_key] = candle_at
