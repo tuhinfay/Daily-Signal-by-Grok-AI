@@ -1875,8 +1875,8 @@ def _auto_trade_result_payload(result):
     return {"ok": False, "error": f"Trade creation returned an unreadable response ({status_code or type(result).__name__})"}, status_code
 
 
-def _auto_dca_trigger_plan(position: Dict[str, Any], mark: float, cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Return a validated DCA trigger plan for one position, independent of its coin."""
+def _traditional_dca_trigger_plan(position: Dict[str, Any], mark: float, cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Original percentage-gap DCA trigger; references remain backward compatible."""
     try:
         mark = float(mark or 0)
         entry = float(position.get("entry") or 0)
@@ -1889,22 +1889,24 @@ def _auto_dca_trigger_plan(position: Dict[str, Any], mark: float, cfg: Dict[str,
         if adds >= max_adds or position.get("auto_dca_pending"):
             return None
         history = position.get("dca_history") or []
-        ref_mode = str(cfg.get("dca_reference_mode") or "original").lower()
+        ref_mode = str(cfg.get("dca_reference_mode") or position.get("dca_reference_mode") or "original").lower()
         if ref_mode not in ("original", "average", "last"):
             ref_mode = "original"
-        original = float(position.get("original_entry") or (history[0].get("price") if history else entry) or entry)
+        original = float(position.get("original_entry") or position.get("dca_reference_entry") or
+                         (history[0].get("price") if history else entry) or entry)
         step = max(1, int(position.get("dca_next_step") or (adds + 1)))
         if ref_mode == "original":
             anchor, threshold = original, gap * step
         elif ref_mode == "average":
             anchor, threshold = entry, gap
         else:
-            anchor = float(history[-1].get("price") or entry) if history else entry
+            anchor = float(position.get("previous_dca_fill") or
+                           (history[-1].get("price") if history else entry) or entry)
             threshold = gap
         if anchor <= 0:
             return None
         triggered = mark <= anchor * (1 - threshold) if side == "LONG" else mark >= anchor * (1 + threshold)
-        if bool(cfg.get("dca_smart_catchup", True)) and ref_mode != "original" and position.get("dca_wait_rearm"):
+        if bool(cfg.get("dca_smart_catchup", position.get("dca_smart_catchup", True))) and ref_mode != "original" and position.get("dca_wait_rearm"):
             recovered = mark >= anchor * (1 - threshold) if side == "LONG" else mark <= anchor * (1 + threshold)
             if recovered:
                 position["dca_wait_rearm"] = False
@@ -1912,14 +1914,140 @@ def _auto_dca_trigger_plan(position: Dict[str, Any], mark: float, cfg: Dict[str,
         adverse_pct = ((original - mark) / original * 100.0) if side == "LONG" else ((mark - original) / original * 100.0)
         range_min = max(0.0, float(cfg.get("dca_range_min_pct") or 0))
         range_max = max(0.0, float(cfg.get("dca_range_max_pct") or 0))
-        if not triggered or adverse_pct < range_min or (range_max and adverse_pct > range_max):
+        lower, upper = float(position.get("dca_lower_price") or 0), float(position.get("dca_upper_price") or 0)
+        in_range = (not lower or mark >= lower) and (not upper or mark <= upper)
+        if not triggered or adverse_pct < range_min or (range_max and adverse_pct > range_max) or not in_range:
             return None
         return {"step": step, "adds": adds, "original": original, "ref_mode": ref_mode,
-                "anchor": anchor, "adverse_pct": adverse_pct, "gap": gap}
+                "anchor": anchor, "adverse_pct": adverse_pct, "gap": gap,
+                "trigger_mode": "TRADITIONAL", "reason": f"Fixed {gap * 100:.2f}% gap from {ref_mode} reference"}
     except (TypeError, ValueError, OverflowError, IndexError, AttributeError):
         return None
 
 
+def _dca_swing_zone(frame, side, mark, timeframe):
+    """Find the nearest confirmed swing support/resistance from completed candles."""
+    if frame is None or len(frame) < 35:
+        return None
+    try:
+        data = frame.copy().sort_index()
+        # Exclude the currently-forming candle; pivot points use only completed bars.
+        if len(data) > 35:
+            data = data.iloc[:-1]
+        highs = pd.to_numeric(data["high"], errors="coerce")
+        lows = pd.to_numeric(data["low"], errors="coerce")
+        closes = pd.to_numeric(data["close"], errors="coerce")
+        volumes = pd.to_numeric(data["volume"], errors="coerce") if "volume" in data else pd.Series(0.0, index=data.index)
+        previous_close = closes.shift(1)
+        true_range = pd.concat([(highs - lows), (highs - previous_close).abs(),
+                                (lows - previous_close).abs()], axis=1).max(axis=1)
+        atr_series = true_range.rolling(14).mean()
+        atr = float(atr_series.iloc[-1])
+        if not (atr > 0 and mark > 0):
+            return None
+        start = max(2, len(data) - 55)
+        pivots = []
+        for i in range(start, len(data) - 2):
+            lo_window = float(lows.iloc[i-2:i+3].min())
+            hi_window = float(highs.iloc[i-2:i+3].max())
+            if side == "LONG":
+                value = float(lows.iloc[i])
+                if value <= lo_window and value < mark:
+                    pivots.append(value)
+            else:
+                value = float(highs.iloc[i])
+                if value >= hi_window and value > mark:
+                    pivots.append(value)
+        if not pivots:
+            return None
+        center = max(pivots) if side == "LONG" else min(pivots)
+        half_width = max(atr * 0.22, mark * 0.0005)
+        delta = closes.diff()
+        gains = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
+        losses = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+        rs = gains / losses.replace(0, float("nan"))
+        rsi = 100 - (100 / (1 + rs))
+        last_rsi = float(rsi.iloc[-1]) if pd.notna(rsi.iloc[-1]) else 50.0
+        prev_rsi = float(rsi.iloc[-2]) if len(rsi) > 1 and pd.notna(rsi.iloc[-2]) else last_rsi
+        vol_avg = float(volumes.iloc[-21:-1].mean()) if len(volumes) > 21 else 0.0
+        vol_last = float(volumes.iloc[-1] or 0)
+        return {
+            "timeframe": timeframe, "center": center,
+            "lower": center - half_width, "upper": center + half_width,
+            "atr": atr, "last_open": float(data["open"].iloc[-1]),
+            "last_close": float(closes.iloc[-1]), "last_high": float(highs.iloc[-1]),
+            "last_low": float(lows.iloc[-1]), "rsi": last_rsi, "previous_rsi": prev_rsi,
+            "volume_ratio": (vol_last / vol_avg) if vol_avg > 0 else 0.0,
+        }
+    except (TypeError, ValueError, KeyError, IndexError, OverflowError):
+        return None
+
+
+def _hybrid_smart_dca_plan(position, mark, cfg):
+    """1H+4H confluence, ATR-sized zones and live confirmation; fallback only if data is absent."""
+    key = _market_symbol_key(position.get("symbol"))
+    frames = _trade_indicator_frames.get(key) or {}
+    side = str(position.get("side") or "").upper()
+    zone_1h = _dca_swing_zone(frames.get("1h"), side, float(mark or 0), "1H")
+    zone_4h = _dca_swing_zone(frames.get("4h"), side, float(mark or 0), "4H")
+    if not zone_1h or not zone_4h:
+        return {"fallback": True, "reason": "1H/4H zone history unavailable; Fixed % fallback"}
+    tolerance = max(zone_1h["atr"], zone_4h["atr"]) * 1.5
+    if abs(zone_1h["center"] - zone_4h["center"]) > tolerance:
+        return {"wait": True, "reason": "1H and 4H zones are not aligned"}
+    center = zone_4h["center"] * 0.6 + zone_1h["center"] * 0.4
+    half_width = max((zone_1h["upper"] - zone_1h["lower"]) / 2,
+                     (zone_4h["upper"] - zone_4h["lower"]) / 2)
+    lower, upper = center - half_width, center + half_width
+    mark = float(mark or 0)
+    if side == "LONG":
+        invalidated = zone_1h["last_close"] < lower - zone_1h["atr"] * 0.5
+        touched = zone_1h["last_low"] <= upper and lower - zone_1h["atr"] * 0.25 <= mark <= upper + zone_1h["atr"] * 0.35
+        candle_ok = zone_1h["last_close"] > zone_1h["last_open"] and zone_1h["last_close"] >= center
+        rsi_ok = zone_1h["rsi"] >= zone_1h["previous_rsi"] and zone_1h["rsi"] >= 35
+    else:
+        invalidated = zone_1h["last_close"] > upper + zone_1h["atr"] * 0.5
+        touched = zone_1h["last_high"] >= lower and lower - zone_1h["atr"] * 0.35 <= mark <= upper + zone_1h["atr"] * 0.25
+        candle_ok = zone_1h["last_close"] < zone_1h["last_open"] and zone_1h["last_close"] <= center
+        rsi_ok = zone_1h["rsi"] <= zone_1h["previous_rsi"] and zone_1h["rsi"] <= 65
+    if invalidated:
+        return {"wait": True, "reason": "Smart DCA zone invalidated"}
+    volume_ok = zone_1h["volume_ratio"] >= 0.8
+    score = int(candle_ok) + int(rsi_ok) + int(volume_ok)
+    required = max(1, min(int(cfg.get("dca_confirmation_score") or 2), 3))
+    if not touched or score < required:
+        return {"wait": True, "reason": f"Waiting for zone confirmation ({score}/{required})"}
+    adds = int(position.get("dca_count") or 0)
+    max_adds = max(1, min(int(cfg.get("dca_max_orders") or 2), 100))
+    if adds >= max_adds or position.get("auto_dca_pending"):
+        return None
+    original = float(position.get("original_entry") or position.get("dca_reference_entry") or position.get("entry") or 0)
+    return {
+        "triggered": True, "step": max(1, int(position.get("dca_next_step") or adds + 1)),
+        "adds": adds, "original": original, "ref_mode": str(cfg.get("dca_reference_mode") or "original"),
+        "anchor": center, "adverse_pct": abs(original - mark) / original * 100 if original > 0 else 0,
+        "gap": max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0,
+        "trigger_mode": "HYBRID_SMART", "reason": f"1H+4H zone + ATR + confirmation {score}/3",
+        "zone": {"lower": lower, "upper": upper, "center": center, "timeframes": ["1h", "4h"],
+                 "atr_1h": zone_1h["atr"], "atr_4h": zone_4h["atr"], "confirmation_score": score},
+    }
+
+
+def _auto_dca_trigger_plan(position: Dict[str, Any], mark: float, cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Select Hybrid Smart or the original percentage-gap engine for a position."""
+    mode = str(cfg.get("dca_mode") or position.get("dca_mode") or "traditional").lower()
+    if mode == "hybrid":
+        smart = _hybrid_smart_dca_plan(position, mark, cfg)
+        if smart and smart.get("triggered"):
+            return smart
+        if not smart or not smart.get("fallback"):
+            return None
+        fallback = _traditional_dca_trigger_plan(position, mark, cfg)
+        if fallback:
+            fallback["trigger_mode"] = "HYBRID_FALLBACK"
+            fallback["reason"] = smart.get("reason") or "Smart zone data unavailable; Fixed % fallback"
+        return fallback
+    return _traditional_dca_trigger_plan(position, mark, cfg)
 def _store_auto_trade_runtime(runtime):
     global _auto_trade_runtime
     payload = dict(runtime)
