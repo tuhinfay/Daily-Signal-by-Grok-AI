@@ -1187,6 +1187,7 @@ _daily_market_context_cache: Dict[str, Dict[str, Any]] = {}
 _trade_indicator_refresh_at: Dict[str, float] = {}
 _trade_indicator_frames: Dict[str, Dict[str, Any]] = {}
 _trade_indicator_ws_calc_at: Dict[tuple, float] = {}
+_trade_indicator_ws_last_at: Dict[str, float] = {}
 _open_trade_rotation = 0
 _movers_advanced_cache: Dict[str, Any] = {"data": {}, "updated_at": 0.0, "updated_by_symbol": {}, "symbols": 0, "errors": 0, "retry_after": 0.0}
 _movers_advanced_lock = threading.Lock()
@@ -1390,32 +1391,35 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             market_snapshot.update(sr_levels)
             position["market_structure"] = market_snapshot
             _market_structure_cache[key] = market_snapshot
-        adx_frame = frames.get("1h" if style == "scalp" else "4h")
-        rsi_frame = frames.get("15m" if style == "scalp" else "4h" if style == "swing" else "1h")
-        adx_value = _indicator_value(adx_frame, "adx")
-        di_plus_value = _indicator_value(adx_frame, "di_plus")
-        di_minus_value = _indicator_value(adx_frame, "di_minus")
-        rsi_value = _indicator_value(rsi_frame, "rsi")
-        entry_tf = str(position.get("entry_timeframe") or {"scalp": "5m", "day": "15m", "swing": "1h"}.get(style, "15m")).lower()
-        atr_value = _indicator_value(frames.get(entry_tf), "atr")
-        adx_direction = _direction(adx_frame, "adx")
-        rsi_direction = _direction(rsi_frame, "rsi")
+        # REST is a fallback only. Do not replace a recent intrabar WebSocket
+        # calculation with the older last-closed-candle snapshot.
+        websocket_fresh = (time_mod.monotonic() - _trade_indicator_ws_last_at.get(key, 0.0)) < 30.0
         previous = dict(position.get("timeframe_trends") or {})
         previous.update({tf: trend for tf, trend in trends.items() if trend != "N/A"})
         position["timeframe_trends"] = {tf: previous.get(tf, "N/A") for tf in ("5m", "15m", "1h", "4h", "1d")}
-        if adx_value is not None:
-            position["signal_adx"] = adx_value
-        if di_plus_value is not None:
-            position["signal_di_plus"] = di_plus_value
-        if di_minus_value is not None:
-            position["signal_di_minus"] = di_minus_value
-        if rsi_value is not None:
-            position["signal_rsi"] = rsi_value
-        if atr_value is not None:
-            position["signal_atr"] = atr_value
-        position["indicator_source"] = "REST"
-        position["signal_adx_direction"] = adx_direction
-        position["signal_rsi_direction"] = rsi_direction
+        if not websocket_fresh:
+            adx_frame = frames.get("1h" if style == "scalp" else "4h")
+            rsi_frame = frames.get("15m" if style == "scalp" else "4h" if style == "swing" else "1h")
+            adx_value = _indicator_value(adx_frame, "adx")
+            di_plus_value = _indicator_value(adx_frame, "di_plus")
+            di_minus_value = _indicator_value(adx_frame, "di_minus")
+            rsi_value = _indicator_value(rsi_frame, "rsi")
+            entry_tf = str(position.get("entry_timeframe") or {"scalp": "5m", "day": "15m", "swing": "1h"}.get(style, "15m")).lower()
+            atr_value = _indicator_value(frames.get(entry_tf), "atr")
+            if adx_value is not None:
+                position["signal_adx"] = adx_value
+            if di_plus_value is not None:
+                position["signal_di_plus"] = di_plus_value
+            if di_minus_value is not None:
+                position["signal_di_minus"] = di_minus_value
+            if rsi_value is not None:
+                position["signal_rsi"] = rsi_value
+            if atr_value is not None:
+                position["signal_atr"] = atr_value
+            position["indicator_source"] = "REST"
+            position["signal_adx_direction"] = _direction(adx_frame, "adx")
+            position["signal_rsi_direction"] = _direction(rsi_frame, "rsi")
+            position["indicator_updated_at"] = stamp
         management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
         management_frame = frames.get(management_tf)
         if management_frame is not None and len(management_frame) >= 50:
@@ -1538,6 +1542,7 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
                 if value is not None:
                     position["signal_atr"] = round(value, 8)
             if indicator_updated:
+                _trade_indicator_ws_last_at[key] = time_mod.monotonic()
                 position["indicator_source"] = "WEBSOCKET"
                 position["indicator_live_timeframe"] = timeframe
                 position["indicator_updated_at"] = stamp
