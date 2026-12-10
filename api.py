@@ -552,6 +552,24 @@ def _sync_exchange_execution_state():
                             "REJECTED" if child_states and all(x == "REJECTED" for x in child_states) else "CANCELED"))
                 else:
                     row["filled_notional"] = round(sum(float(x.get("filled_notional") or 0) for x in order_rows), 8)
+                if row.get("status") == "CLOSED" and row.get("protection_reconcile_pending"):
+                    last_cleanup = row.get("protection_reconcile_last_attempt")
+                    retry_cleanup = True
+                    if last_cleanup:
+                        try:
+                            retry_cleanup = (datetime.now(timezone.utc) - datetime.fromisoformat(last_cleanup)).total_seconds() >= 10
+                        except Exception:
+                            retry_cleanup = True
+                    if retry_cleanup:
+                        row["protection_reconcile_last_attempt"] = datetime.now(timezone.utc).isoformat()
+                        try:
+                            row.update(execution_manager.cancel_protection_orders(
+                                execution=row, exchange_id=exchange_id, mode=mode))
+                            row["protection_reconcile_pending"] = bool(row.get("stale_protection_order_ids"))
+                            row.pop("protection_reconcile_error", None)
+                        except Exception as protection_exc:
+                            row["protection_reconcile_error"] = str(protection_exc)[:180]
+                        trade_changed = True
                 if row.get("status") == "OPEN":
                     pos = execution_manager.fetch_position_state(
                         execution=row, exchange_id=exchange_id, mode=mode, side=trade["side"])
