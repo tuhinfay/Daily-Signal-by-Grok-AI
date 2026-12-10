@@ -702,9 +702,8 @@ def test_market_entry_fetches_executable_quote_after_preflight_configuration():
 def test_exchange_tp1_tp2_orders_are_independent_partial_reduce_only_triggers():
     class UniqueOrderExchange(FakeExchange):
         def create_order(self, symbol, kind, side, amount, price, params):
-            result = super().create_order(symbol, kind, side, amount, price, params)
-            result["id"] = f"tp-{len(self.created)}"
-            return result
+            self.created.append((symbol, kind, side, amount, price, params))
+            return {"id": f"tp-{len(self.created)}", "status": "open", "filled": 0, "average": None}
 
     client = UniqueOrderExchange()
     execution = {"symbol": "BTC/USDT:USDT"}
