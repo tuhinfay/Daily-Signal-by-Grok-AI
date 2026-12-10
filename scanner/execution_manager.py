@@ -1107,7 +1107,7 @@ def cancel_protection_orders(*, execution: dict, exchange_id: str, mode: str, cl
         client_factory = create_exchange
     client = client_factory(exchange_id, mode)
     try:
-        client.load_markets()
+        _load_markets_cached(client, exchange_id, mode)
         market_symbol, _ = _symbol_for_market(client, execution.get("symbol") or "")
         ids = [execution.get("stop_order_id"), execution.get("take_profit_order_id"), execution.get("native_trailing_order_id")]
         ids.extend(execution.get("stale_protection_order_ids") or [])
