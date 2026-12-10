@@ -1327,10 +1327,10 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
     for position in positions:
         style = str(position.get("trade_style") or "day").lower()
         live_price = float(position.get("current_price") or _cache.get("prices", {}).get(key) or 0)
-        sr_levels = _multi_timeframe_support_resistance(frames, live_price)
-        market_snapshot = dict(position.get("market_structure") or _market_structure_cache.get(key) or {})
-        market_snapshot.update({k: v for k, v in sr_levels.items() if v is not None})
-        if sr_levels.get("support") is not None or sr_levels.get("resistance") is not None:
+        if live_price > 0:
+            sr_levels = _multi_timeframe_support_resistance(frames, live_price)
+            market_snapshot = dict(position.get("market_structure") or _market_structure_cache.get(key) or {})
+            market_snapshot.update(sr_levels)
             position["market_structure"] = market_snapshot
             _market_structure_cache[key] = market_snapshot
         adx_frame = frames.get("1h" if style == "scalp" else "4h")
