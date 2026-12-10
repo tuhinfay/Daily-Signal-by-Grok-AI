@@ -976,6 +976,7 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     clean["signal_time_filter_enabled"] = bool(body.get("signal_time_filter_enabled", False))
     clean["signal_time_mode"] = body.get("signal_time_mode") if body.get("signal_time_mode") in ("ranges", "hours") else "ranges"
     try: clean["coin_daily_limit"] = max(1, min(100, int(body.get("coin_daily_limit", 1))))
+    except (ValueError, TypeError): clean["coin_daily_limit"] = 1
     allowed_templates = {"classic", "hook_market", "minimal_clean", "analysis_brief", "analysis_deep",
         "no_emoji_pro", "levels_first", "community_question", "trader_journal", "hashtag_discovery", "premium_thesis"}
     clean["post_template_mode"] = body.get("post_template_mode") if body.get("post_template_mode") in ("default", "selected", "random") else "default"
@@ -983,8 +984,6 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     selected_templates = body.get("enabled_post_templates") if isinstance(body.get("enabled_post_templates"), list) else ["classic"]
     clean["enabled_post_templates"] = [item for item in selected_templates if item in allowed_templates] or ["classic"]
     clean["hashtag_mode"] = body.get("hashtag_mode") if body.get("hashtag_mode") in ("template", "none", "light", "standard", "extended") else "template"
-    clean["follow_mode"] = body.get("follow_mode") if body.get("follow_mode") in ("template", "always", "never") else "template"
-    except (ValueError, TypeError): clean["coin_daily_limit"] = 1
     import re
     clean["signal_time_ranges"] = []
     for row in (body.get("signal_time_ranges") if isinstance(body.get("signal_time_ranges"), list) else [])[:24]:
