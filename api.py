@@ -5350,31 +5350,17 @@ async function saveSocialPublishingSettings(){
  }catch(e){status.textContent=e.message||'Save failed';}
 }
 async function copyPublicSignal(s){
- const base=String(s.symbol||'').toUpperCase().replace('/','').replace(':USDT','').replace(/USDT$/,'').replace(/[^A-Z0-9]/g,'');
- const styleList=Array.isArray(s.styles)?s.styles.map(x=>String(x||'').toLowerCase()):[];
- const timeframeStyle=String(s.entry_timeframe||'15m').toLowerCase()==='5m'?'scalp':String(s.entry_timeframe||'15m').toLowerCase()==='1h'?'swing':'day';
- const styleName=String(styleList[0]||s.style||s.trade_style||timeframeStyle).toLowerCase();
- const styleMap={scalp:'SCALPING',scalping:'SCALPING',day:'DAY',swing:'SWING',hybrid:'DAY'};
- const styleLabel=styleMap[styleName]||'DAY';
- const tf=String(s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[styleName]||'15m')).toUpperCase();
- const price=v=>v==null||v===''?'—':fmtSymbolPrice(s.symbol,v,s.price_precision);
- const entry=s.entry??s.entry_zone_low??(s.entry_zone&&s.entry_zone.low);
- const side=String(s.side||'').toUpperCase(),long=side==='LONG';
- const rr1=s.rr==null?'—':'1:'+s.rr,rr2=s.rr2==null?'—':'1:'+s.rr2;
- const rrLine='⚖️ Risk/Reward: TP1 '+rr1+(s.rr2==null?'':' & TP2 '+rr2);
- const tags=base?'#'+base:'';
- const out=[
-  base+'USDT '+(long?'🟢 LONG':'🔴 SHORT')+' SIGNAL · '+styleLabel,
-  '🎯 Entry: '+price(entry)+' (Follow '+tf+' Candle)',
-  '🛡️ Stop Loss: '+price(s.stop_loss),
-  '🥇 TP1: '+price(s.tp1),
-  '🥈 TP2: '+price(s.tp2),
-  rrLine,
-  '📣 Follow me for daily market analysis, crypto insights and trading signals.',
-  '',
-  tags
- ].filter((line,i,arr)=>line!==''||i===arr.length-2).join('\n');
- try{let copied=false;if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}if(!copied)throw new Error('Clipboard unavailable');toast('Public signal post copied');}catch(e){toast('Copy failed — allow clipboard access and try again');}
+ try{
+  const response=await fetch('/api/social-publishing/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({signal:s})});
+  const data=await response.json();
+  if(!response.ok||!data.ok)throw new Error(data.error||'Template preview unavailable');
+  const out=String(data.text||'').trim();if(!out)throw new Error('Template generated an empty post');
+  let copied=false;
+  if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}
+  if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}
+  if(!copied)throw new Error('Clipboard unavailable');
+  toast('Public post copied · '+String(data.template_id||'classic').replaceAll('_',' '));
+ }catch(e){toast('Copy failed — '+(e.message||'allow clipboard access and try again'));}
 }
 function cardHTML(s){
   const L=s.side==='LONG';const mp=s.market_price??s.entry;const lev=s.max_leverage;const cid='ch_'+s.symbol+'_'+(s.style||'day');
