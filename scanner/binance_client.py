@@ -464,10 +464,11 @@ class BinanceClient:
         """Binance USD-M active UTC daily candle plus 7D/30D/1Y close-to-close returns."""
         result: Dict[str, Optional[float]] = {
             "daily_open": None, "daily_high": None, "daily_low": None,
+            "daily_2d_base_close": None, "change_1d_pct": None, "change_2d_pct": None,
             "change_7d_pct": None, "change_30d_pct": None, "change_1y_pct": None,
         }
         df = self.fetch_ohlcv(symbol, timeframe="1d", limit=370)
-        if df is None or len(df) < 31:
+        if df is None or len(df) < 3:
             return result
         try:
             last = df.iloc[-1]
@@ -475,6 +476,12 @@ class BinanceClient:
             for key, col in (("daily_open", "open"), ("daily_high", "high"), ("daily_low", "low")):
                 value = float(last[col])
                 result[key] = value if value > 0 else None
+            if result["daily_open"] and price > 0:
+                result["change_1d_pct"] = round((price / result["daily_open"] - 1.0) * 100.0, 2)
+            two_day_base = float(df["close"].iloc[-3])
+            result["daily_2d_base_close"] = two_day_base if two_day_base > 0 else None
+            if two_day_base > 0 and price > 0:
+                result["change_2d_pct"] = round((price / two_day_base - 1.0) * 100.0, 2)
             for days, key in ((7, "change_7d_pct"), (30, "change_30d_pct"), (365, "change_1y_pct")):
                 if len(df) > days:
                     base = float(df["close"].iloc[-(days + 1)])
