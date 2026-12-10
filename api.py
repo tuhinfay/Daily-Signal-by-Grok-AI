@@ -5081,6 +5081,7 @@ function renderMaxLeverageLabel(){
 }
 function exchangeFoldOpen(exchangeId,section){try{const saved=localStorage.getItem('daily-signal-exchange-fold:'+exchangeId+':'+section);return saved==='1'?' open':'';}catch(e){return '';}}
 async function loadExchanges(force=false){
+  if(!force&&window._exchangeLoadedAt&&Date.now()-window._exchangeLoadedAt<15000)return;
   const grid=document.getElementById('exchangeGrid');if(!grid)return;
   try{
     const r=await fetch('/api/exchanges'+(force?'?refresh=1':''),{cache:'no-store'}),d=await r.json();
@@ -5113,7 +5114,7 @@ async function loadExchanges(force=false){
       return '<div class="exchange-card"><div class="exchange-card-head"><h3>'+exchangeEscape(x.label||id)+'</h3><span class="exchange-status '+exchangeStatusClass(x.status)+'">'+exchangeStatusLabel(x.status)+'</span></div><div class="exchange-message">'+exchangeEscape(x.message||'')+'</div>'+blockedPanel+bal+fold('positions','Open Positions',(x.positions||[]).length,positions)+fold('orders','Open Orders',(x.open_orders||[]).length,orders)+fold('recent','Recent Orders',(x.recent_orders||[]).length,recent)+fold('closes','Recently Closed',(x.recent_closes||[]).length,closeHistory)+fold('fills','Recent Fills',(x.recent_fills||[]).length,fillHistory)+'<div class="exchange-toggle"><span>API connection</span>'+active+'</div><div class="exchange-actions"><button class="btn dim" onclick="testExchange(\''+id+'\')">Test API</button><button class="btn '+(x.enabled?'bad':'good')+'" onclick="toggleExchange(\''+id+'\','+(!x.enabled)+')">'+(x.enabled?'Turn OFF':'Turn ON')+'</button></div><div class="hint" style="margin-top:8px">Products: '+exchangeEscape((x.products||[]).join(' · '))+'</div></div>';
     }).join('')||'<div class="empty">No exchanges available</div>';
     grid.querySelectorAll('details[data-fold-key]').forEach(details=>details.addEventListener('toggle',()=>{try{localStorage.setItem('daily-signal-exchange-fold:'+details.dataset.foldKey,details.open?'1':'0');}catch(e){}}));
-    const stamp=document.getElementById('exchangeUpdated');if(stamp)stamp.textContent='Updated '+new Date().toLocaleTimeString();
+    const stamp=document.getElementById('exchangeUpdated');if(stamp)stamp.textContent='Updated '+new Date().toLocaleTimeString();window._exchangeLoadedAt=Date.now();
   }catch(e){grid.innerHTML='<div class="empty">Exchange status error: '+exchangeEscape(e.message)+'</div>';}
 }
 async function changeExchangeMode(){
