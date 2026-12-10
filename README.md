@@ -1140,7 +1140,7 @@ Never copy .env or a live database into a public repository or ZIP.
 - Neither DCA mode guarantees a fill at the exact low/high. Exchange latency, spread, slippage, fees, funding and liquidation remain relevant risks.
 
 ### Exchange execution latency
-- Entry execution reuses short-lived market metadata, leverage-tier and confirmed symbol-setting caches, while obtaining the reference ticker from the selected exchange before sizing the order.
+- Entry execution reuses short-lived market metadata, leverage-tier and confirmed symbol-setting caches, while sizing from the selected exchange's executable-side ask (LONG) or bid (SHORT) quote when available; the confirmed fill average becomes the trade's actual entry reference.
 - A full close uses the exchange position size and submits a reduce-side market order. If the exchange response confirms the full fill, the hot path skips a redundant second position fetch.
 - Conditional stop/trailing cleanup and detailed close fill/fee/funding accounting are reconciled in the background after the close confirmation. Cleanup and accounting remain retryable; the user-facing close request no longer waits for every history and cancellation endpoint.
 - These optimizations reduce avoidable round trips but cannot remove exchange/network latency or guarantee a specific execution price.
