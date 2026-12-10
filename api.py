@@ -2040,10 +2040,15 @@ def _hybrid_smart_dca_plan(position, mark, cfg):
     if adds >= max_adds or position.get("auto_dca_pending"):
         return None
     original = float(position.get("original_entry") or position.get("dca_reference_entry") or position.get("entry") or 0)
+    adverse_pct = abs(original - mark) / original * 100 if original > 0 else 0.0
+    range_min = max(0.0, float(cfg.get("dca_range_min_pct") or 0))
+    range_max = max(0.0, float(cfg.get("dca_range_max_pct") or 0))
+    if adverse_pct < range_min or (range_max and adverse_pct > range_max):
+        return {"wait": True, "reason": "Outside configured DCA adverse-move range"}
     return {
         "triggered": True, "step": max(1, int(position.get("dca_next_step") or adds + 1)),
         "adds": adds, "original": original, "ref_mode": str(cfg.get("dca_reference_mode") or "original"),
-        "anchor": center, "adverse_pct": abs(original - mark) / original * 100 if original > 0 else 0,
+        "anchor": center, "adverse_pct": adverse_pct,
         "gap": max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0,
         "trigger_mode": "HYBRID_SMART", "reason": f"1H+4H zone + ATR + confirmation {score}/3",
         "zone": {"lower": lower, "upper": upper, "center": center, "timeframes": ["1h", "4h"],
