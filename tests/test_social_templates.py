@@ -1,3 +1,5 @@
+import json
+
 from scanner.social_publishing import SIGNAL_POST_TEMPLATES, render_signal_post
 
 
@@ -57,3 +59,39 @@ def test_analysis_templates_use_signal_reasons_not_generic_claims():
     text = render_signal_post(sample_signal(), "analysis_brief")
     assert "5M bullish structure" in text
     assert "RSI momentum positive" in text
+
+
+def test_auto_random_template_mode_publishes_signal(monkeypatch):
+    import scanner.social_publishing as social
+
+    settings = {
+        "post_template_mode": "random",
+        "enabled_post_templates": ["classic", "hook_market"],
+        "hashtag_mode": "none",
+        "follow_mode": "never",
+        "coin_daily_limit": 1,
+        "platforms": {
+            "binance_square": {
+                "enabled": True,
+                "signals_enabled": True,
+                "daily_limit": 20,
+                "min_gap_minutes": 0,
+            }
+        },
+    }
+    state = {}
+    monkeypatch.setattr(
+        social.db,
+        "get_meta",
+        lambda key, default="{}": json.dumps(settings if key == "social_publishing_settings" else state),
+    )
+    monkeypatch.setattr(social.db, "set_meta", lambda key, value: None)
+    monkeypatch.setattr(social.random, "choice", lambda choices: choices[0])
+    monkeypatch.setattr(
+        social,
+        "publish_post",
+        lambda platform, text, *args, **kwargs: {"ok": True, "platform": platform},
+    )
+
+    result = social.publish_auto_event("signal", sample_signal())
+    assert result == {"binance_square": "POSTED"}
