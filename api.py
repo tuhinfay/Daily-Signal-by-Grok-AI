@@ -4755,6 +4755,7 @@ def reconcile_closed_trade_protection(tid: str):
         try:
             row.update(execution_manager.cancel_protection_orders(
                 execution=row, exchange_id=exchange_id, mode=mode))
+            row["protection_reconcile_pending"] = bool(row.get("stale_protection_order_ids"))
         except Exception as exc:
             failures[exchange_id] = str(exc)[:200]
     trade["protection_reconciled_at"] = datetime.now(timezone.utc).isoformat()
