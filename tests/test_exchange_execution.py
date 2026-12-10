@@ -309,7 +309,7 @@ def test_max_leverage_is_selected_from_notional_specific_tier():
     ]
     assert _max_tier_leverage(client, "BTC/USDT:USDT", client.market("BTC/USDT:USDT"), 5000) == 20
 
-def test_full_close_cancels_tracked_native_protection_orders():
+def test_full_close_defers_tracked_native_protection_cleanup():
     client = FakeExchange()
     result = execute_reduce(
         execution={"symbol": "BTC/USDT:USDT", "stop_order_id": "stop-1", "take_profit_order_id": "tp-1"},
@@ -317,11 +317,12 @@ def test_full_close_cancels_tracked_native_protection_orders():
         client_factory=lambda ex, mode: client,
     )
     assert result["status"] == "CLOSED"
-    assert client.cancelled == ["stop-1", "tp-1"]
-    assert result["stale_protection_orders"] == []
+    assert client.cancelled == []
+    assert result["stale_protection_orders"] == ["stop-1", "tp-1"]
+    assert result["protection_reconcile_pending"] is True
 
 
-def test_full_close_reports_protection_orders_that_could_not_be_canceled():
+def test_full_close_reports_protection_orders_for_background_cleanup():
     client = FakeExchange()
     client.fail_cancel = True
     result = execute_reduce(
@@ -331,6 +332,8 @@ def test_full_close_reports_protection_orders_that_could_not_be_canceled():
     )
     assert result["status"] == "CLOSED"
     assert result["stale_protection_orders"] == ["stop-1"]
+    assert result["protection_reconcile_pending"] is True
+    assert client.cancelled == []
 
 def test_minimum_notional_from_amount_step_is_checked_before_precision_conversion():
     class GoldExchange(FakeExchange):
@@ -559,7 +562,7 @@ def test_native_stop_update_installs_fee_buffered_stop_order():
     assert client.created[-1][5]["stopLossPrice"] == "100.25"
 
 
-def test_full_close_cancels_native_trailing_order_too():
+def test_full_close_defers_native_trailing_cleanup_too():
     client = FakeExchange()
     result = execute_reduce(
         execution={"symbol": "BTC/USDT:USDT", "native_trailing_order_id": "trail-1"},
@@ -567,7 +570,9 @@ def test_full_close_cancels_native_trailing_order_too():
         client_factory=lambda ex, mode: client,
     )
     assert result["status"] == "CLOSED"
-    assert client.cancelled == ["trail-1"]
+    assert client.cancelled == []
+    assert result["stale_protection_orders"] == ["trail-1"]
+    assert result["protection_reconcile_pending"] is True
 
 
 def test_closed_position_summary_uses_exchange_fills_fees_and_funding():
