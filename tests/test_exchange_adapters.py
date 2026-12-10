@@ -28,7 +28,7 @@ class ExchangeAdapterRegistryTests(unittest.TestCase):
         self.assertEqual(generic.native_trailing_mode, "unsupported")
 
     def test_unknown_exchange_is_rejected_until_registered(self):
-        with self.assertRaisesRegex(ValueError, "not supported"):
+        with self.assertRaisesRegex(ValueError, "Unsupported exchange adapter"):
             get_exchange_adapter("not-registered")
 
 
