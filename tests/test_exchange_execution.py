@@ -642,3 +642,16 @@ def test_full_close_defers_conditional_order_cleanup_from_hot_path():
     assert result["stale_protection_orders"] == ["stop-123"]
     assert client.cancelled == []
     assert client.position_fetches == 1
+
+
+def test_market_order_sizing_uses_exchange_executable_side_quote():
+    from scanner.execution_manager import _fetch_reference_price
+
+    class QuoteExchange(FakeExchange):
+        def fetch_ticker(self, symbol):
+            return {"last": 100.0, "ask": 101.0, "bid": 99.0}
+
+    client = QuoteExchange()
+    assert _fetch_reference_price(client, "BTC/USDT:USDT", "LONG") == 101.0
+    assert _fetch_reference_price(client, "BTC/USDT:USDT", "SHORT") == 99.0
+    assert _fetch_reference_price(client, "BTC/USDT:USDT") == 100.0
