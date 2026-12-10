@@ -1967,14 +1967,14 @@ def _dca_swing_zone(frame, side, mark, timeframe):
             if side == "LONG":
                 value = float(lows.iloc[i])
                 if value <= lo_window and value < mark:
-                    pivots.append(value)
+                    pivots.append((value, str(data.index[i])))
             else:
                 value = float(highs.iloc[i])
                 if value >= hi_window and value > mark:
-                    pivots.append(value)
+                    pivots.append((value, str(data.index[i])))
         if not pivots:
             return None
-        center = max(pivots) if side == "LONG" else min(pivots)
+        center, pivot_time = (max(pivots, key=lambda x: x[0]) if side == "LONG" else min(pivots, key=lambda x: x[0]))
         half_width = max(atr * 0.22, mark * 0.0005)
         delta = closes.diff()
         gains = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
@@ -1986,7 +1986,7 @@ def _dca_swing_zone(frame, side, mark, timeframe):
         vol_avg = float(volumes.iloc[-21:-1].mean()) if len(volumes) > 21 else 0.0
         vol_last = float(volumes.iloc[-1] or 0)
         return {
-            "timeframe": timeframe, "center": center,
+            "timeframe": timeframe, "center": center, "pivot_time": pivot_time,
             "lower": center - half_width, "upper": center + half_width,
             "atr": atr, "last_open": float(data["open"].iloc[-1]),
             "last_close": float(closes.iloc[-1]), "last_high": float(highs.iloc[-1]),
@@ -2010,6 +2010,16 @@ def _hybrid_smart_dca_plan(position, mark, cfg):
     if abs(zone_1h["center"] - zone_4h["center"]) > tolerance:
         return {"wait": True, "reason": "1H and 4H zones are not aligned"}
     center = zone_4h["center"] * 0.6 + zone_1h["center"] * 0.4
+    zone_id = f"{side}:{zone_4h['pivot_time']}:{zone_1h['pivot_time']}"
+    cooldown = max(0, min(int(cfg.get("dca_cooldown_seconds") or 300), 3600))
+    last_fill_at = position.get("dca_last_filled_at")
+    if last_fill_at and cooldown:
+        try:
+            elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(str(last_fill_at))).total_seconds()
+            if elapsed < cooldown:
+                return {"wait": True, "reason": f"DCA cooldown active ({int(cooldown - elapsed)}s remaining)"}
+        except Exception:
+            pass
     atr_multiplier = max(0.5, min(float(cfg.get("dca_atr_multiplier") or 1.0), 3.0))
     half_width = max((zone_1h["upper"] - zone_1h["lower"]) / 2,
                      (zone_4h["upper"] - zone_4h["lower"]) / 2) * atr_multiplier
@@ -2018,6 +2028,13 @@ def _hybrid_smart_dca_plan(position, mark, cfg):
     if (lower_limit and mark < lower_limit) or (upper_limit and mark > upper_limit):
         return {"wait": True, "reason": "Outside configured DCA price range"}
     mark = float(mark or 0)
+    last_zone_id = position.get("dca_last_zone_id")
+    if last_zone_id == zone_id and not position.get("dca_zone_rearmed"):
+        outside_zone = mark < lower - zone_1h["atr"] * 0.5 or mark > upper + zone_1h["atr"] * 0.5
+        if outside_zone:
+            position["dca_zone_rearmed"] = True
+        else:
+            return {"wait": True, "reason": "This Smart DCA zone has already been used; waiting for a fresh retest"}
     if side == "LONG":
         invalidated = zone_1h["last_close"] < lower - zone_1h["atr"] * 0.5
         touched = zone_1h["last_low"] <= upper and lower - zone_1h["atr"] * 0.25 <= mark <= upper + zone_1h["atr"] * 0.35
@@ -2051,6 +2068,7 @@ def _hybrid_smart_dca_plan(position, mark, cfg):
         "anchor": center, "adverse_pct": adverse_pct,
         "gap": max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0,
         "trigger_mode": "HYBRID_SMART", "reason": f"1H+4H zone + ATR + confirmation {score}/3",
+        "zone_id": zone_id,
         "zone": {"lower": lower, "upper": upper, "center": center, "timeframes": ["1h", "4h"],
                  "atr_1h": zone_1h["atr"], "atr_4h": zone_4h["atr"], "confirmation_score": score},
     }
