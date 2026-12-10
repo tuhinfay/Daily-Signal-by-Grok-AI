@@ -5417,7 +5417,7 @@ function tradeIndicatorHTML(t){
 
 function dcaReferenceHTML(t){
   const history=Array.isArray(t.dca_history)?t.dca_history:[];
-  if(!t.advanced_dca_enabled&&!Number(t.dca_count||0)&&!t.dca_mode)return '';
+  if(!t.advanced_dca_enabled&&!Number(t.dca_count||0))return '';
   const first=Number(t.original_entry||t.dca_reference_entry||(history[0]&&history[0].price)||0);
   const average=Number(t.entry||0);
   const previous=Number(t.dca_count||0)>0?Number(t.previous_dca_fill||(history[history.length-1]&&history[history.length-1].price)||0):0;
