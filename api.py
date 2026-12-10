@@ -1698,9 +1698,10 @@ def _calc_equity():
     open_positions = [t for t in _trades.values() if t.get("status") == "OPEN"]
     u = sum(float(t.get("unrealized_pnl") or 0) for t in open_positions)
     used_margin = sum(max(0.0, float(t.get("margin") or 0)) for t in open_positions)
+    equity = float(_account.get("balance") or 0) + u
     _account["used_margin"] = round(used_margin, 2)
-    _account["available_balance"] = round(max(0.0, float(_account.get("balance") or 0) - used_margin), 2)
-    _account["equity"] = round(float(_account.get("balance") or 0) + u, 2)
+    _account["equity"] = round(equity, 2)
+    _account["available_balance"] = round(max(0.0, equity - used_margin), 2)
 
 
 def _closed_trade_pnl(trade: Dict[str, Any]) -> float:
