@@ -664,15 +664,13 @@ def execute_reduce(
         if close_confirmed:
             protection_ids = [execution.get("stop_order_id"), execution.get("take_profit_order_id"), execution.get("native_trailing_order_id")]
             protection_ids.extend(stale_protection_orders)
-            stale_protection_orders = []
-            for protection_id in protection_ids:
-                if protection_id and not _cancel_order_if_open(client, str(protection_id), market_symbol):
-                    stale_protection_orders.append(str(protection_id))
+            stale_protection_orders = list(dict.fromkeys(str(x) for x in protection_ids if x))
         return {"status": "CLOSED" if close_confirmed else "PARTIALLY_CLOSED",
                 "close_order_id": order_id, "closed_amount": closed_amount,
                 "remaining_amount": remaining_amount, "average_price": close_price,
                 "estimated_realized_pnl": round(estimated_pnl, 8) if estimated_pnl is not None else None,
                 "stale_protection_orders": stale_protection_orders,
+                "protection_reconcile_pending": bool(close_confirmed and stale_protection_orders),
                 "exchange_status": status, "updated_at": _now()}
     finally:
         try: client.close()
