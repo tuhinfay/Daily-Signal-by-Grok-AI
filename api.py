@@ -4459,6 +4459,8 @@ async def dca_trade(tid: str, body: DcaBody):
         return JSONResponse({"ok": False, "error": "need amount/margin/qty"}, status_code=400)
 
     old_qty = float(t.get("qty") or 0)
+    fill_price = float(price)
+    fill_notional = float(price) * float(add_qty)
     if t.get("exchange_executions"):
         if t.get("exchange_action_in_progress"):
             return JSONResponse({"ok": False, "error": "Another exchange action is already running for this trade"}, status_code=409)
@@ -4485,8 +4487,13 @@ async def dca_trade(tid: str, body: DcaBody):
                     "exchange_results": execution_result.get("results", {}), "trade": t, "account": _account}
         add_qty = actual_qty - old_qty
         new_qty = actual_qty
-        price = actual_cost / actual_qty
-        t["entry"] = round(price, 12)
+        filled_orders = [row for row in (execution_result.get("results") or {}).values()
+                         if row.get("status") == "OPEN" and float(row.get("filled_amount") or 0) > 0]
+        fill_qty = sum(float(row.get("filled_amount") or 0) for row in filled_orders)
+        fill_notional = sum(float(row.get("filled_notional") or 0) for row in filled_orders)
+        fill_price = fill_notional / fill_qty if fill_qty > 0 and fill_notional > 0 else float(price)
+        average_entry = actual_cost / actual_qty
+        t["entry"] = round(average_entry, 12)
         t["qty"] = round(new_qty, 12)
         t["notional"] = round(actual_cost, 8)
     else:
@@ -4497,8 +4504,16 @@ async def dca_trade(tid: str, body: DcaBody):
         t["notional"] = round(new_qty * t["entry"], 2)
     t["margin"] = round(t["notional"] / lev, 2)
     t["dca_count"] = (t.get("dca_count") or 0) + 1
-    t.setdefault("dca_history", []).append({"price": price, "qty": round(add_qty, 8), "notional": round(price * add_qty, 2), "margin": round(price * add_qty / lev, 2), "created_at": datetime.now(timezone.utc).isoformat()})
-    t["current_price"] = price
+    t["previous_dca_fill"] = round(float(fill_price), 12)
+    t["dca_next_step"] = max(1, int(t.get("dca_next_step") or 1) + 1)
+    t.setdefault("dca_history", []).append({
+        "price": round(float(fill_price), 12), "qty": round(add_qty, 8),
+        "notional": round(float(fill_notional or fill_price * add_qty), 8),
+        "margin": round(float(fill_notional or fill_price * add_qty) / lev, 8),
+        "created_at": datetime.now(timezone.utc).isoformat(), "manual": True,
+        "exchange": bool(t.get("exchange_executions")),
+    })
+    t["current_price"] = float(t.get("current_price") or price)
     _update_trade_liquidation_fields(t)
     for position in _trades.values():
         if position.get("status") == "OPEN": _update_trade_liquidation_fields(position)
