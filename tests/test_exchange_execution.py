@@ -614,3 +614,26 @@ def test_full_market_close_uses_confirmed_fill_without_second_position_fetch():
     assert result["status"] == "CLOSED"
     assert result["closed_amount"] == 1.25
     assert client.position_fetches == 1
+
+
+def test_full_close_defers_conditional_order_cleanup_from_hot_path():
+    class CountFetchPositions(FakeExchange):
+        def __init__(self):
+            super().__init__()
+            self.position_fetches = 0
+
+        def fetch_positions(self, symbols=None):
+            self.position_fetches += 1
+            return super().fetch_positions(symbols)
+
+    client = CountFetchPositions()
+    result = execute_reduce(
+        execution={"symbol": "BTC/USDT:USDT", "stop_order_id": "stop-123"},
+        exchange_id="bybit", mode="demo", side="LONG", fraction=1.0,
+        client_factory=lambda _exchange, _mode: client,
+    )
+    assert result["status"] == "CLOSED"
+    assert result["protection_reconcile_pending"] is True
+    assert result["stale_protection_orders"] == ["stop-123"]
+    assert client.cancelled == []
+    assert client.position_fetches == 1
