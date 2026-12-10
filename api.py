@@ -2195,7 +2195,6 @@ def _run_paper_auto_bot(signals):
                         position["auto_dca_pending_reason"] = plan.get("reason")
                         position["auto_dca_pending_trigger_mode"] = plan.get("trigger_mode", "TRADITIONAL")
                         position["auto_dca_pending_zone_id"] = plan.get("zone_id")
-                        position["auto_dca_pending_zone_id"] = plan.get("zone_id")
                         position["last_dca_pending_at"] = now.isoformat()
                         db.save_trade(position)
                         continue
@@ -2210,6 +2209,7 @@ def _run_paper_auto_bot(signals):
                         position["auto_dca_pending_before_entry"] = entry0
                         position["auto_dca_pending_reason"] = plan.get("reason")
                         position["auto_dca_pending_trigger_mode"] = plan.get("trigger_mode", "TRADITIONAL")
+                        position["auto_dca_pending_zone_id"] = plan.get("zone_id")
                         position["last_dca_pending_at"] = now.isoformat()
                         db.save_trade(position)
                         continue
@@ -2981,6 +2981,8 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                         t["auto_dca_pending_before_qty"] = old_qty
                         t["auto_dca_pending_before_entry"] = old_entry
                         t["auto_dca_pending_reason"] = (plan or {}).get("reason")
+                        t["auto_dca_pending_trigger_mode"] = (plan or {}).get("trigger_mode", "TRADITIONAL")
+                        t["auto_dca_pending_zone_id"] = (plan or {}).get("zone_id")
                         db.save_trade(t)
                         continue
                     new_qty = actual_qty
