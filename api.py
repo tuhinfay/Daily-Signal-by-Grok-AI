@@ -1585,6 +1585,7 @@ def trade_indicator_websocket_loop():
             url = "wss://fstream.binance.com/stream?streams=" + "/".join(streams)
             connection = websocket.create_connection(url, timeout=5, enable_multithread=True)
             connection.settimeout(1)
+            last_message_at = time_mod.monotonic()
             print(f"[trade-indicator-ws] connected to {len(streams)} kline streams")
             while _monitor_running:
                 if _active_trade_indicator_streams() != streams:
@@ -1592,9 +1593,13 @@ def trade_indicator_websocket_loop():
                 try:
                     raw = connection.recv()
                 except websocket.WebSocketTimeoutException:
+                    if time_mod.monotonic() - last_message_at >= 15.0:
+                        print("[trade-indicator-ws] no market messages for 15s; reconnecting")
+                        break
                     continue
                 if not raw:
                     break
+                last_message_at = time_mod.monotonic()
                 payload = json.loads(raw)
                 data = payload.get("data", payload) if isinstance(payload, dict) else {}
                 kline = data.get("k") if isinstance(data, dict) else None
