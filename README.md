@@ -1401,7 +1401,7 @@ Each execution adapter declares its CCXT client ID, product types, demo-mode beh
 scanner/market_data_adapters.py
 ```
 
-Public market-data adapters do not require API credentials. They define the CCXT REST client and optional CCXT Pro WebSocket client. The multi-exchange context collector obtains its venue list from this registry and uses public REST snapshots with its existing cache and background refresh.
+Public market-data adapters do not require API credentials. They define the CCXT REST client and optional CCXT Pro WebSocket client. `scanner/live_market_data.py` provides a normalized WebSocket-first ticker manager with REST fallback and explicit source/staleness metadata. Market-order entry and DCA sizing also read the execution venue's own ticker instead of assuming the scanner's Binance reference price. The multi-exchange context collector obtains its venue list from this registry and uses public REST snapshots with its existing cache and background refresh.
 
 ### Adding another exchange
 
