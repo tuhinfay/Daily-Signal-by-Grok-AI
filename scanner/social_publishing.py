@@ -501,11 +501,20 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
         "extended": [f"#{b}", "#Crypto", "#CryptoTrading", f"#{ctx['style'].title().replace(' ', '')}", "#MarketAnalysis"],
     }
     selected_hashtags = hashtag_mode if hashtag_mode in tags else meta["hashtags"]
-    lines.extend(tags[selected_hashtags])
+    tag_lines = tags[selected_hashtags]
     include_follow = meta["follow"] if follow_mode == "template" else follow_mode == "always"
     if include_follow:
-        lines.append("Follow for clear market analysis and disciplined trade setups.")
-    return "\n".join(line for line in lines if line).strip()
+        if template_id == "classic":
+            lines.append("📣 Follow me for daily market analysis, crypto insights and trading signals.")
+        else:
+            lines.append("Follow for clear market analysis and disciplined trade setups.")
+    if template_id == "classic":
+        # Keep the previously approved default layout and its CTA placement unchanged.
+        lines.extend([""] if tag_lines else [])
+        lines.extend(tag_lines)
+    else:
+        lines.extend(tag_lines)
+    return "\n".join(line for line in lines if line or (template_id == "classic" and tag_lines)).strip()
 
 
 def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, str]:
