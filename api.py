@@ -202,6 +202,54 @@ def _is_agreement_required(row):
     )
 
 
+def _sync_exchange_take_profits(trade, only_slots=None):
+    """Keep independent, reduce-only TP1/TP2 triggers installed at each venue."""
+    executions = trade.get("exchange_executions") or {}
+    if not executions:
+        return {"ok": True, "failures": {}}
+    mode = trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]
+    side = str(trade.get("side") or "").upper()
+    tp1_close_pct = 100.0 if trade.get("scalp_full_exit") else max(1.0, min(float(trade.get("tp1_close_pct") or TP1_CLOSE_PCT), 99.0))
+    tp2_fraction_after_tp1 = max(0.0, min(float(trade.get("tp2_remaining_close_pct") or TP2_REMAINING_CLOSE_PCT), 99.0)) / 100.0
+    failures = {}
+    wanted_slots = set(only_slots or ("tp1", "tp2"))
+    for exchange_id, row in executions.items():
+        if row.get("status") != "OPEN":
+            continue
+        actual_qty = float(row.get("actual_position_amount") or 0)
+        if actual_qty <= 0:
+            continue
+        specs = []
+        if "tp1" in wanted_slots and trade.get("tp1") and not trade.get("tp1_filled"):
+            fraction = 1.0 if trade.get("scalp_full_exit") else tp1_close_pct / 100.0
+            specs.append(("tp1", float(trade["tp1"]), fraction))
+        if "tp2" in wanted_slots and trade.get("tp2") and not trade.get("tp2_filled"):
+            fraction = (tp2_fraction_after_tp1 if trade.get("tp1_filled")
+                        else (1.0 - tp1_close_pct / 100.0) * tp2_fraction_after_tp1)
+            if fraction > 0:
+                specs.append(("tp2", float(trade["tp2"]), fraction))
+        for slot, target, fraction in specs:
+            ids = row.get("take_profit_order_ids") or {}
+            old_price = float((row.get("take_profit_prices") or {}).get(slot) or 0)
+            old_amount = float((row.get("take_profit_amounts") or {}).get(slot) or 0)
+            expected_amount = actual_qty * fraction
+            amount_changed = old_amount <= 0 or abs(old_amount - expected_amount) > max(1e-8, expected_amount * 0.005)
+            if ids.get(slot) and abs(old_price - target) <= max(1e-10, abs(target) * 1e-9) and not amount_changed:
+                continue
+            try:
+                row.update(execution_manager.update_position_take_profit(
+                    execution=row, exchange_id=exchange_id, mode=mode, side=side,
+                    take_profit=target, amount_fraction=fraction, order_slot=slot))
+                row["take_profit_position_amount"] = actual_qty
+                row.pop(slot + "_protection_error", None)
+            except Exception as exc:
+                row[slot + "_protection_error"] = str(exc)[:220]
+                failures[exchange_id + ":" + slot] = row[slot + "_protection_error"]
+    trade["take_profit_protection_failures"] = failures
+    trade["take_profit_protection_updated_at"] = datetime.now(timezone.utc).isoformat()
+    return {"ok": not failures, "failures": failures}
+
+
 def _execute_exchange_entry(trade, notional=None, price=None):
     """Execute only symbols not previously blocked by a venue agreement requirement."""
     state, enabled = _enabled_exchange_state()
@@ -279,6 +327,11 @@ def _execute_exchange_entry(trade, notional=None, price=None):
         "success": len(successful), "rejected": len(results) - len(successful),
         "mode": state["mode"], "target_notional_usd": round(target_notional, 2),
     }
+    # Native exchange TP triggers protect filled positions even if the VPS stops.
+    # Pending entries are reconciled once the venue confirms their actual position.
+    tp_sync = _sync_exchange_take_profits(trade)
+    if tp_sync.get("failures"):
+        trade["take_profit_protection_warning"] = tp_sync["failures"]
     return {"ok": True, "exchange_results": results}
 
 def _sync_initial_entry_reference(trade, average_entry, qty=None, notional=None):
@@ -613,6 +666,11 @@ def _sync_exchange_execution_state():
                         row["actual_take_profit"] = pos.get("take_profit")
                         configured_trailing = float(trade.get("callback_rate") or trade.get("trailing_pct") or 0)
                         configured_activation = float(trade.get("trailing_activation_price") or trade.get("entry") or 0)
+                        if (not trade.get("trailing_activation_price") and not trade.get("tp1_filled")
+                                and trade.get("profit_lock_enabled") and float(trade.get("profit_activation_pct") or 0) > 0):
+                            activation_pct = float(trade.get("profit_activation_pct") or 0) / 100.0
+                            avg_entry = float(trade.get("entry") or pos.get("entry_price") or 0)
+                            configured_activation = avg_entry * (1 + activation_pct if str(trade.get("side")).upper() == "LONG" else 1 - activation_pct)
                         actual_contracts = float(pos.get("contracts") or 0)
                         if configured_trailing >= 0.1:
                             needs_trailing_update = _native_trailing_config_needs_update(
@@ -723,6 +781,11 @@ def _sync_exchange_execution_state():
                 trade["margin"] = round(total_cost / max(1, int(trade.get("leverage") or 1)), 8)
                 _sync_initial_entry_reference(trade, trade["entry"], total_qty, total_cost)
                 trade["exchange_entry_synced"] = True
+        # Recreate only the TP level whose price or covered position size changed.
+        # This also repairs missed TP updates after a DCA or temporary network outage.
+        tp_sync = _sync_exchange_take_profits(trade)
+        if tp_sync.get("failures"):
+            trade["take_profit_protection_warning"] = tp_sync["failures"]
         pending_batch = trade.get("auto_dca_pending_batch_id")
         if pending_batch:
             batch_children = [child for venue in executions.values()
@@ -4767,11 +4830,21 @@ async def update_trade(tid: str, body: TradeUpdate):
         t["stop_loss"] = body.stop_loss
         if not t.get("trailing_active") and not t.get("smart_trailing_last_stop"):
             t["initial_stop_loss"] = body.stop_loss
-    if body.tp1 is not None:
+    changed_tp_slots = set()
+    if body.tp1 is not None and abs(float(body.tp1) - float(t.get("tp1") or 0)) > 1e-12:
         t["tp1"] = body.tp1
         t["tp1_filled"] = False
-    if "tp2" in body.model_fields_set:
+        changed_tp_slots.add("tp1")
+    if "tp2" in body.model_fields_set and body.tp2 is not None and abs(float(body.tp2) - float(t.get("tp2") or 0)) > 1e-12:
         t["tp2"] = body.tp2
+        t["tp2_filled"] = False
+        changed_tp_slots.add("tp2")
+    if changed_tp_slots and t.get("exchange_executions"):
+        tp_sync = _sync_exchange_take_profits(t, only_slots=changed_tp_slots)
+        if tp_sync.get("failures"):
+            t["take_profit_protection_warning"] = tp_sync["failures"]
+        else:
+            t.pop("take_profit_protection_warning", None)
     if body.trailing_pct is not None or body.callback_rate is not None:
         rate = body.callback_rate if body.callback_rate is not None else body.trailing_pct
         rate = max(0.0, min(float(rate), 5.0))
