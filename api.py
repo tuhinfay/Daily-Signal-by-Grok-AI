@@ -700,11 +700,14 @@ def _sync_exchange_execution_state():
                             sum(float(x.get("filled_notional") or 0) for x in filled_children) /
                             max(1e-12, sum(float(x.get("filled_amount") or 0) for x in filled_children)))
                         trade["dca_count"] = int(trade.get("dca_count") or 0) + 1
+                        trade["previous_dca_fill"] = round(fill_price, 12)
                         trade.setdefault("dca_history", []).append({
                             "price": round(fill_price, 12), "qty": round(add_qty, 8),
                             "notional": round(add_cost or sum(float(x.get("filled_notional") or 0) for x in filled_children), 8),
                             "margin": round((add_cost or 0) / max(1, float(trade.get("leverage") or 1)), 8),
                             "created_at": datetime.now(timezone.utc).isoformat(), "auto": True, "exchange": True,
+                            "trigger_mode": trade.get("auto_dca_pending_trigger_mode", "TRADITIONAL"),
+                            "reason": trade.get("auto_dca_pending_reason"),
                         })
                         for child in batch_children:
                             child["dca_counted"] = True
@@ -718,6 +721,8 @@ def _sync_exchange_execution_state():
                     trade.pop("auto_dca_pending_batch_id", None)
                     trade.pop("auto_dca_pending_before_qty", None)
                     trade.pop("auto_dca_pending_before_entry", None)
+                    trade.pop("auto_dca_pending_reason", None)
+                    trade.pop("auto_dca_pending_trigger_mode", None)
                     trade_changed = True
         states = [x.get("status") for x in executions.values()]
         if "OPEN" in states:
@@ -2196,7 +2201,8 @@ def _run_paper_auto_bot(signals):
                 if bool(cfg.get("dca_smart_catchup", True)) and ref_mode != "original":
                     position["dca_wait_rearm"] = True
                 position["auto_dca_base_usd"] = base_notional
-                position.setdefault("dca_history", []).append({"price": round(float(add_fill_price), 12), "qty": round(add_qty, 8), "notional": round(add_notional, 8), "margin": round(add_margin, 8), "created_at": now.isoformat(), "auto": True, "exchange": bool(position.get("exchange_executions"))})
+                position["previous_dca_fill"] = round(float(add_fill_price), 12)
+                position.setdefault("dca_history", []).append({"price": round(float(add_fill_price), 12), "qty": round(add_qty, 8), "notional": round(add_notional, 8), "margin": round(add_margin, 8), "created_at": now.isoformat(), "auto": True, "exchange": bool(position.get("exchange_executions")), "trigger_mode": plan.get("trigger_mode", "TRADITIONAL"), "reason": plan.get("reason")})
                 position["current_price"] = mark
                 if position.get("scalp_full_exit"):
                     tp_pct = float(position.get("scalp_tp_pct") or cfg.get("scalp_tp_pct") or 0.5) / 100.0
