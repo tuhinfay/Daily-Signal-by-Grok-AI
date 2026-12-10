@@ -42,6 +42,17 @@ async def share_asset(filename: str):
 TP1_PROFIT_LOCK_BUFFER_PCT = 0.25
 TP1_CLOSE_PCT = 40.0
 TP2_REMAINING_CLOSE_PCT = 50.0  # 50% of the remaining 60% = 30% of the original position.
+
+# Per-trade execution locks prevent overlapping manual and automatic order actions.
+_exchange_action_locks_guard = threading.Lock()
+_exchange_action_locks = {}
+
+
+def _exchange_action_lock(trade):
+    key = str((trade or {}).get("id") or id(trade))
+    with _exchange_action_locks_guard:
+        return _exchange_action_locks.setdefault(key, threading.Lock())
+
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 # Backend-only password authentication with an HttpOnly session cookie.
@@ -294,7 +305,7 @@ def _execute_exchange_entry_background(trade, notional, price):
         print(f"[exchange-entry-background] {trade.get('symbol')} failed: {exc}")
 
 
-def _execute_exchange_add(trade, notional, price, auto_dca=False):
+def _execute_exchange_add_unlocked(trade, notional, price, auto_dca=False):
     state = {"mode": trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]}
     executions = trade.get("exchange_executions") or {}
     enabled = [key for key, row in executions.items() if row.get("status") == "OPEN"]
@@ -344,6 +355,16 @@ def _execute_exchange_add(trade, notional, price, auto_dca=False):
             "pending": any(x.get("status") == "PENDING" for x in results.values()),
             "error": None if accepted else (reasons or "DCA rejected by all active exchanges")}
 
+def _execute_exchange_add(trade, notional, price, auto_dca=False):
+    lock = _exchange_action_lock(trade)
+    if not lock.acquire(blocking=False):
+        return {"ok": False, "error": "Another exchange action is already running for this trade"}
+    try:
+        return _execute_exchange_add_unlocked(trade, notional, price, auto_dca=auto_dca)
+    finally:
+        lock.release()
+
+
 def _cancel_exchange_pending(trade):
     executions = trade.get("exchange_executions") or {}
     mode = trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]
@@ -372,7 +393,7 @@ def _cancel_exchange_pending(trade):
     return {"ok": not failures and not pending_left, "failures": failures}
 
 
-def _execute_exchange_reduce(trade, fraction=1.0):
+def _execute_exchange_reduce_unlocked(trade, fraction=1.0):
     executions = trade.get("exchange_executions") or {}
     mode = trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]
     cancel_result = _cancel_exchange_pending(trade)
@@ -437,6 +458,16 @@ def _execute_exchange_reduce(trade, fraction=1.0):
     reductions_confirmed = all(float(executions[key].get("closed_amount") or 0) > 0 and executions[key].get("status") in ("OPEN", "CLOSED") for key in active)
     full_exit = float(fraction) >= 0.999999
     return {"ok": not failures and reductions_confirmed and (not full_exit or not remaining), "failures": failures, "remaining": len(remaining), "partial": not full_exit and reductions_confirmed}
+
+
+def _execute_exchange_reduce(trade, fraction=1.0):
+    lock = _exchange_action_lock(trade)
+    if not lock.acquire(blocking=False):
+        return {"ok": False, "failures": {}, "error": "Another exchange action is already running for this trade"}
+    try:
+        return _execute_exchange_reduce_unlocked(trade, fraction=fraction)
+    finally:
+        lock.release()
 
 
 def _tp1_profit_lock_price(entry, side, buffer_pct=TP1_PROFIT_LOCK_BUFFER_PCT, market_price=None):
