@@ -229,6 +229,8 @@ def _sync_exchange_take_profits(trade, only_slots=None):
                 if state.get("status") in ("closed", "filled"):
                     row[slot + "_order_filled"] = True
                     row[slot + "_order_filled_at"] = datetime.now(timezone.utc).isoformat()
+                elif state.get("status") in ("canceled", "cancelled", "expired", "rejected"):
+                    row[slot + "_protection_error"] = "EXCHANGE_TP_ORDER_" + state.get("status", "inactive").upper()
             except Exception as exc:
                 row[slot + "_order_status_error"] = str(exc)[:180]
     if active_rows:
