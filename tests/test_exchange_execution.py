@@ -170,7 +170,7 @@ def test_contract_size_and_amount_precision_are_exchange_specific():
     assert client.created[0][3] == 100.0
     assert row["requested_notional"] == 100
 
-from scanner.execution_manager import execute_reduce, cancel_entry_order, fetch_entry_status, fetch_position_state
+from scanner.execution_manager import execute_reduce, cancel_entry_order, fetch_entry_status, fetch_position_state, update_position_take_profit
 
 
 def test_reduce_closes_actual_exchange_contracts_not_local_target_qty():
@@ -697,3 +697,34 @@ def test_market_entry_fetches_executable_quote_after_preflight_configuration():
     result = _run({"binance": client})
     assert result["results"]["binance"]["status"] == "OPEN"
     assert events.index("leverage") < events.index("ticker") < events.index("order")
+
+
+def test_exchange_tp1_tp2_orders_are_independent_partial_reduce_only_triggers():
+    class UniqueOrderExchange(FakeExchange):
+        def create_order(self, symbol, kind, side, amount, price, params):
+            result = super().create_order(symbol, kind, side, amount, price, params)
+            result["id"] = f"tp-{len(self.created)}"
+            return result
+
+    client = UniqueOrderExchange()
+    execution = {"symbol": "BTC/USDT:USDT"}
+    tp1 = update_position_take_profit(
+        execution=execution, exchange_id="bybit", mode="demo", side="LONG",
+        take_profit=110, amount_fraction=0.4, order_slot="tp1",
+        client_factory=lambda ex, mode: client,
+    )
+    execution.update(tp1)
+    tp2 = update_position_take_profit(
+        execution=execution, exchange_id="bybit", mode="demo", side="LONG",
+        take_profit=120, amount_fraction=0.3, order_slot="tp2",
+        client_factory=lambda ex, mode: client,
+    )
+    execution.update(tp2)
+
+    assert execution["take_profit_order_ids"] == {"tp1": "tp-1", "tp2": "tp-2"}
+    assert execution["take_profit_amounts"] == {"tp1": 0.5, "tp2": 0.375}
+    assert client.created[0][5]["takeProfitPrice"] == "110.00"
+    assert client.created[1][5]["takeProfitPrice"] == "120.00"
+    assert client.created[0][5]["reduceOnly"] is True
+    assert client.created[1][5]["reduceOnly"] is True
+    assert client.cancelled == []
