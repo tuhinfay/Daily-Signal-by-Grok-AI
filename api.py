@@ -5725,7 +5725,7 @@ async function loadSocialPublishingSettings(){
   socialField('social_coin_daily_limit').value=c.coin_daily_limit??1;
   const hourBox=socialField('social_signal_hours');if(hourBox){hourBox.innerHTML=Array.from({length:24},(_,h)=>'<label style="display:flex;align-items:center;gap:5px"><input type="checkbox" value="'+h+'" '+((c.signal_time_hours||[]).includes(h)?'checked':'')+'> '+String(h).padStart(2,'0')+':00</label>').join('');}
   toggleSocialSignalTimeMode();
-  for(const [name,row] of Object.entries(d.credentials||{})){const el=socialField('social_'+name+'_credential_status');if(el)el.textContent=row.configured?'Credentials saved · encrypted':'Not configured';}
+  for(const [name,row] of Object.entries(d.credentials||{})){const el=socialField('social_'+name+'_credential_status');if(el)el.textContent=row.configured?'Credentials saved · encrypted':(row.legacy_credentials_unreadable?'Previous encrypted credentials need re-entry':'Not configured');}
  }catch(e){}
 }
 async function saveSocialCredentials(platform){
