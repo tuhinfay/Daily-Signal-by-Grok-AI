@@ -6,6 +6,91 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any, Callable
+import hashlib
+import threading
+import time
+
+_EXECUTION_CACHE_LOCK = threading.RLock()
+_MARKET_CACHE = {}
+_LEVERAGE_CACHE = {}
+_ENTRY_SETTINGS_CACHE = {}
+_MARKET_CACHE_TTL = 300.0
+_LEVERAGE_CACHE_TTL = 180.0
+_ENTRY_SETTINGS_CACHE_TTL = 900.0
+
+
+def _credential_cache_token(client):
+    key = str(getattr(client, 'apiKey', '') or '')
+    return hashlib.sha256(key.encode()).hexdigest()[:16] if key else None
+
+
+def _load_markets_cached(client, exchange_id, mode):
+    """Reuse market metadata across short-lived CCXT clients; never cache credentials."""
+    token = _credential_cache_token(client)
+    if token:
+        cache_key = (str(exchange_id), str(mode), token)
+        now = time.monotonic()
+        with _EXECUTION_CACHE_LOCK:
+            cached = _MARKET_CACHE.get(cache_key)
+            if cached and now - cached[0] < _MARKET_CACHE_TTL:
+                setter = getattr(client, 'set_markets', None)
+                if callable(setter):
+                    setter(cached[1])
+                    return client.markets
+    markets = client.load_markets()
+    if token and isinstance(markets, dict) and markets:
+        with _EXECUTION_CACHE_LOCK:
+            _MARKET_CACHE[cache_key] = (time.monotonic(), markets.copy())
+    return markets
+
+
+def _cached_max_tier_leverage(client, exchange_id, mode, symbol, market, notional_usd):
+    token = _credential_cache_token(client)
+    if not token:
+        return _max_tier_leverage(client, symbol, market, notional_usd)
+    key = (str(exchange_id), str(mode), token, str(symbol), round(float(notional_usd or 0), 2))
+    now = time.monotonic()
+    with _EXECUTION_CACHE_LOCK:
+        item = _LEVERAGE_CACHE.get(key)
+        if item and now - item[0] < _LEVERAGE_CACHE_TTL:
+            return item[1]
+    value = _max_tier_leverage(client, symbol, market, notional_usd)
+    with _EXECUTION_CACHE_LOCK:
+        _LEVERAGE_CACHE[key] = (time.monotonic(), value)
+    return value
+
+
+def _configure_entry_settings(client, exchange_id, mode, symbol, leverage, margin_mode):
+    """Avoid repeating confirmed margin/position-mode/leverage writes for every trade."""
+    token = _credential_cache_token(client)
+    key = (str(exchange_id), str(mode), token, str(symbol), int(leverage), str(margin_mode))
+    now = time.monotonic()
+    if token:
+        with _EXECUTION_CACHE_LOCK:
+            stamp = _ENTRY_SETTINGS_CACHE.get(key)
+            if stamp and now - stamp < _ENTRY_SETTINGS_CACHE_TTL:
+                return
+    try:
+        client.set_margin_mode('isolated' if margin_mode == 'ISOLATED' else 'cross', symbol)
+    except Exception as exc:
+        msg = str(exc).lower()
+        if not any(x in msg for x in ('no need to change', 'same margin mode', 'margin mode is the same')):
+            raise
+    try:
+        client.set_position_mode(True, symbol)
+    except Exception as exc:
+        msg = str(exc).lower()
+        if not any(x in msg for x in ('not modified', 'no need to change', 'same position mode', 'already')):
+            raise RuntimeError(f'POSITION_MODE_SET_FAILED: {str(exc)[:160]}')
+    try:
+        client.set_leverage(leverage, symbol, {})
+    except Exception as exc:
+        from scanner.exchange_adapters import get_exchange_adapter
+        if not get_exchange_adapter(exchange_id).leverage_already_set(exc):
+            raise
+    if token:
+        with _EXECUTION_CACHE_LOCK:
+            _ENTRY_SETTINGS_CACHE[key] = time.monotonic()
 
 
 def _now() -> str:
@@ -250,14 +335,14 @@ def execute_entry(
         client = None
         try:
             client = client_factory(exchange_id, mode)
-            client.load_markets()
+            _load_markets_cached(client, exchange_id, mode)
             market_symbol, market = _symbol_for_market(client, symbol)
             row["symbol"] = market_symbol
             reference_price = float(price)
             if str(order_type or "MARKET").upper() == "MARKET":
                 reference_price = _fetch_reference_price(client, market_symbol)
             row["exchange_reference_price"] = reference_price
-            max_leverage = _max_tier_leverage(client, market_symbol, market, float(notional_usd))
+            max_leverage = _cached_max_tier_leverage(client, exchange_id, mode, market_symbol, market, float(notional_usd))
             leverage = int(max_leverage) if use_max_leverage else int(requested_leverage)
             row["max_leverage"] = max_leverage
             row["use_max_leverage"] = bool(use_max_leverage)
@@ -303,28 +388,7 @@ def execute_entry(
                 raise RuntimeError(f"BELOW_MINIMUM_NOTIONAL ({min_cost} USDT)")
             if max_cost is not None and actual_notional > float(max_cost):
                 raise RuntimeError(f"ABOVE_MAXIMUM_NOTIONAL ({max_cost} USDT)")
-            try:
-                client.set_margin_mode("isolated" if margin_mode == "ISOLATED" else "cross", market_symbol)
-            except Exception as exc:
-                msg = str(exc).lower()
-                if not any(x in msg for x in ("no need to change", "same margin mode", "margin mode is the same")):
-                    raise
-            try:
-                client.set_position_mode(True, market_symbol)
-            except Exception as exc:
-                msg = str(exc).lower()
-                if not any(x in msg for x in ("not modified", "no need to change", "same position mode", "already")):
-                    raise RuntimeError(f"POSITION_MODE_SET_FAILED: {str(exc)[:160]}")
-            try:
-                client.set_leverage(leverage, market_symbol, {})
-            except Exception as exc:
-                # Bybit returns retCode 110043 when the requested leverage is
-                # already configured. Treat only this exact no-op as success.
-                message = str(exc).lower()
-                from scanner.exchange_adapters import get_exchange_adapter
-                already_set = get_exchange_adapter(exchange_id).leverage_already_set(exc)
-                if not already_set:
-                    raise
+            _configure_entry_settings(client, exchange_id, mode, market_symbol, leverage, margin_mode)
             params = _position_params(exchange_id, side, margin_mode)
             params["stopLoss"] = {"triggerPrice": client.price_to_precision(market_symbol, float(stop_loss))}
             if take_profit is not None:
@@ -412,7 +476,7 @@ def execute_add(*, execution: dict, exchange_id: str, mode: str, symbol: str, si
         client_factory = create_exchange
     client = client_factory(exchange_id, mode)
     try:
-        client.load_markets()
+        _load_markets_cached(client, exchange_id, mode)
         market_symbol, market = _symbol_for_market(client, symbol)
         reference_price = _fetch_reference_price(client, market_symbol)
         wanted = str(side).upper()
@@ -543,7 +607,7 @@ def execute_reduce(
         client_factory = create_exchange
     client = client_factory(exchange_id, mode)
     try:
-        client.load_markets()
+        _load_markets_cached(client, exchange_id, mode)
         market_symbol, market = _symbol_for_market(client, execution.get("symbol") or execution.get("requested_symbol") or "")
         positions = client.fetch_positions([market_symbol])
         wanted = str(side).upper()
@@ -571,14 +635,24 @@ def execute_reduce(
             filled = float(order.get("filled") or 0)
         if filled <= 0 and status not in ("closed", "filled"):
             raise RuntimeError("CLOSE_ORDER_NOT_CONFIRMED")
-        remaining_positions = client.fetch_positions([market_symbol])
-        remaining_position = next((p for p in remaining_positions or []
-                                   if str(p.get("symbol")) == market_symbol
-                                   and str(p.get("side") or "").upper() == wanted
-                                   and float(p.get("contracts") or 0) > 0), None)
-        remaining_amount = float(remaining_position.get("contracts") or 0) if remaining_position else 0.0
-        close_confirmed = remaining_amount <= max(1e-12, contracts * 1e-8)
-        closed_amount = max(0.0, contracts - remaining_amount)
+        # A confirmed fill for the full rounded close amount is sufficient evidence
+        # for a full exit; avoid a second fetch_positions round trip on the hot path.
+        requested_fraction = max(0.0, min(float(fraction), 1.0))
+        fully_requested = requested_fraction >= 0.999999 and amount >= contracts * (1.0 - 1e-8)
+        fill_confirmed = filled > 0 and filled >= amount * (1.0 - 1e-8)
+        if fully_requested and fill_confirmed:
+            remaining_amount = 0.0
+            closed_amount = min(contracts, filled)
+            close_confirmed = True
+        else:
+            remaining_positions = client.fetch_positions([market_symbol])
+            remaining_position = next((p for p in remaining_positions or []
+                                       if str(p.get("symbol")) == market_symbol
+                                       and str(p.get("side") or "").upper() == wanted
+                                       and float(p.get("contracts") or 0) > 0), None)
+            remaining_amount = float(remaining_position.get("contracts") or 0) if remaining_position else 0.0
+            close_confirmed = remaining_amount <= max(1e-12, contracts * 1e-8)
+            closed_amount = max(0.0, contracts - remaining_amount)
         close_price = order.get("average") or order.get("price")
         entry_price = position.get("entryPrice") or position.get("average") or position.get("entryPrice")
         estimated_pnl = None
