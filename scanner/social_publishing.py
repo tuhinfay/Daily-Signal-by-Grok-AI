@@ -341,7 +341,7 @@ def _signal_template_context(payload: Dict[str, Any]) -> Dict[str, str]:
         base = symbol
     base = "".join(ch for ch in base if ch.isalnum()) or "MARKET"
     side = str(payload.get("side") or "LONG").upper()
-    style_name = str(payload.get("trade_style") or "").lower()
+    style_name = str(payload.get("trade_style") or payload.get("style") or ((payload.get("styles") or [""])[0]) or "").lower()
     if not style_name:
         tf_hint = str(payload.get("entry_timeframe") or "15m").lower()
         style_name = "scalp" if tf_hint == "5m" else "swing" if tf_hint == "1h" else "day"
@@ -371,7 +371,9 @@ def _signal_template_context(payload: Dict[str, Any]) -> Dict[str, str]:
         rr += " · TP2 1:" + str(rr2)
 
     # Only use analysis facts that are actually present in the signal payload.
-    summary = str(payload.get("analysis_summary") or payload.get("reason_summary") or payload.get("signal_reason") or "").strip()
+    reasons = payload.get("reasons") if isinstance(payload.get("reasons"), list) else []
+    reasons_text = " · ".join(str(item).strip() for item in reasons if str(item).strip())
+    summary = str(payload.get("analysis_summary") or payload.get("reason_summary") or payload.get("signal_reason") or reasons_text).strip()
     details = str(payload.get("analysis_details") or payload.get("analysis_reason") or payload.get("reason") or "").strip()
     trend = str(payload.get("trend_summary") or payload.get("trend") or "").strip()
     rsi = payload.get("rsi")
@@ -385,7 +387,7 @@ def _signal_template_context(payload: Dict[str, Any]) -> Dict[str, str]:
     if not summary:
         summary = trend or ("Current " + tf + " setup is aligned with the signal direction; wait for candle confirmation.")
     if not details:
-        facts = [x for x in (trend, momentum_text) if x]
+        facts = [x for x in (reasons_text, trend, momentum_text) if x]
         details = " | ".join(facts) if facts else summary
     return {
         "base": base, "side": side, "direction": "🟢 LONG" if side == "LONG" else "🔴 SHORT",
