@@ -655,3 +655,45 @@ def test_market_order_sizing_uses_exchange_executable_side_quote():
     assert _fetch_reference_price(client, "BTC/USDT:USDT", "LONG") == 101.0
     assert _fetch_reference_price(client, "BTC/USDT:USDT", "SHORT") == 99.0
     assert _fetch_reference_price(client, "BTC/USDT:USDT") == 100.0
+
+
+def test_market_entry_fetches_executable_quote_after_preflight_configuration():
+    events = []
+
+    class OrderedExchange(FakeExchange):
+        def load_markets(self):
+            events.append("markets")
+            return super().load_markets()
+
+        def fetch_leverage_tiers(self, symbols):
+            events.append("tiers")
+            return super().fetch_leverage_tiers(symbols)
+
+        def fetch_balance(self, params=None):
+            events.append("balance")
+            return super().fetch_balance(params)
+
+        def set_margin_mode(self, *args):
+            events.append("margin")
+            return super().set_margin_mode(*args)
+
+        def set_position_mode(self, *args):
+            events.append("position_mode")
+            return super().set_position_mode(*args)
+
+        def set_leverage(self, leverage, *args):
+            events.append("leverage")
+            return super().set_leverage(leverage, *args)
+
+        def fetch_ticker(self, symbol):
+            events.append("ticker")
+            return super().fetch_ticker(symbol)
+
+        def create_order(self, *args):
+            events.append("order")
+            return super().create_order(*args)
+
+    client = OrderedExchange()
+    result = _run({"binance": client})
+    assert result["results"]["binance"]["status"] == "OPEN"
+    assert events.index("leverage") < events.index("ticker") < events.index("order")
