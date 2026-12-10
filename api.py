@@ -2861,29 +2861,23 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
         if entry <= 0 or qty <= 0:
             continue
 
-        # Optional per-position DCA: adverse move from latest fill, bounded by count and optional range.
-        if t.get("advanced_dca_enabled") and not t.get("tp1_filled") and not t.get("auto_trade") and int(t.get("dca_count") or 0) < int(t.get("dca_max_orders") or 3):
-            adds = int(t.get("dca_count") or 0); hist = t.get("dca_history") or []
+        # Manual positions call the shared DCA planner so Advanced Option supports Hybrid Smart.
+            adds = int(t.get("dca_count") or 0)
+            dca_cfg = {
+                "dca_mode": t.get("dca_mode", "traditional"),
+                "dca_gap_pct": t.get("dca_gap_pct"), "dca_max_orders": t.get("dca_max_orders"),
+                "dca_reference_mode": t.get("dca_reference_mode"), "dca_smart_catchup": t.get("dca_smart_catchup", True),
+                "dca_atr_multiplier": t.get("dca_atr_multiplier", 1.0),
+                "dca_confirmation_score": t.get("dca_confirmation_score", 2),
+                "dca_fixed_fallback": t.get("dca_fixed_fallback", True),
+            }
+            plan = _auto_dca_trigger_plan(t, price, dca_cfg)
+            adverse = bool(plan)
+            step = int((plan or {}).get("step") or t.get("dca_next_step") or (adds + 1))
+            ref_mode = str((plan or {}).get("ref_mode") or t.get("dca_reference_mode") or "original")
+            original = float((plan or {}).get("original") or t.get("original_entry") or t.get("dca_reference_entry") or entry)
             gap = max(0.001, min(float(t.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
-            ref_mode = str(t.get("dca_reference_mode") or "original").lower()
-            original = float(t.get("original_entry") or (hist[0].get("price") if hist else entry) or entry)
-            if ref_mode == "original":
-                step = max(1, int(t.get("dca_next_step") or (adds + 1)))
-                anchor = original
-                threshold = gap * step
-            elif ref_mode == "average":
-                anchor = entry
-                threshold = gap
-            else:
-                anchor = float(hist[-1].get("price") or entry) if hist else entry
-                threshold = gap
-            adverse = price <= anchor * (1-threshold) if side == "LONG" else price >= anchor * (1+threshold)
-            if t.get("dca_smart_catchup") and ref_mode != "original" and t.get("dca_wait_rearm"):
-                recovered = price >= anchor * (1-threshold) if side == "LONG" else price <= anchor * (1+threshold)
-                if recovered:
-                    t["dca_wait_rearm"] = False
-                adverse = False
-            adverse_from_original = ((original-price)/original*100.0) if side == "LONG" and original > 0 else ((price-original)/original*100.0) if original > 0 else 0.0
+            adverse_from_original = float((plan or {}).get("adverse_pct") or 0.0)
             lower, upper = float(t.get("dca_lower_price") or 0), float(t.get("dca_upper_price") or 0)
             in_range = (not lower or price >= lower) and (not upper or price <= upper)
             base = float(t.get("auto_dca_base_usd") or t.get("notional") or 0)
