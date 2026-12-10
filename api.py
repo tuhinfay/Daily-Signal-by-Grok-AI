@@ -416,26 +416,12 @@ def _execute_exchange_reduce_unlocked(trade, fraction=1.0):
                 row["estimated_realized_pnl"] = round(previous_estimate + float(result["estimated_realized_pnl"]), 8)
             if result.get("status") == "CLOSED":
                 row["status"] = "CLOSED"
-                try:
-                    close_summary = execution_manager.fetch_position_close_summary(
-                        execution=row, exchange_id=exchange_id, mode=mode,
-                        side=trade["side"], entry_price=row.get("actual_entry_price") or row.get("average_price"))
-                    if close_summary.get("available"):
-                        row.update({
-                            "actual_close_price": close_summary.get("close_price"),
-                            "actual_closed_amount": close_summary.get("closed_amount"),
-                            "gross_realized_pnl": close_summary.get("gross_realized_pnl"),
-                            "trading_fees": close_summary.get("trading_fees"),
-                            "funding_pnl": close_summary.get("funding_pnl"),
-                            "net_realized_pnl": close_summary.get("net_realized_pnl"),
-                            "accounting_status": close_summary.get("accounting_status"),
-                            "close_history_pending": close_summary.get("net_realized_pnl") is None,
-                        })
-                    else:
-                        row["close_history_pending"] = True
-                except Exception as history_exc:
-                    row["close_history_pending"] = True
-                    row["close_history_error"] = str(history_exc)[:180]
+                row.update({
+                    "actual_close_price": result.get("average_price"),
+                    "actual_closed_amount": result.get("closed_amount"),
+                    "close_history_pending": True,
+                    "close_history_checked_at": None,
+                })
             else:
                 row["status"] = "OPEN"
                 row["amount"] = result.get("remaining_amount")
