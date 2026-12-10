@@ -5173,6 +5173,10 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div><em>Unrealized PnL</em><strong id="aUnrealized">—</strong></div>
       <div><em>Realized PnL</em><strong id="aReal">—</strong></div>
     </div>
+    <details class="card" style="margin-top:10px">
+      <summary style="cursor:pointer;font-weight:700">Starting Balance · Account History</summary>
+      <div style="padding:12px 0"><em>Starting Balance</em><strong id="aStart">—</strong></div>
+    </details>
     <div class="actions"><button class="btn bad" onclick="clearAllAccountData()">Clear All Trade & Account Data</button></div>
     <div class="fund-tools">
       <input id="fundAmount" type="number" min="0.01" step="any" placeholder="Enter USDT amount">
@@ -5617,7 +5621,7 @@ function marketSummaryHTML(t){
  const pct=(v)=>'<span class="'+(Number(v)>=0?'up':'dn')+'">'+(v==null?'—':(Number(v)>0?'+':'')+fmt(v)+'%')+'</span>';
  return '<div class="market-summary"><span class="ms-label">24H</span><span>O: <b class="open">'+price(t.daily_open)+'</b></span><span>H: <b class="high">'+price(t.daily_high)+'</b></span><span>L: <b class="low">'+price(t.daily_low)+'</b></span><span>1D '+pct(t.change_1d_pct)+'</span><span>2D '+pct(t.change_2d_pct)+'</span><span>7D '+pct(t.change_7d_pct)+'</span><span>30D '+pct(t.change_30d_pct)+'</span><span>1Y '+pct(t.change_1y_pct)+'</span><span>S: <b class="support">'+price(m.support)+'</b></span><span>R: <b class="resistance">'+price(m.resistance)+'</b></span></div>';
 }
-function setAcc(a){if(!a)return;sBal.textContent='$'+fmt(a.balance);sEq.textContent='$'+fmt(a.equity);sReal.textContent=(a.realized_pnl>=0?'+':'')+'$'+fmt(a.realized_pnl);sReal.className=a.realized_pnl>=0?'up':'dn';if(window.aBal){aBal.textContent='$'+fmt(a.balance);aAvailable.textContent='$'+fmt(a.available_balance??a.balance);aUsedMargin.textContent='$'+fmt(a.used_margin??0);aEq.textContent='$'+fmt(a.equity);const unrealized=Number(a.unrealized_pnl??(Number(a.equity||0)-Number(a.balance||0)));aUnrealized.textContent=(unrealized>=0?'+':'-')+'$'+fmt(Math.abs(unrealized));aUnrealized.className=unrealized>=0?'up':'dn';aReal.textContent=(Number(a.realized_pnl||0)>=0?'+':'-')+'$'+fmt(Math.abs(Number(a.realized_pnl||0)));aReal.className=Number(a.realized_pnl||0)>=0?'up':'dn';}}
+function setAcc(a){if(!a)return;sBal.textContent='$'+fmt(a.balance);sEq.textContent='$'+fmt(a.equity);sReal.textContent=(a.realized_pnl>=0?'+':'')+'$'+fmt(a.realized_pnl);sReal.className=a.realized_pnl>=0?'up':'dn';if(window.aBal){if(window.aStart)aStart.textContent='$'+fmt(a.start_balance);aBal.textContent='$'+fmt(a.balance);aAvailable.textContent='$'+fmt(a.available_balance??a.balance);aUsedMargin.textContent='$'+fmt(a.used_margin??0);aEq.textContent='$'+fmt(a.equity);const unrealized=Number(a.unrealized_pnl??(Number(a.equity||0)-Number(a.balance||0)));aUnrealized.textContent=(unrealized>=0?'+':'-')+'$'+fmt(Math.abs(unrealized));aUnrealized.className=unrealized>=0?'up':'dn';aReal.textContent=(Number(a.realized_pnl||0)>=0?'+':'-')+'$'+fmt(Math.abs(Number(a.realized_pnl||0)));aReal.className=Number(a.realized_pnl||0)>=0?'up':'dn';}}
 function renderStats(st,el){if(!st||!el)return;el.innerHTML=`
   <div class="metric"><label>Trades</label><b>${st.total_trades||0}</b></div>
   <div class="metric"><label>Win / Loss</label><b class="up">${st.wins||0}</b> / <b class="dn">${st.losses||0}</b>${st.breakeven?` <small class="muted" title="Breakeven: closed trade with zero net profit or loss">· ${st.breakeven} Breakeven</small>`:""}</div>
