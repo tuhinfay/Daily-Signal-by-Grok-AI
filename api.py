@@ -1435,7 +1435,12 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
         columns = ["open", "high", "low", "close", "volume"]
         values = [float(candle[name]) for name in ("o", "h", "l", "c", "v")]
         live_frame.loc[candle_time, columns] = values
-        enriched = add_indicators(live_frame.sort_index())
+        live_frame = live_frame.sort_index()
+        # Carry the forming candle forward so the next candle starts from a complete,
+        # contiguous history instead of waiting for the next REST refresh.
+        keep = max(60, int(config.CANDLE_LIMIT.get(timeframe, 120)))
+        _trade_indicator_frames.setdefault(key, {})[timeframe] = live_frame.iloc[-keep:].copy()
+        enriched = add_indicators(live_frame)
         row, previous = get_latest(enriched), get_prev(enriched, 1)
         if not row:
             return
@@ -1456,6 +1461,7 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
             adx_tf = "1h" if style == "scalp" else "4h"
             rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
             entry_tf = str(position.get("entry_timeframe") or {"scalp": "5m", "day": "15m", "swing": "1h"}.get(style, "15m")).lower()
+            indicator_updated = timeframe in (adx_tf, rsi_tf, entry_tf)
             if timeframe == adx_tf:
                 for field, column in (("signal_adx", "adx"), ("signal_di_plus", "di_plus"), ("signal_di_minus", "di_minus")):
                     value = _finite_value(row, column)
@@ -1477,10 +1483,12 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
                 value = _finite_value(row, "atr")
                 if value is not None:
                     position["signal_atr"] = round(value, 8)
-            position["indicator_source"] = "WEBSOCKET"
-            position["indicator_updated_at"] = stamp
+            if indicator_updated:
+                position["indicator_source"] = "WEBSOCKET"
+                position["indicator_live_timeframe"] = timeframe
+                position["indicator_updated_at"] = stamp
             # Persist candle-close snapshots only; intrabar updates stay in RAM.
-            if candle_closed:
+            if candle_closed and indicator_updated:
                 db.save_trade(position)
     except Exception as exc:
         print(f"[trade-indicator-ws] {key} {timeframe}: {exc}")
@@ -5167,7 +5175,8 @@ function tradeIndicatorHTML(t){
  const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':'var(--gd)'):'var(--mut)';
  const rsiColor=Number.isFinite(rsi)?((rsi>=70||rsi<=30)?'var(--rd)':((rsi>=45&&rsi<=55)?'var(--gd)':'var(--gn)')):'var(--mut)';
  const entryTf=t.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h'}[String(t.trade_style||'day').toLowerCase()]||'15m');
- const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'—')+'</b> · -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'—')+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> · ATR(14) <b>'+(Number.isFinite(atr)?fmt(atr):'—')+'</b></div>';
+ const liveBadge=!t.closed_indicator_snapshot&&String(t.indicator_source||'').toUpperCase()==='WEBSOCKET'?' <span class="tag" title="Updated from live candle stream">LIVE</span>':'';
+ const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'—')+'</b> · -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'—')+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> · ATR(14) <b>'+(Number.isFinite(atr)?fmt(atr):'—')+'</b>'+liveBadge+'</div>';
  return summary+timeframeHTML({timeframe_trends:trends,bias_1d:snap.bias_1d||t.bias_1d,bias_4h:snap.bias_4h||t.bias_4h,entry_timeframe:entryTf});
 }
 
