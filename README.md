@@ -1127,11 +1127,23 @@ Never copy .env or a live database into a public repository or ZIP.
 - TP and SL percentages are calculated from the current average entry. After each successful DCA, both levels are recalculated from the new weighted-average entry.
 - This mode is OFF by default. The exchange SL is installed natively where supported, but the single TP trigger and full-close action are app-managed: keep the VPS price monitor running. Configure the TP/SL percentages and verify the resulting exchange protection in Demo before using Live.
 
-### Configurable Smart DCA
-- DCA remains optional. When enabled, the default sizing multiplier is **1.5x** (Martingale); users can set 1.0x for equal-size adds or choose another multiplier up to 5.0x. Maximum add count can be configured up to 100 adds (the default remains 2); DCA increases exposure and liquidation risk, so use a conservative count and position size.
-- Trigger reference can be selected as **original first entry**, **current average entry**, or **previous DCA fill**.
-- Smart catch-up is ON by default. If price gaps across several original-entry DCA levels in one move, the engine places only one add at the current observed price and advances the next original-entry trigger beyond the already-crossed levels. With average-entry / previous-fill references, it waits for price to recover through the next trigger before re-arming. It does not fire a burst of missed orders on later price-monitor ticks.
-- Smart catch-up does not guarantee a fill at the exact crash low; execution uses the current observed mark/market price and exchange order constraints. DCA increases exposure and liquidation risk.
+### Traditional and Hybrid Smart DCA
+- DCA remains optional in both **Manual Trade → Advanced** and **Auto Trade → Advanced**. Users can choose **Traditional · Fixed %** or **Hybrid Smart · 1H + 4H**; Traditional remains the default so existing behaviour is preserved.
+- Traditional mode retains the percentage-gap trigger, sizing multiplier, maximum order count, catch-up and reference selection.
+- Hybrid Smart uses 4H swing Support/Resistance as the higher-timeframe zone and 1H swing levels for refinement. ATR sizes the zone; a 1H rejection/reclaim candle, RSI direction and volume ratio contribute to the confirmation score.
+- Fixed % fallback is used only when the required 1H/4H zone history is unavailable and the fallback option is enabled. If zones are misaligned, invalidated or lack confirmation, the engine waits instead of placing a blind percentage add.
+- Hybrid Smart has a configurable cooldown (default **300 seconds**) and one-fill-per-zone protection. The same zone cannot trigger another add until price leaves the zone and retests it. Set cooldown to 0 only if you deliberately want to disable the time delay; zone re-entry protection remains active.
+- Maximum add count can be configured up to **100** (default remains 2). The existing 1.5x sizing multiplier remains the default; DCA increases exposure and liquidation risk, so use conservative position sizes and order limits.
+- The three references remain distinct: **Original First Entry** (confirmed initial fill, immutable after the first DCA), **Current Average Entry** (weighted average of all confirmed fills), and **Previous DCA Fill** (last confirmed add fill). These values are displayed on running and closed trades. Pending or rejected orders do not become a DCA fill reference.
+- Smart catch-up still prevents a burst of missed percentage orders when price gaps across multiple original-entry levels. It places at most one add per decision and advances the next reference step.
+- Hybrid zone candles come from the scanner's cached public 1H/4H candle context. Order sizing and fills use the selected execution exchange's own ticker and confirmed order/position data. This keeps analysis and venue execution separate; small venue-to-venue price differences can remain.
+- Neither DCA mode guarantees a fill at the exact low/high. Exchange latency, spread, slippage, fees, funding and liquidation remain relevant risks.
+
+### Exchange execution latency
+- Entry execution reuses short-lived market metadata, leverage-tier and confirmed symbol-setting caches, while obtaining the reference ticker from the selected exchange before sizing the order.
+- A full close uses the exchange position size and submits a reduce-side market order. If the exchange response confirms the full fill, the hot path skips a redundant second position fetch.
+- Conditional stop/trailing cleanup and detailed close fill/fee/funding accounting are reconciled in the background after the close confirmation. Cleanup and accounting remain retryable; the user-facing close request no longer waits for every history and cancellation endpoint.
+- These optimizations reduce avoidable round trips but cannot remove exchange/network latency or guarantee a specific execution price.
 
 ## 18. Current release notes and exact configuration (3 December 2026)
 
