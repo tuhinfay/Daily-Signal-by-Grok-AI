@@ -1051,6 +1051,26 @@ def update_position_take_profit(
         try: client.close()
         except Exception: pass
 
+def fetch_protection_order_status(*, execution: dict, exchange_id: str, mode: str,
+                                   order_id: str, client_factory=None) -> dict:
+    """Read a tracked native TP order so VPS recovery can recognize exchange-side fills."""
+    if client_factory is None:
+        from scanner.exchange_manager import create_exchange
+        client_factory = create_exchange
+    client = client_factory(exchange_id, mode)
+    try:
+        client.load_markets()
+        market_symbol, _ = _symbol_for_market(client, execution.get("symbol") or execution.get("requested_symbol") or "")
+        order = _fetch_order(client, str(order_id), market_symbol)
+        return {"status": str(order.get("status") or "unknown").lower(),
+                "filled": float(order.get("filled") or 0),
+                "amount": float(order.get("amount") or 0),
+                "updated_at": _now()}
+    finally:
+        try: client.close()
+        except Exception: pass
+
+
 def preflight_entry(
     *, exchange_ids: list[str], mode: str, symbol: str, side: str,
     price: float, notional_usd: float, requested_leverage: int,
