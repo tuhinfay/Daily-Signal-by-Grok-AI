@@ -2883,16 +2883,70 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             base = float(t.get("auto_dca_base_usd") or t.get("notional") or 0)
             add_notional = base * (max(1.0, min(float(t.get("dca_multiplier") or 1.5), 5.0)) ** adds)
             add_margin = add_notional / max(1, int(t.get("leverage") or 1))
-            if adverse and in_range and add_notional > 0 and (
-                _execute_exchange_add(t, add_notional, price).get("ok")
-                if t.get("exchange_executions") else add_margin <= max(0.0, float(_account.get("balance") or 0))
-            ):
-                add_qty = add_notional / price; old_qty = float(t.get("qty") or 0); new_qty = old_qty + add_qty
+            if adverse and in_range and add_notional > 0:
+                old_qty = float(t.get("qty") or 0)
                 old_entry = float(t.get("entry") or entry)
+                add_fill_price = float(price)
+                if t.get("exchange_executions"):
+                    exchange_add = _execute_exchange_add(t, add_notional, price, auto_dca=True)
+                    if not exchange_add.get("ok"):
+                        t["last_dca_rejection"] = exchange_add.get("error") or "Exchange rejected automatic DCA"
+                        t["last_dca_rejection_at"] = datetime.now(timezone.utc).isoformat()
+                        db.save_trade(t)
+                        continue
+                    if exchange_add.get("pending"):
+                        t["auto_dca_pending"] = True
+                        t["auto_dca_pending_batch_id"] = exchange_add.get("batch_id")
+                        t["auto_dca_pending_before_qty"] = old_qty
+                        t["auto_dca_pending_before_entry"] = old_entry
+                        t["auto_dca_pending_reason"] = (plan or {}).get("reason")
+                        db.save_trade(t)
+                        continue
+                    active_rows = [x for x in (t.get("exchange_executions") or {}).values()
+                                   if x.get("status") == "OPEN" and x.get("actual_position_amount") and x.get("actual_entry_price")]
+                    actual_qty = sum(float(x.get("actual_position_amount") or 0) for x in active_rows)
+                    actual_cost = sum(float(x.get("actual_position_amount") or 0) * float(x.get("actual_entry_price") or 0) for x in active_rows)
+                    if actual_qty <= old_qty + 1e-12 or actual_cost <= 0:
+                        t["auto_dca_pending"] = True
+                        t["auto_dca_pending_batch_id"] = exchange_add.get("batch_id")
+                        t["auto_dca_pending_before_qty"] = old_qty
+                        t["auto_dca_pending_before_entry"] = old_entry
+                        t["auto_dca_pending_reason"] = (plan or {}).get("reason")
+                        db.save_trade(t)
+                        continue
+                    new_qty = actual_qty
+                    add_qty = actual_qty - old_qty
+                    add_fill_price = max(0.0, actual_cost - old_qty * old_entry) / add_qty if add_qty > 0 else price
+                    t["entry"] = round(actual_cost / actual_qty, 12)
+                    t["qty"] = round(new_qty, 12)
+                    t["notional"] = round(actual_cost, 8)
+                    t["margin"] = round(actual_cost / max(1, int(t.get("leverage") or 1)), 8)
+                else:
+                    if add_margin > max(0.0, float(_account.get("balance") or 0)):
+                        t["last_dca_rejection"] = f"Insufficient paper balance for DCA margin (need {add_margin:.2f} USDT)"
+                        t["last_dca_rejection_at"] = datetime.now(timezone.utc).isoformat()
+                        db.save_trade(t)
+                        continue
+                    add_qty = add_notional / price
+                    new_qty = old_qty + add_qty
+                    if new_qty <= 0:
+                        continue
+                    t["entry"] = round((old_entry * old_qty + price * add_qty) / new_qty, 8)
+                    t["qty"] = round(new_qty, 8)
+                    t["notional"] = round(float(t.get("notional") or 0) + add_notional, 2)
+                    t["margin"] = round(float(t.get("margin") or 0) + add_margin, 2)
                 if new_qty > 0:
-                    t["entry"] = round((old_entry*old_qty + price*add_qty)/new_qty, 8); t["qty"] = round(new_qty, 8)
-                    t["notional"] = round(float(t.get("notional") or 0)+add_notional, 2); t["margin"] = round(float(t.get("margin") or 0)+add_margin, 2)
-                    t["dca_count"] = adds+1; t.setdefault("dca_history", []).append({"price":price,"qty":round(add_qty,8),"notional":round(add_notional,2),"margin":round(add_margin,2),"created_at":datetime.now(timezone.utc).isoformat(),"auto":True})
+                    t["dca_count"] = adds + 1
+                    t["previous_dca_fill"] = round(float(add_fill_price), 12)
+                    t.setdefault("dca_history", []).append({
+                        "price": round(float(add_fill_price), 12), "qty": round(add_qty, 8),
+                        "notional": round(add_qty * float(add_fill_price), 8),
+                        "margin": round(add_qty * float(add_fill_price) / max(1, int(t.get("leverage") or 1)), 8),
+                        "created_at": datetime.now(timezone.utc).isoformat(), "auto": True,
+                        "exchange": bool(t.get("exchange_executions")),
+                        "trigger_mode": (plan or {}).get("trigger_mode", "TRADITIONAL"),
+                        "reason": (plan or {}).get("reason"),
+                    })
                     entry = float(t["entry"]); qty = float(t["qty"])
                     if t.get("dca_smart_catchup") and ref_mode == "original" and gap > 0 and original > 0:
                         skipped_steps = int(max(0.0, adverse_from_original) / (gap * 100.0))
