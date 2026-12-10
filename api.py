@@ -213,17 +213,40 @@ def _sync_exchange_take_profits(trade, only_slots=None):
     tp2_fraction_after_tp1 = max(0.0, min(float(trade.get("tp2_remaining_close_pct") or TP2_REMAINING_CLOSE_PCT), 99.0)) / 100.0
     failures = {}
     wanted_slots = set(only_slots or ("tp1", "tp2"))
-    for exchange_id, row in executions.items():
-        if row.get("status") != "OPEN":
-            continue
+    active_rows = [(exchange_id, row) for exchange_id, row in executions.items() if row.get("status") == "OPEN"]
+    # Read native order state first. This prevents the VPS from duplicating a
+    # partial close that the exchange already executed while the app was offline.
+    for exchange_id, row in active_rows:
+        ids = row.get("take_profit_order_ids") or {}
+        for slot in ("tp1", "tp2"):
+            order_id = ids.get(slot)
+            if not order_id or row.get(slot + "_order_filled"):
+                continue
+            try:
+                state = execution_manager.fetch_protection_order_status(
+                    execution=row, exchange_id=exchange_id, mode=mode, order_id=order_id)
+                row[slot + "_order_status"] = state.get("status")
+                if state.get("status") in ("closed", "filled"):
+                    row[slot + "_order_filled"] = True
+                    row[slot + "_order_filled_at"] = datetime.now(timezone.utc).isoformat()
+            except Exception as exc:
+                row[slot + "_order_status_error"] = str(exc)[:180]
+    if active_rows:
+        for slot in ("tp1", "tp2"):
+            if all(row.get(slot + "_order_filled") for _, row in active_rows):
+                trade[slot + "_filled"] = True
+                trade.setdefault(slot + "_filled_at", datetime.now(timezone.utc).isoformat())
+    for exchange_id, row in active_rows:
         actual_qty = float(row.get("actual_position_amount") or 0)
         if actual_qty <= 0:
             continue
         specs = []
-        if "tp1" in wanted_slots and trade.get("tp1") and not trade.get("tp1_filled"):
+        if ("tp1" in wanted_slots and trade.get("tp1") and not trade.get("tp1_filled")
+                and not row.get("tp1_order_filled")):
             fraction = 1.0 if trade.get("scalp_full_exit") else tp1_close_pct / 100.0
             specs.append(("tp1", float(trade["tp1"]), fraction))
-        if "tp2" in wanted_slots and trade.get("tp2") and not trade.get("tp2_filled"):
+        if ("tp2" in wanted_slots and trade.get("tp2") and not trade.get("tp2_filled")
+                and not row.get("tp2_order_filled")):
             fraction = (tp2_fraction_after_tp1 if trade.get("tp1_filled")
                         else (1.0 - tp1_close_pct / 100.0) * tp2_fraction_after_tp1)
             if fraction > 0:
@@ -3278,17 +3301,19 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
         if side == "LONG":
             pnl = (price - entry) * qty
             t["pnl_pct"] = round(((price - entry) / entry) * 100 * lev, 3)
+            exchange_tp_managed = bool(t.get("exchange_executions"))
             trigger = "SL" if price <= float(t.get("stop_loss") or 0) else (
-                "TP1" if t.get("tp1") and price >= float(t["tp1"]) and not t.get("tp1_filled") else (
-                    "TP2" if t.get("tp2") and price >= float(t["tp2"]) and not t.get("tp2_filled") else None
+                "TP1" if t.get("tp1") and price >= float(t["tp1"]) and not t.get("tp1_filled") and not exchange_tp_managed else (
+                    "TP2" if t.get("tp2") and price >= float(t["tp2"]) and not t.get("tp2_filled") and not exchange_tp_managed else None
                 )
             )
         else:
             pnl = (entry - price) * qty
             t["pnl_pct"] = round(((entry - price) / entry) * 100 * lev, 3)
+            exchange_tp_managed = bool(t.get("exchange_executions"))
             trigger = "SL" if price >= float(t.get("stop_loss") or float("inf")) else (
-                "TP1" if t.get("tp1") and price <= float(t["tp1"]) and not t.get("tp1_filled") else (
-                    "TP2" if t.get("tp2") and price <= float(t["tp2"]) and not t.get("tp2_filled") else None
+                "TP1" if t.get("tp1") and price <= float(t["tp1"]) and not t.get("tp1_filled") and not exchange_tp_managed else (
+                    "TP2" if t.get("tp2") and price <= float(t["tp2"]) and not t.get("tp2_filled") and not exchange_tp_managed else None
                 )
             )
 
