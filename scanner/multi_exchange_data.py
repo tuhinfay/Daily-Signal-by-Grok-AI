@@ -13,7 +13,13 @@ from typing import Any, Dict
 
 import httpx
 
-_EXCHANGE_IDS = ("binanceusdm", "bybit", "okx", "gateio", "mexc", "kucoinfutures", "hyperliquid")
+from scanner.market_data_adapters import list_market_data_adapters
+
+# Keep public market-data coverage in one registry; new registered adapters
+# automatically join cross-venue snapshots without editing this collector.
+_EXCHANGE_IDS = tuple(dict.fromkeys(
+    spec.ccxt_id for spec in list_market_data_adapters().values()
+))
 _TIMEOUT_MS = 4000
 _CACHE_TTL = 30.0
 _lock = threading.RLock()
