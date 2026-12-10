@@ -1379,3 +1379,36 @@ Credentials are encrypted with Fernet before being stored in the application dat
 
 Publishing is best-effort and requires the VPS process and network to be online. API credentials and publishing are independent of exchange trading API keys. Do not reuse exchange trading keys for social publishing.
 
+
+
+---
+
+## Exchange Adapter Architecture (Feature Branch)
+
+Exchange execution adapters and public market-data adapters are registered separately.
+
+### Execution adapter registry
+
+```text
+scanner/exchange_adapters.py
+```
+
+Each execution adapter declares its CCXT client ID, product types, demo-mode behavior, hedge-side parameters, reduce-only behavior, and native stop/trailing capabilities. Binance and Bybit are registered. Unsupported native protection is reported as unsupported; it must not be represented as enabled.
+
+### Public market-data adapter registry
+
+```text
+scanner/market_data_adapters.py
+```
+
+Public market-data adapters do not require API credentials. They define the CCXT REST client and optional CCXT Pro WebSocket client. The multi-exchange context collector obtains its venue list from this registry and uses public REST snapshots with its existing cache and background refresh.
+
+### Adding another exchange
+
+1. Add an execution adapter spec in `scanner/exchange_adapters.py` with the exact CCXT trading client ID, demo-mode method, hedge/one-way position parameters, and supported protection modes.
+2. Add a public market-data spec in `scanner/market_data_adapters.py`. Use the correct market type (spot, swap, or future) and verify the venue's CCXT/CCXT Pro client identifiers.
+3. Implement venue-specific order/protection behavior only where the venue requires it. Do not claim native trailing, SL, TP, or partial-close support until verified against the venue API.
+4. Add adapter tests with mocked clients, then run the complete Python test suite and syntax checks.
+5. Add the exchange to the UI/configuration only after demo-account order, fill, position, fee, close, and protection tests pass.
+
+Execution and market-data support are separate capabilities: registering a public price adapter does not enable order placement, and registering an execution adapter does not imply WebSocket price support.
