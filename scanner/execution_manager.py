@@ -350,9 +350,6 @@ def execute_entry(
             market_symbol, market = _symbol_for_market(client, symbol)
             row["symbol"] = market_symbol
             reference_price = float(price)
-            if str(order_type or "MARKET").upper() == "MARKET":
-                reference_price = _fetch_reference_price(client, market_symbol, side)
-            row["exchange_reference_price"] = reference_price
             max_leverage = _cached_max_tier_leverage(client, exchange_id, mode, market_symbol, market, float(notional_usd))
             leverage = int(max_leverage) if use_max_leverage else int(requested_leverage)
             row["max_leverage"] = max_leverage
@@ -400,6 +397,11 @@ def execute_entry(
             if max_cost is not None and actual_notional > float(max_cost):
                 raise RuntimeError(f"ABOVE_MAXIMUM_NOTIONAL ({max_cost} USDT)")
             _configure_entry_settings(client, exchange_id, mode, market_symbol, leverage, margin_mode)
+            # Read the executable-side quote only after all slower preflight/configuration
+            # requests, so sizing uses a price as close as possible to order submission.
+            if str(order_type or "MARKET").upper() == "MARKET":
+                reference_price = _fetch_reference_price(client, market_symbol, side)
+            row["exchange_reference_price"] = reference_price
             params = _position_params(exchange_id, side, margin_mode)
             params["stopLoss"] = {"triggerPrice": client.price_to_precision(market_symbol, float(stop_loss))}
             if take_profit is not None:
@@ -490,7 +492,6 @@ def execute_add(*, execution: dict, exchange_id: str, mode: str, symbol: str, si
         _load_markets_cached(client, exchange_id, mode)
         market_symbol, market = _symbol_for_market(client, symbol)
         wanted = str(side).upper()
-        reference_price = _fetch_reference_price(client, market_symbol, wanted)
         positions = client.fetch_positions([market_symbol])
         position = next((p for p in positions or [] if str(p.get("symbol")) == market_symbol
                          and str(p.get("side") or "").upper() == wanted
@@ -502,6 +503,9 @@ def execute_add(*, execution: dict, exchange_id: str, mode: str, symbol: str, si
         required = float(notional_usd) / max(1.0, leverage) + float(notional_usd) * 0.001
         if free + 1e-9 < required:
             raise RuntimeError(f"INSUFFICIENT_EXCHANGE_BALANCE_FOR_DCA (need {required:.4f}; available {free:.4f} USDT)")
+        # Refresh the venue-side quote after position and balance checks, immediately
+        # before calculating the DCA amount and submitting the market order.
+        reference_price = _fetch_reference_price(client, market_symbol, wanted)
         contract_size = float(market.get("contractSize") or 1)
         raw_amount = (float(notional_usd) / reference_price) / contract_size
         amount = float(client.amount_to_precision(market_symbol, raw_amount))
