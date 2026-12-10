@@ -261,6 +261,8 @@ def _execute_exchange_entry(trade, notional=None, price=None):
         trade["entry"] = round(filled_cost / filled_qty, 12)
         trade["qty"] = round(filled_qty, 12)
         trade["notional"] = round(filled_cost, 8)
+        trade["margin"] = round(filled_cost / max(1, int(trade.get("leverage") or 1)), 8)
+        _sync_initial_entry_reference(trade, trade["entry"], filled_qty, filled_cost)
         trade["filled_at"] = datetime.now(timezone.utc).isoformat()
         trade["exchange_entry_synced"] = True
     if not successful:
@@ -278,6 +280,31 @@ def _execute_exchange_entry(trade, notional=None, price=None):
         "mode": state["mode"], "target_notional_usd": round(target_notional, 2),
     }
     return {"ok": True, "exchange_results": results}
+
+def _sync_initial_entry_reference(trade, average_entry, qty=None, notional=None):
+    """Before the first DCA, keep all three references anchored to the confirmed first fill."""
+    if int(trade.get("dca_count") or 0) > 0:
+        return
+    history = trade.get("dca_history") or []
+    if len(history) > 1:
+        return
+    try:
+        fill = float(average_entry or 0)
+        if fill <= 0:
+            return
+        trade["original_entry"] = fill
+        trade["dca_reference_entry"] = fill
+        trade["previous_dca_fill"] = fill
+        if history:
+            history[0]["price"] = fill
+            if qty is not None:
+                history[0]["qty"] = round(float(qty), 12)
+            if notional is not None:
+                history[0]["notional"] = round(float(notional), 8)
+                history[0]["margin"] = round(float(notional) / max(1, int(trade.get("leverage") or 1)), 8)
+    except (TypeError, ValueError, OverflowError, IndexError):
+        return
+
 
 def _execute_exchange_entry_background(trade, notional, price):
     """Submit an already-persisted manual trade after the API response has returned."""
@@ -693,6 +720,8 @@ def _sync_exchange_execution_state():
                 trade["entry"] = round(total_cost / total_qty, 12)
                 trade["qty"] = round(total_qty, 12)
                 trade["notional"] = round(total_cost, 8)
+                trade["margin"] = round(total_cost / max(1, int(trade.get("leverage") or 1)), 8)
+                _sync_initial_entry_reference(trade, trade["entry"], total_qty, total_cost)
                 trade["exchange_entry_synced"] = True
         pending_batch = trade.get("auto_dca_pending_batch_id")
         if pending_batch:
