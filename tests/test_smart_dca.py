@@ -66,3 +66,34 @@ def test_dca_order_cap_remains_at_one_hundred():
         "dca_reference_mode": "original", "dca_smart_catchup": False,
     })
     assert plan is None
+
+
+def test_hybrid_smart_dca_respects_cooldown_and_one_fill_per_zone(monkeypatch):
+    from datetime import datetime, timezone
+    zone_1h = {
+        "center": 99.0, "lower": 98.5, "upper": 99.5, "atr": 1.0,
+        "last_open": 98.9, "last_close": 99.2, "last_high": 99.4, "last_low": 98.7,
+        "rsi": 52.0, "previous_rsi": 49.0, "volume_ratio": 1.0, "pivot_time": "1h-pivot",
+    }
+    zone_4h = {
+        "center": 99.1, "lower": 98.6, "upper": 99.6, "atr": 1.2,
+        "last_open": 98.8, "last_close": 99.1, "last_high": 99.5, "last_low": 98.6,
+        "rsi": 51.0, "previous_rsi": 48.0, "volume_ratio": 1.0, "pivot_time": "4h-pivot",
+    }
+    monkeypatch.setattr(api, "_dca_swing_zone", lambda frame, side, mark, timeframe: zone_1h if timeframe == "1H" else zone_4h)
+    position = {
+        "symbol": "DCA-TESTUSDT", "side": "LONG", "entry": 100.0,
+        "original_entry": 100.0, "dca_count": 1,
+        "dca_last_filled_at": datetime.now(timezone.utc).isoformat(),
+    }
+    cfg = {"dca_cooldown_seconds": 300, "dca_confirmation_score": 2, "dca_max_orders": 100}
+    plan = api._hybrid_smart_dca_plan(position, 99.2, cfg)
+    assert plan and plan.get("wait")
+    assert "cooldown" in plan["reason"].lower()
+
+    position["dca_last_filled_at"] = None
+    position["dca_last_zone_id"] = "LONG:4h-pivot:1h-pivot"
+    position["dca_zone_rearmed"] = False
+    plan = api._hybrid_smart_dca_plan(position, 99.2, cfg)
+    assert plan and plan.get("wait")
+    assert "already been used" in plan["reason"].lower()
