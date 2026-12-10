@@ -112,3 +112,29 @@ def test_hybrid_fixed_fallback_also_obeys_cooldown():
         "dca_cooldown_seconds": 300,
     })
     assert plan is None
+
+
+def test_initial_exchange_fill_updates_all_entry_references_before_any_dca():
+    trade = {
+        "entry": 100.0, "original_entry": 99.5, "dca_reference_entry": 99.5,
+        "previous_dca_fill": 99.5, "dca_count": 0, "leverage": 10,
+        "dca_history": [{"price": 99.5, "qty": 1, "notional": 99.5}],
+    }
+    api._sync_initial_entry_reference(trade, 100.25, qty=2.0, notional=200.5)
+    assert trade["original_entry"] == 100.25
+    assert trade["dca_reference_entry"] == 100.25
+    assert trade["previous_dca_fill"] == 100.25
+    assert trade["dca_history"][0]["price"] == 100.25
+    assert trade["dca_history"][0]["qty"] == 2.0
+
+
+def test_initial_entry_reference_never_changes_after_first_dca():
+    trade = {
+        "entry": 95.0, "original_entry": 100.0, "dca_reference_entry": 100.0,
+        "previous_dca_fill": 96.0, "dca_count": 1, "leverage": 10,
+        "dca_history": [{"price": 100.0}, {"price": 96.0}],
+    }
+    api._sync_initial_entry_reference(trade, 94.0, qty=3.0, notional=282.0)
+    assert trade["original_entry"] == 100.0
+    assert trade["dca_reference_entry"] == 100.0
+    assert trade["previous_dca_fill"] == 96.0
