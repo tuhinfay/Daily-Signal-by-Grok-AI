@@ -50,7 +50,7 @@ def test_hashtag_and_follow_overrides_are_applied():
         sample_signal(), "classic", hashtag_mode="extended", follow_mode="always"
     )
     assert len([line for line in extended.splitlines() if line.startswith("#")]) == 5
-    assert extended.endswith("Follow for clear market analysis and disciplined trade setups.")
+    assert "📣 Follow me for daily market analysis, crypto insights and trading signals." in extended
 
 
 def test_analysis_templates_use_signal_reasons_not_generic_claims():
