@@ -719,6 +719,10 @@ def _sync_exchange_execution_state():
                             max(1e-12, sum(float(x.get("filled_amount") or 0) for x in filled_children)))
                         trade["dca_count"] = int(trade.get("dca_count") or 0) + 1
                         trade["previous_dca_fill"] = round(fill_price, 12)
+                        trade["dca_last_filled_at"] = datetime.now(timezone.utc).isoformat()
+                        if trade.get("auto_dca_pending_trigger_mode") == "HYBRID_SMART":
+                            trade["dca_last_zone_id"] = trade.get("auto_dca_pending_zone_id")
+                            trade["dca_zone_rearmed"] = False
                         trade.setdefault("dca_history", []).append({
                             "price": round(fill_price, 12), "qty": round(add_qty, 8),
                             "notional": round(add_cost or sum(float(x.get("filled_notional") or 0) for x in filled_children), 8),
@@ -726,6 +730,7 @@ def _sync_exchange_execution_state():
                             "created_at": datetime.now(timezone.utc).isoformat(), "auto": True, "exchange": True,
                             "trigger_mode": trade.get("auto_dca_pending_trigger_mode", "TRADITIONAL"),
                             "reason": trade.get("auto_dca_pending_reason"),
+                            "zone_id": trade.get("auto_dca_pending_zone_id"),
                         })
                         for child in batch_children:
                             child["dca_counted"] = True
@@ -741,6 +746,7 @@ def _sync_exchange_execution_state():
                     trade.pop("auto_dca_pending_before_entry", None)
                     trade.pop("auto_dca_pending_reason", None)
                     trade.pop("auto_dca_pending_trigger_mode", None)
+                    trade.pop("auto_dca_pending_zone_id", None)
                     trade_changed = True
         states = [x.get("status") for x in executions.values()]
         if "OPEN" in states:
@@ -2012,7 +2018,8 @@ def _hybrid_smart_dca_plan(position, mark, cfg):
         return {"wait": True, "reason": "1H and 4H zones are not aligned"}
     center = zone_4h["center"] * 0.6 + zone_1h["center"] * 0.4
     zone_id = f"{side}:{zone_4h['pivot_time']}:{zone_1h['pivot_time']}"
-    cooldown = max(0, min(int(cfg.get("dca_cooldown_seconds") or 300), 3600))
+    raw_cooldown = cfg.get("dca_cooldown_seconds", position.get("dca_cooldown_seconds", 300))
+    cooldown = max(0, min(int(300 if raw_cooldown is None else raw_cooldown), 3600))
     last_fill_at = position.get("dca_last_filled_at")
     if last_fill_at and cooldown:
         try:
@@ -2187,6 +2194,8 @@ def _run_paper_auto_bot(signals):
                         position["auto_dca_pending_before_entry"] = entry0
                         position["auto_dca_pending_reason"] = plan.get("reason")
                         position["auto_dca_pending_trigger_mode"] = plan.get("trigger_mode", "TRADITIONAL")
+                        position["auto_dca_pending_zone_id"] = plan.get("zone_id")
+                        position["auto_dca_pending_zone_id"] = plan.get("zone_id")
                         position["last_dca_pending_at"] = now.isoformat()
                         db.save_trade(position)
                         continue
@@ -2248,7 +2257,11 @@ def _run_paper_auto_bot(signals):
                     position["dca_wait_rearm"] = True
                 position["auto_dca_base_usd"] = base_notional
                 position["previous_dca_fill"] = round(float(add_fill_price), 12)
-                position.setdefault("dca_history", []).append({"price": round(float(add_fill_price), 12), "qty": round(add_qty, 8), "notional": round(add_notional, 8), "margin": round(add_margin, 8), "created_at": now.isoformat(), "auto": True, "exchange": bool(position.get("exchange_executions")), "trigger_mode": plan.get("trigger_mode", "TRADITIONAL"), "reason": plan.get("reason")})
+                position["dca_last_filled_at"] = now.isoformat()
+                if plan.get("trigger_mode") == "HYBRID_SMART":
+                    position["dca_last_zone_id"] = plan.get("zone_id")
+                    position["dca_zone_rearmed"] = False
+                position.setdefault("dca_history", []).append({"price": round(float(add_fill_price), 12), "qty": round(add_qty, 8), "notional": round(add_notional, 8), "margin": round(add_margin, 8), "created_at": now.isoformat(), "auto": True, "exchange": bool(position.get("exchange_executions")), "trigger_mode": plan.get("trigger_mode", "TRADITIONAL"), "reason": plan.get("reason"), "zone_id": plan.get("zone_id")})
                 position["current_price"] = mark
                 if position.get("scalp_full_exit"):
                     tp_pct = float(position.get("scalp_tp_pct") or cfg.get("scalp_tp_pct") or 0.5) / 100.0
@@ -2923,6 +2936,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 "dca_atr_multiplier": t.get("dca_atr_multiplier", 1.0),
                 "dca_confirmation_score": t.get("dca_confirmation_score", 2),
                 "dca_fixed_fallback": t.get("dca_fixed_fallback", True),
+                "dca_cooldown_seconds": t.get("dca_cooldown_seconds", 300),
             }
             plan = _auto_dca_trigger_plan(t, price, dca_cfg)
             adverse = bool(plan)
@@ -2953,6 +2967,8 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                         t["auto_dca_pending_before_qty"] = old_qty
                         t["auto_dca_pending_before_entry"] = old_entry
                         t["auto_dca_pending_reason"] = (plan or {}).get("reason")
+                        t["auto_dca_pending_trigger_mode"] = (plan or {}).get("trigger_mode", "TRADITIONAL")
+                        t["auto_dca_pending_zone_id"] = (plan or {}).get("zone_id")
                         db.save_trade(t)
                         continue
                     active_rows = [x for x in (t.get("exchange_executions") or {}).values()
@@ -2991,6 +3007,10 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 if new_qty > 0:
                     t["dca_count"] = adds + 1
                     t["previous_dca_fill"] = round(float(add_fill_price), 12)
+                    t["dca_last_filled_at"] = datetime.now(timezone.utc).isoformat()
+                    if (plan or {}).get("trigger_mode") == "HYBRID_SMART":
+                        t["dca_last_zone_id"] = (plan or {}).get("zone_id")
+                        t["dca_zone_rearmed"] = False
                     t.setdefault("dca_history", []).append({
                         "price": round(float(add_fill_price), 12), "qty": round(add_qty, 8),
                         "notional": round(add_qty * float(add_fill_price), 8),
@@ -2999,6 +3019,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                         "exchange": bool(t.get("exchange_executions")),
                         "trigger_mode": (plan or {}).get("trigger_mode", "TRADITIONAL"),
                         "reason": (plan or {}).get("reason"),
+                        "zone_id": (plan or {}).get("zone_id"),
                     })
                     entry = float(t["entry"]); qty = float(t["qty"])
                     if t.get("dca_smart_catchup") and ref_mode == "original" and gap > 0 and original > 0:
@@ -4174,7 +4195,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         "dca_atr_multiplier": max(0.5, min(float(body.dca_atr_multiplier or 1.0), 3.0)),
         "dca_confirmation_score": max(1, min(int(body.dca_confirmation_score or 2), 3)),
         "dca_fixed_fallback": bool(body.dca_fixed_fallback),
-        "dca_cooldown_seconds": max(0, min(int(body.dca_cooldown_seconds or 300), 3600)),
+        "dca_cooldown_seconds": max(0, min(int(300 if body.dca_cooldown_seconds is None else body.dca_cooldown_seconds), 3600)),
         "dca_next_step": 1,
         "original_entry": entry_price,
         "scalp_full_exit": bool(body.advanced_enabled and body.scalp_full_exit),
@@ -4390,9 +4411,11 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         existing_trade["margin"] = round(float(existing_trade.get("margin") or 0) + margin, 2)
         existing_trade["dca_count"] = int(existing_trade.get("dca_count") or 0) + 1
         existing_trade["previous_dca_fill"] = round(float(entry_price), 12)
+        existing_trade["dca_last_filled_at"] = datetime.now(timezone.utc).isoformat()
+        existing_trade["dca_zone_rearmed"] = True
         existing_trade.setdefault("dca_history", []).append({"price": round(float(entry_price), 12), "qty": round(qty, 8), "notional": round(notional, 2), "margin": round(margin, 2), "created_at": datetime.now(timezone.utc).isoformat(), "manual": True})
         if body.advanced_enabled:
-            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 2),100)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.5),5.0)), "dca_reference_mode": (str(body.dca_reference_mode or "original").lower() if str(body.dca_reference_mode or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.dca_smart_catchup), "dca_mode": (str(body.dca_mode or "traditional").lower() if str(body.dca_mode or "traditional").lower() in ("traditional","hybrid") else "traditional"), "dca_zone_timeframe": "1h+4h", "dca_atr_multiplier": max(0.5,min(float(body.dca_atr_multiplier or 1.0),3.0)), "dca_confirmation_score": max(1,min(int(body.dca_confirmation_score or 2),3)), "dca_fixed_fallback": bool(body.dca_fixed_fallback), "dca_cooldown_seconds": max(0,min(int(body.dca_cooldown_seconds or 300),3600)), "scalp_full_exit": bool(body.scalp_full_exit), "scalp_tp_pct": max(0.05,min(float(body.scalp_tp_pct or 0.5),20.0)), "scalp_sl_pct": max(0.05,min(float(body.scalp_sl_pct or 1.0),20.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5), "smart_trailing_mode": (str(body.smart_trailing_mode or "off").lower() if str(body.smart_trailing_mode or "off").lower() in ("off","atr","supertrend","combined") else "off"), "smart_trailing_activation_pct": max(0.1,min(float(body.smart_trailing_activation_pct or 0.8),20.0)), "smart_trailing_atr_multiplier": max(0.5,min(float(body.smart_trailing_atr_multiplier or 2.0),6.0))})
+            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 2),100)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.5),5.0)), "dca_reference_mode": (str(body.dca_reference_mode or "original").lower() if str(body.dca_reference_mode or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.dca_smart_catchup), "dca_mode": (str(body.dca_mode or "traditional").lower() if str(body.dca_mode or "traditional").lower() in ("traditional","hybrid") else "traditional"), "dca_zone_timeframe": "1h+4h", "dca_atr_multiplier": max(0.5,min(float(body.dca_atr_multiplier or 1.0),3.0)), "dca_confirmation_score": max(1,min(int(body.dca_confirmation_score or 2),3)), "dca_fixed_fallback": bool(body.dca_fixed_fallback), "dca_cooldown_seconds": max(0,min(int(300 if body.dca_cooldown_seconds is None else body.dca_cooldown_seconds),3600)), "scalp_full_exit": bool(body.scalp_full_exit), "scalp_tp_pct": max(0.05,min(float(body.scalp_tp_pct or 0.5),20.0)), "scalp_sl_pct": max(0.05,min(float(body.scalp_sl_pct or 1.0),20.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5), "smart_trailing_mode": (str(body.smart_trailing_mode or "off").lower() if str(body.smart_trailing_mode or "off").lower() in ("off","atr","supertrend","combined") else "off"), "smart_trailing_activation_pct": max(0.1,min(float(body.smart_trailing_activation_pct or 0.8),20.0)), "smart_trailing_atr_multiplier": max(0.5,min(float(body.smart_trailing_atr_multiplier or 2.0),6.0))})
             if existing_trade["profit_lock_enabled"]:
                 existing_trade["callback_rate"] = existing_trade["profit_callback_pct"]
                 existing_trade["trailing_pct"] = existing_trade["profit_callback_pct"]
@@ -4554,6 +4577,8 @@ async def dca_trade(tid: str, body: DcaBody):
     t["margin"] = round(t["notional"] / lev, 2)
     t["dca_count"] = (t.get("dca_count") or 0) + 1
     t["previous_dca_fill"] = round(float(fill_price), 12)
+    t["dca_last_filled_at"] = datetime.now(timezone.utc).isoformat()
+    t["dca_zone_rearmed"] = True
     t["dca_next_step"] = max(1, int(t.get("dca_next_step") or 1) + 1)
     t.setdefault("dca_history", []).append({
         "price": round(float(fill_price), 12), "qty": round(add_qty, 8),
