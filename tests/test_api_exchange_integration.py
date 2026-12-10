@@ -289,5 +289,36 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertEqual(len(execution_threads), 1)
         self.assertNotEqual(execution_threads[0], caller_thread)
 
+
+    def test_overlapping_exchange_actions_for_one_trade_are_rejected(self):
+        import threading
+        trade = {"id": "action-lock-test"}
+        started = threading.Event()
+        release = threading.Event()
+        original = api._execute_exchange_add_unlocked
+        result_rows = []
+
+        def slow_add(target, notional, price, auto_dca=False):
+            started.set()
+            release.wait(timeout=3)
+            return {"ok": True}
+
+        api._execute_exchange_add_unlocked = slow_add
+        worker = threading.Thread(
+            target=lambda: result_rows.append(api._execute_exchange_add(trade, 10, 100)))
+        try:
+            worker.start()
+            self.assertTrue(started.wait(timeout=2))
+            duplicate = api._execute_exchange_add(trade, 10, 100)
+            self.assertFalse(duplicate["ok"])
+            self.assertIn("already running", duplicate["error"])
+            release.set()
+            worker.join(timeout=3)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(result_rows, [{"ok": True}])
+        finally:
+            release.set()
+            api._execute_exchange_add_unlocked = original
+
 if __name__ == "__main__":
     unittest.main()
