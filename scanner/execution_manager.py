@@ -166,6 +166,24 @@ def _free_usdt(client: Any, exchange_id: str) -> float:
     return float(free or 0)
 
 
+def _fetch_reference_price(client: Any, symbol: str) -> float:
+    """Require a positive price from the same venue used for order execution."""
+    fetch_ticker = getattr(client, "fetch_ticker", None)
+    if not callable(fetch_ticker):
+        raise RuntimeError("EXCHANGE_LIVE_PRICE_ADAPTER_UNAVAILABLE")
+    ticker = fetch_ticker(symbol) or {}
+    info = ticker.get("info") or {}
+    raw = (ticker.get("last") or ticker.get("mark") or ticker.get("close")
+           or info.get("markPrice") or info.get("lastPrice"))
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = 0.0
+    if value <= 0:
+        raise RuntimeError("EXCHANGE_LIVE_PRICE_UNAVAILABLE")
+    return value
+
+
 def _fetch_order(client: Any, order_id: str, symbol: str) -> dict:
     """Fetch an order by ID, falling back to CCXT's open/closed-order endpoints."""
     primary_error = None
@@ -235,6 +253,10 @@ def execute_entry(
             client.load_markets()
             market_symbol, market = _symbol_for_market(client, symbol)
             row["symbol"] = market_symbol
+            reference_price = float(price)
+            if str(order_type or "MARKET").upper() == "MARKET":
+                reference_price = _fetch_reference_price(client, market_symbol)
+            row["exchange_reference_price"] = reference_price
             max_leverage = _max_tier_leverage(client, market_symbol, market, float(notional_usd))
             leverage = int(max_leverage) if use_max_leverage else int(requested_leverage)
             row["max_leverage"] = max_leverage
@@ -257,13 +279,13 @@ def execute_entry(
             if free + 1e-9 < required:
                 raise RuntimeError(f"INSUFFICIENT_EXCHANGE_BALANCE (need {required:.4f} USDT; available {free:.4f} USDT)")
             contract_size = float(market.get("contractSize") or 1)
-            minimum_notional = _minimum_order_notional(client, market, float(price))
+            minimum_notional = _minimum_order_notional(client, market, reference_price)
             if float(notional_usd) + 1e-9 < minimum_notional:
                 raise RuntimeError(
                     f"BELOW_MINIMUM_NOTIONAL (need at least {minimum_notional:.4f} USDT; "
                     f"requested {float(notional_usd):.4f} USDT)"
                 )
-            raw_amount = (float(notional_usd) / float(price)) / contract_size
+            raw_amount = (float(notional_usd) / reference_price) / contract_size
             amount = float(client.amount_to_precision(market_symbol, raw_amount))
             if amount <= 0:
                 raise RuntimeError("ORDER_AMOUNT_ROUNDED_TO_ZERO")
@@ -276,7 +298,7 @@ def execute_entry(
                 raise RuntimeError(f"BELOW_MINIMUM_AMOUNT ({min_amount})")
             if max_amount is not None and amount > float(max_amount):
                 raise RuntimeError(f"ABOVE_MAXIMUM_AMOUNT ({max_amount})")
-            actual_notional = amount * contract_size * float(price)
+            actual_notional = amount * contract_size * reference_price
             if min_cost is not None and actual_notional < float(min_cost):
                 raise RuntimeError(f"BELOW_MINIMUM_NOTIONAL ({min_cost} USDT)")
             if max_cost is not None and actual_notional > float(max_cost):
@@ -328,7 +350,7 @@ def execute_entry(
                     order = fetched
                 except Exception as exc:
                     status_check_error = str(exc)[:180]
-            average_price = order.get("average") or order.get("price") or price
+            average_price = order.get("average") or order.get("price") or reference_price
             filled_notional = filled * contract_size * float(average_price) if filled > 0 else 0.0
             row.update({
                 "order_id": order_id, "amount": amount,
@@ -392,6 +414,7 @@ def execute_add(*, execution: dict, exchange_id: str, mode: str, symbol: str, si
     try:
         client.load_markets()
         market_symbol, market = _symbol_for_market(client, symbol)
+        reference_price = _fetch_reference_price(client, market_symbol)
         wanted = str(side).upper()
         positions = client.fetch_positions([market_symbol])
         position = next((p for p in positions or [] if str(p.get("symbol")) == market_symbol
@@ -405,7 +428,7 @@ def execute_add(*, execution: dict, exchange_id: str, mode: str, symbol: str, si
         if free + 1e-9 < required:
             raise RuntimeError(f"INSUFFICIENT_EXCHANGE_BALANCE_FOR_DCA (need {required:.4f}; available {free:.4f} USDT)")
         contract_size = float(market.get("contractSize") or 1)
-        raw_amount = (float(notional_usd) / float(reference_price)) / contract_size
+        raw_amount = (float(notional_usd) / reference_price) / contract_size
         amount = float(client.amount_to_precision(market_symbol, raw_amount))
         if amount <= 0:
             raise RuntimeError("DCA_AMOUNT_ROUNDED_TO_ZERO")
