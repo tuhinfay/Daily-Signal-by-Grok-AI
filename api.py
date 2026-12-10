@@ -1187,7 +1187,8 @@ _daily_market_context_cache: Dict[str, Dict[str, Any]] = {}
 _trade_indicator_refresh_at: Dict[str, float] = {}
 _trade_indicator_frames: Dict[str, Dict[str, Any]] = {}
 _trade_indicator_ws_calc_at: Dict[tuple, float] = {}
-_trade_indicator_ws_last_at: Dict[str, float] = {}
+_trade_indicator_ws_last_at: Dict[tuple, float] = {}
+_trade_indicator_rest_candle_at: Dict[tuple, Any] = {}
 _open_trade_rotation = 0
 _movers_advanced_cache: Dict[str, Any] = {"data": {}, "updated_at": 0.0, "updated_by_symbol": {}, "symbols": 0, "errors": 0, "retry_after": 0.0}
 _movers_advanced_lock = threading.Lock()
@@ -1391,34 +1392,51 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             market_snapshot.update(sr_levels)
             position["market_structure"] = market_snapshot
             _market_structure_cache[key] = market_snapshot
-        # REST is a fallback only. Do not replace a recent intrabar WebSocket
-        # calculation with the older last-closed-candle snapshot.
-        websocket_fresh = (time_mod.monotonic() - _trade_indicator_ws_last_at.get(key, 0.0)) < 30.0
+        # REST is a candle-close fallback only. Each timeframe is independently
+        # guarded so a healthy 5m stream cannot mask a stale 1h/4h stream.
         previous = dict(position.get("timeframe_trends") or {})
         previous.update({tf: trend for tf, trend in trends.items() if trend != "N/A"})
         position["timeframe_trends"] = {tf: previous.get(tf, "N/A") for tf in ("5m", "15m", "1h", "4h", "1d")}
-        if not websocket_fresh:
-            adx_frame = frames.get("1h" if style == "scalp" else "4h")
-            rsi_frame = frames.get("15m" if style == "scalp" else "4h" if style == "swing" else "1h")
-            adx_value = _indicator_value(adx_frame, "adx")
-            di_plus_value = _indicator_value(adx_frame, "di_plus")
-            di_minus_value = _indicator_value(adx_frame, "di_minus")
-            rsi_value = _indicator_value(rsi_frame, "rsi")
-            entry_tf = str(position.get("entry_timeframe") or {"scalp": "5m", "day": "15m", "swing": "1h"}.get(style, "15m")).lower()
-            atr_value = _indicator_value(frames.get(entry_tf), "atr")
-            if adx_value is not None:
-                position["signal_adx"] = adx_value
-            if di_plus_value is not None:
-                position["signal_di_plus"] = di_plus_value
-            if di_minus_value is not None:
-                position["signal_di_minus"] = di_minus_value
-            if rsi_value is not None:
-                position["signal_rsi"] = rsi_value
-            if atr_value is not None:
-                position["signal_atr"] = atr_value
-            position["indicator_source"] = "REST"
+        adx_tf = "1h" if style == "scalp" else "4h"
+        rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
+        entry_tf = str(position.get("entry_timeframe") or {"scalp": "5m", "day": "15m", "swing": "1h"}.get(style, "15m")).lower()
+        rest_updated = False
+        def _rest_candle_is_new(tf):
+            frame = frames.get(tf)
+            if frame is None or len(frame) < 52:
+                return False
+            try:
+                candle_at = frame.index[-1]
+                cache_key = (key, tf)
+                ws_fresh = (time_mod.monotonic() - _trade_indicator_ws_last_at.get(cache_key, 0.0)) < 15.0
+                if ws_fresh or _trade_indicator_rest_candle_at.get(cache_key) == candle_at:
+                    return False
+                _trade_indicator_rest_candle_at[cache_key] = candle_at
+                return True
+            except (TypeError, ValueError, IndexError):
+                return False
+        if _rest_candle_is_new(adx_tf):
+            adx_frame = frames.get(adx_tf)
+            for field, column in (("signal_adx", "adx"), ("signal_di_plus", "di_plus"), ("signal_di_minus", "di_minus")):
+                value = _indicator_value(adx_frame, column)
+                if value is not None:
+                    position[field] = value
             position["signal_adx_direction"] = _direction(adx_frame, "adx")
+            rest_updated = True
+        if _rest_candle_is_new(rsi_tf):
+            rsi_frame = frames.get(rsi_tf)
+            value = _indicator_value(rsi_frame, "rsi")
+            if value is not None:
+                position["signal_rsi"] = value
             position["signal_rsi_direction"] = _direction(rsi_frame, "rsi")
+            rest_updated = True
+        if _rest_candle_is_new(entry_tf):
+            value = _indicator_value(frames.get(entry_tf), "atr")
+            if value is not None:
+                position["signal_atr"] = value
+            rest_updated = True
+        if rest_updated:
+            position["indicator_source"] = "REST_CANDLE_CLOSE"
             position["indicator_updated_at"] = stamp
         management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
         management_frame = frames.get(management_tf)
@@ -1438,7 +1456,8 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
                 pass
         position["bias_1d"] = position["timeframe_trends"].get("1d") or position.get("bias_1d") or "N/A"
         position["bias_4h"] = position["timeframe_trends"].get("4h") or position.get("bias_4h") or "N/A"
-        position["indicator_updated_at"] = stamp
+        if rest_updated:
+            position["indicator_updated_at"] = stamp
         db.save_trade(position)
 
 
@@ -1542,7 +1561,7 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
                 if value is not None:
                     position["signal_atr"] = round(value, 8)
             if indicator_updated:
-                _trade_indicator_ws_last_at[key] = time_mod.monotonic()
+                _trade_indicator_ws_last_at[(key, timeframe)] = time_mod.monotonic()
                 position["indicator_source"] = "WEBSOCKET"
                 position["indicator_live_timeframe"] = timeframe
                 position["indicator_updated_at"] = stamp
