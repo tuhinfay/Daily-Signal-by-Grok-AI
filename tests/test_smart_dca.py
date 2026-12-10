@@ -97,3 +97,18 @@ def test_hybrid_smart_dca_respects_cooldown_and_one_fill_per_zone(monkeypatch):
     plan = api._hybrid_smart_dca_plan(position, 99.2, cfg)
     assert plan and plan.get("wait")
     assert "already been used" in plan["reason"].lower()
+
+
+def test_hybrid_fixed_fallback_also_obeys_cooldown():
+    from datetime import datetime, timezone
+    position = {
+        "symbol": "DCA-FALLBACK-TESTUSDT", "side": "LONG",
+        "entry": 99.0, "original_entry": 100.0, "dca_count": 1,
+        "dca_last_filled_at": datetime.now(timezone.utc).isoformat(),
+    }
+    plan = api._auto_dca_trigger_plan(position, 98.0, {
+        "dca_mode": "hybrid", "dca_gap_pct": 1.5, "dca_max_orders": 100,
+        "dca_reference_mode": "original", "dca_fixed_fallback": True,
+        "dca_cooldown_seconds": 300,
+    })
+    assert plan is None
