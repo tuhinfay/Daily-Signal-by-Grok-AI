@@ -4786,6 +4786,13 @@ async def update_trade(tid: str, body: TradeUpdate):
         trailing_rate = max(0.0, min(float(trailing_rate_input), 5.0)) if trailing_rate_input is not None else float(t.get("callback_rate") or t.get("trailing_pct") or 0)
         requested_activation = (float(body.trailing_activation_price) if body.trailing_activation_price is not None
                                 else float(t.get("trailing_activation_price") or entry or 0))
+        requested_profit_lock = (bool(body.profit_lock_enabled) if body.profit_lock_enabled is not None
+                                 else bool(t.get("profit_lock_enabled")))
+        requested_profit_activation = (float(body.profit_activation_pct) if body.profit_activation_pct is not None
+                                        else float(t.get("profit_activation_pct") or 0))
+        if body.trailing_activation_price is None and requested_profit_lock and requested_profit_activation > 0 and not t.get("tp1_filled"):
+            profit_fraction = max(0.1, min(requested_profit_activation, 50.0)) / 100.0
+            requested_activation = entry * (1 + profit_fraction if side == "LONG" else 1 - profit_fraction)
         if 0 < trailing_rate < 0.1:
             return JSONResponse({"ok": False, "error": "Callback rate must be 0 or between 0.1% and 5%"}, status_code=400)
         if trailing_rate == 0 and any(row.get("native_trailing") for row in (t.get("exchange_executions") or {}).values()):
@@ -4794,7 +4801,9 @@ async def update_trade(tid: str, body: TradeUpdate):
         old_rate = float(t.get("callback_rate") or t.get("trailing_pct") or 0)
         old_activation = float(t.get("trailing_activation_price") or entry or 0)
         trailing_config_changed = ((rate_was_supplied and abs(trailing_rate - old_rate) > 1e-9)
-                                   or (body.trailing_activation_price is not None and abs(requested_activation - old_activation) > 1e-9))
+                                   or (body.trailing_activation_price is not None and abs(requested_activation - old_activation) > 1e-9)
+                                   or body.profit_lock_enabled is not None
+                                   or body.profit_activation_pct is not None)
         if trailing_rate >= 0.1 and trailing_config_changed:
             for exchange_id, execution in (t.get("exchange_executions") or {}).items():
                 if execution.get("status") != "OPEN":
