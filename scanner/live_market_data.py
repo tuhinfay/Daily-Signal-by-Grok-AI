@@ -81,7 +81,7 @@ class LiveMarketDataManager:
     async def watch_ticker(self, exchange_id: str, symbol: str) -> dict:
         """Wait for one ticker update from a persistent venue WebSocket client."""
         client = await self._websocket_client(exchange_id)
-        market_symbol = _resolve_market(client, symbol)
+        market_symbol = await asyncio.to_thread(_resolve_market, client, symbol)
         watcher = getattr(client, "watch_ticker", None)
         if not callable(watcher):
             raise RuntimeError("WEBSOCKET_TICKER_UNSUPPORTED")
@@ -93,10 +93,10 @@ class LiveMarketDataManager:
 
     async def fetch_ticker_fallback(self, exchange_id: str, symbol: str) -> dict:
         """Fetch a public REST ticker when the stream is unavailable or stale."""
-        client = create_public_market_data_client(exchange_id)
+        client = await asyncio.to_thread(create_public_market_data_client, exchange_id)
         try:
-            market_symbol = _resolve_market(client, symbol)
-            ticker = client.fetch_ticker(market_symbol)
+            market_symbol = await asyncio.to_thread(_resolve_market, client, symbol)
+            ticker = await asyncio.to_thread(client.fetch_ticker, market_symbol)
             result = _normalize_ticker(exchange_id, market_symbol, ticker, "rest_fallback")
             if result["status"] != "ok":
                 raise RuntimeError("REST_TICKER_HAS_NO_VALID_LAST_PRICE")
@@ -104,7 +104,7 @@ class LiveMarketDataManager:
         finally:
             close = getattr(client, "close", None)
             if callable(close):
-                close()
+                await asyncio.to_thread(close)
 
     async def get_ticker(self, exchange_id: str, symbol: str, max_age_ms: int = 5000) -> dict:
         """Prefer a fresh WebSocket tick; fall back to a public REST snapshot."""
