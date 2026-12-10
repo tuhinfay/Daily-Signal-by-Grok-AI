@@ -994,12 +994,19 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
 
 def update_position_take_profit(
     *, execution: dict, exchange_id: str, mode: str, side: str,
-    take_profit: float, client_factory=None,
+    take_profit: float, amount_fraction: float = 1.0,
+    order_slot: str = "tp1", client_factory=None,
 ) -> dict:
-    """Create a reduce-only take-profit trigger for the current actual position."""
+    """Create/replace one reduce-only TP trigger without disturbing other TP levels."""
     if client_factory is None:
         from scanner.exchange_manager import create_exchange
         client_factory = create_exchange
+    fraction = float(amount_fraction)
+    if not 0 < fraction <= 1:
+        raise ValueError("TAKE_PROFIT_AMOUNT_FRACTION_MUST_BE_0_TO_1")
+    slot = str(order_slot or "tp1").lower()
+    if slot not in ("tp1", "tp2"):
+        raise ValueError("INVALID_TAKE_PROFIT_ORDER_SLOT")
     client = client_factory(exchange_id, mode)
     try:
         client.load_markets()
@@ -1013,22 +1020,33 @@ def update_position_take_profit(
             raise RuntimeError("EXCHANGE_POSITION_NOT_FOUND")
         if not callable(getattr(client, "feature_value", None)) or not client.feature_value(market_symbol, "createOrder", "takeProfitPrice"):
             raise RuntimeError("EXCHANGE_TAKE_PROFIT_UPDATE_UNSUPPORTED")
-        amount = float(client.amount_to_precision(market_symbol, float(position.get("contracts") or 0)))
+        raw_amount = float(position.get("contracts") or 0) * fraction
+        amount = float(client.amount_to_precision(market_symbol, raw_amount))
+        if amount <= 0 or amount > float(position.get("contracts") or 0):
+            raise RuntimeError("TAKE_PROFIT_AMOUNT_ROUNDED_INVALID")
         params = _position_params(exchange_id, wanted, "CROSS")
         params["takeProfitPrice"] = client.price_to_precision(market_symbol, float(take_profit))
         from scanner.exchange_adapters import get_exchange_adapter
         if get_exchange_adapter(exchange_id).reduce_only_required:
             params["reduceOnly"] = True
-        previous_id = execution.get("take_profit_order_id")
+        ids = dict(execution.get("take_profit_order_ids") or {})
+        previous_id = ids.get(slot) or (execution.get("take_profit_order_id") if slot == "tp1" else None)
+        # Create first. The previous protective order is retained unless the new
+        # trigger is accepted by the venue and returns a verifiable order ID.
         order = client.create_order(market_symbol, "market", "sell" if wanted == "LONG" else "buy", amount, None, params)
         order_id = str(order.get("id") or "")
         if not order_id:
             raise RuntimeError("EXCHANGE_RETURNED_NO_TP_ORDER_ID")
         stale = list(execution.get("stale_protection_order_ids") or [])
-        if previous_id and not _cancel_order_if_open(client, str(previous_id), market_symbol):
+        if previous_id and str(previous_id) != order_id and not _cancel_order_if_open(client, str(previous_id), market_symbol):
             stale.append(str(previous_id))
-        return {"take_profit_order_id": order_id, "stale_protection_order_ids": stale,
-                "take_profit": float(take_profit), "updated_at": _now()}
+        ids[slot] = order_id
+        return {"take_profit_order_ids": ids, "take_profit_order_id": ids.get("tp1"),
+                "take_profit_amounts": {**(execution.get("take_profit_amounts") or {}), slot: amount},
+                "take_profit_prices": {**(execution.get("take_profit_prices") or {}), slot: float(take_profit)},
+                "stale_protection_order_ids": list(dict.fromkeys(stale)),
+                "protection_reconcile_pending": bool(stale),
+                "updated_at": _now()}
     finally:
         try: client.close()
         except Exception: pass
@@ -1125,6 +1143,7 @@ def cancel_protection_orders(*, execution: dict, exchange_id: str, mode: str, cl
         _load_markets_cached(client, exchange_id, mode)
         market_symbol, _ = _symbol_for_market(client, execution.get("symbol") or "")
         ids = [execution.get("stop_order_id"), execution.get("take_profit_order_id"), execution.get("native_trailing_order_id")]
+        ids.extend((execution.get("take_profit_order_ids") or {}).values())
         ids.extend(execution.get("stale_protection_order_ids") or [])
         stale = []
         for order_id in dict.fromkeys(str(x) for x in ids if x):
