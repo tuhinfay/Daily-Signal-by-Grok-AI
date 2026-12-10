@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import random
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +22,8 @@ from . import db
 
 _ROOT = Path(__file__).resolve().parent.parent
 _KEY_FILE = _ROOT / ".social_credentials.key"
+_CREDENTIALS_V1_META = "social_publishing_credentials_v1"
+_CREDENTIALS_V2_META = "social_publishing_credentials_v2"
 _LOCK = threading.RLock()
 _ALLOWED = {"telegram", "facebook", "binance_square"}
 _EVENT_QUEUE = queue.Queue()
@@ -44,16 +47,68 @@ def _fernet() -> Fernet:
         raise RuntimeError("SOCIAL_CREDENTIALS_KEY must be a valid Fernet key") from exc
 
 
-def _read_credentials() -> Dict[str, Dict[str, str]]:
-    encrypted = db.get_meta("social_publishing_credentials_v1", "") or ""
+def _credential_key_candidates() -> list[Fernet]:
+    candidates: list[Fernet] = []
+    raw_values = []
+    env_key = (os.getenv("SOCIAL_CREDENTIALS_KEY") or "").strip()
+    if env_key:
+        raw_values.append(env_key)
+    if not _KEY_FILE.exists():
+        _fernet()  # Create the local key when no environment key/file exists.
+    if _KEY_FILE.exists():
+        raw_values.append(_KEY_FILE.read_text(encoding="ascii").strip())
+    seen = set()
+    for raw in raw_values:
+        if not raw or raw in seen:
+            continue
+        seen.add(raw)
+        try:
+            candidates.append(Fernet(raw.encode("ascii")))
+        except Exception:
+            continue
+    return candidates
+
+
+def _legacy_credentials_unreadable() -> bool:
+    encrypted = db.get_meta(_CREDENTIALS_V1_META, "") or ""
     if not encrypted:
+        return False
+    for cipher in _credential_key_candidates():
+        try:
+            cipher.decrypt(encrypted.encode("ascii"))
+            return False
+        except (InvalidToken, ValueError, UnicodeError):
+            continue
+    return True
+
+
+def _read_credentials() -> Dict[str, Dict[str, str]]:
+    # New writes use a versioned slot. Keep the legacy blob untouched so a
+    # matching historical key can still recover it later.
+    encrypted_v2 = db.get_meta(_CREDENTIALS_V2_META, "") or ""
+    if encrypted_v2:
+        try:
+            decoded = _fernet().decrypt(encrypted_v2.encode("ascii"))
+            value = json.loads(decoded.decode("utf-8"))
+            return value if isinstance(value, dict) else {}
+        except (InvalidToken, ValueError, UnicodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Saved social credentials v2 cannot be decrypted. Restore the matching .social_credentials.key or SOCIAL_CREDENTIALS_KEY.") from exc
+
+    encrypted_v1 = db.get_meta(_CREDENTIALS_V1_META, "") or ""
+    if not encrypted_v1:
         return {}
-    try:
-        decoded = _fernet().decrypt(encrypted.encode("ascii"))
-        value = json.loads(decoded.decode("utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (InvalidToken, ValueError, UnicodeError, json.JSONDecodeError) as exc:
-        raise RuntimeError("Saved social credentials cannot be decrypted. Restore the matching .social_credentials.key or SOCIAL_CREDENTIALS_KEY.") from exc
+    for cipher in _credential_key_candidates():
+        try:
+            decoded = cipher.decrypt(encrypted_v1.encode("ascii"))
+            value = json.loads(decoded.decode("utf-8"))
+            if isinstance(value, dict):
+                return value
+            return {}
+        except (InvalidToken, ValueError, UnicodeError, json.JSONDecodeError):
+            continue
+    # The legacy ciphertext is deliberately preserved; an unreadable legacy
+    # key must not prevent the user from saving a fresh credential set.
+    return {}
 
 
 def save_credentials(platform: str, values: Dict[str, Any]) -> Dict[str, Any]:
@@ -77,7 +132,7 @@ def save_credentials(platform: str, values: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError("Missing required credential field(s): " + ", ".join(missing))
         all_values[platform] = current
         encrypted = _fernet().encrypt(json.dumps(all_values, separators=(",", ":")).encode("utf-8")).decode("ascii")
-        db.set_meta("social_publishing_credentials_v1", encrypted)
+        db.set_meta(_CREDENTIALS_V2_META, encrypted)
     return credential_status()
 
 
@@ -92,7 +147,7 @@ def credential_status() -> Dict[str, Any]:
             "binance_square": ("openapi_key",),
         }[platform]
         ready = all(bool(item.get(key)) for key in required)
-        result[platform] = {"configured": ready}
+        result[platform] = {"configured": ready, "legacy_credentials_unreadable": _legacy_credentials_unreadable()}
         for key in required:
             value = str(item.get(key) or "")
             result[platform][key + "_masked"] = (value[:4] + "..." + value[-3:]) if len(value) > 9 else ("••••••" if value else "")
