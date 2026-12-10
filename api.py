@@ -925,6 +925,25 @@ def get_social_publishing_settings():
     return {"ok": True, "settings": _get_social_publishing_settings(), "credentials": credentials,
             "publishing_ready": {name: bool(row.get("configured")) for name, row in credentials.items()}}
 
+@app.post("/api/social-publishing/preview")
+def preview_social_signal_post(body: Dict[str, Any]):
+    settings = _get_social_publishing_settings()
+    mode = settings.get("post_template_mode", "default")
+    allowed = [x for x in settings.get("enabled_post_templates", []) if x in social_publishing._SIGNAL_TEMPLATE_IDS]
+    if not allowed:
+        allowed = ["classic"]
+    if mode == "random":
+        template_id = secrets.choice(allowed)
+    elif mode == "selected":
+        template_id = settings.get("post_template_id", "classic")
+    else:
+        template_id = "classic"
+    payload = body.get("signal") if isinstance(body.get("signal"), dict) else body
+    text = social_publishing.render_signal_post(payload, template_id,
+        hashtag_mode=settings.get("hashtag_mode", "template"),
+        follow_mode=settings.get("follow_mode", "template"))
+    return {"ok": True, "template_id": template_id, "text": text}
+
 
 @app.post("/api/social-publishing/settings")
 def save_social_publishing_settings(body: Dict[str, Any]):
@@ -4782,6 +4801,44 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <label>Maximum automatic signal posts per coin per Bangladesh day</label><input type="number" id="social_coin_daily_limit" min="1" max="100" value="1">
           <span class="hint">Default is 1 per coin per day. Manual posts are not counted. Duplicate/retry events do not increase the count.</span>
         </details>
+        <details class="social-platform" id="socialPostTemplates" open>
+          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">✍️ Signal Post Templates · 11 Styles</summary>
+          <div class="hint">The current approved format stays as Default. Choose one style or let Random rotate only through the styles you enable below. Coin-chart Copy Signal uses this same setting; the existing share-card design is unchanged.</div>
+          <label>Automatic / chart-copy template mode</label>
+          <select id="social_post_template_mode">
+            <option value="default">Default · Current format</option>
+            <option value="selected">Use selected template</option>
+            <option value="random">Random · Enabled templates only</option>
+          </select>
+          <label>Selected template</label>
+          <select id="social_post_template_id">
+            <option value="classic">01 · Classic Signal (current)</option>
+            <option value="hook_market">02 · Hook First · Market Story</option>
+            <option value="minimal_clean">03 · Minimal Clean</option>
+            <option value="analysis_brief">04 · Analysis Summary</option>
+            <option value="analysis_deep">05 · Detailed Analysis</option>
+            <option value="no_emoji_pro">06 · No Emoji · Professional</option>
+            <option value="levels_first">07 · Levels First</option>
+            <option value="community_question">08 · Community Question</option>
+            <option value="trader_journal">09 · Trader Journal</option>
+            <option value="hashtag_discovery">10 · Discovery Tags</option>
+            <option value="premium_thesis">11 · Premium Thesis</option>
+          </select>
+          <label>Random pool · select which styles are allowed</label>
+          <div id="social_template_checks" style="display:grid;grid-template-columns:1fr;gap:7px"></div>
+          <div class="row2">
+            <div><label>Hashtag style</label><select id="social_hashtag_mode">
+              <option value="template">Use each template's setting</option><option value="none">No hashtags</option>
+              <option value="light">Light · Coin only</option><option value="standard">Standard · 3 relevant tags</option>
+              <option value="extended">Extended · up to 5 relevant tags</option>
+            </select></div>
+            <div><label>Follow CTA</label><select id="social_follow_mode">
+              <option value="template">Use each template's setting</option><option value="always">Always show at end</option>
+              <option value="never">Never show</option>
+            </select></div>
+          </div>
+          <div class="hint">No template can guarantee viral reach. Extended hashtags are available for testing, but the recommended starting point is Template Hashtags + Template Follow.</div>
+        </details>
         <div class="social-platform"><div class="social-platform-head"><b>Telegram API</b><span id="social_telegram_credential_status" class="hint">Not connected</span></div>
           <div class="row2"><div><label>Bot Token</label><input type="password" id="social_telegram_bot_token" autocomplete="new-password" placeholder="Paste Telegram bot token"></div><div><label>Chat ID / Channel @username</label><input id="social_telegram_chat_id" placeholder="@yourchannel or chat ID"></div></div>
           <div class="actions"><button class="btn dim" onclick="saveSocialCredentials('telegram')">Save Telegram API</button><button class="btn dim" onclick="testSocialCredentials('telegram')">Test Connection</button></div></div>
@@ -5215,6 +5272,19 @@ async function loadSocialPublishingSettings(){
    }}
   socialField('social_referral_code').value=c.referral_code||'';socialField('social_result_delay').value=c.result_delay_minutes??2;
   socialField('social_manual_approval').checked=c.manual_approval!==false;
+  socialField('social_post_template_mode').value=c.post_template_mode||'default';
+  socialField('social_post_template_id').value=c.post_template_id||'classic';
+  socialField('social_hashtag_mode').value=c.hashtag_mode||'template';
+  socialField('social_follow_mode').value=c.follow_mode||'template';
+  const templateRows=[
+   ['classic','01 · Classic Signal','Current approved format'],['hook_market','02 · Hook First','Market hook + context'],
+   ['minimal_clean','03 · Minimal Clean','Short, low clutter'],['analysis_brief','04 · Analysis Summary','Reason before levels'],
+   ['analysis_deep','05 · Detailed Analysis','Expanded available evidence'],['no_emoji_pro','06 · No Emoji','Professional plain text'],
+   ['levels_first','07 · Levels First','Entry and risk first'],['community_question','08 · Community Question','Discussion-led opening'],
+   ['trader_journal','09 · Trader Journal','Setup and invalidation'],['hashtag_discovery','10 · Discovery Tags','Controlled extra tags'],
+   ['premium_thesis','11 · Premium Thesis','Thesis-led format']];
+  const checks=socialField('social_template_checks');
+  if(checks)checks.innerHTML=templateRows.map(([id,name,desc])=>'<label style="display:flex;align-items:flex-start;gap:8px;padding:7px;border:1px solid rgba(125,153,184,.14);border-radius:8px"><input type="checkbox" value="'+id+'" '+((c.enabled_post_templates||['classic']).includes(id)?'checked':'')+' style="margin-top:2px"><span><b>'+name+'</b><small style="display:block;color:#8fa5bb">'+desc+'</small></span></label>').join('');
   socialField('social_signal_time_enabled').checked=!!c.signal_time_filter_enabled;
   socialField('social_signal_time_mode').value=c.signal_time_mode||'ranges';
   socialField('social_signal_time_ranges').value=(c.signal_time_ranges||[]).map(x=>x.from+'-'+x.to).join('\\n');
@@ -5271,7 +5341,10 @@ async function saveSocialPublishingSettings(){
  const body={platforms,referral_code:socialField('social_referral_code').value,result_delay_minutes:Number(socialField('social_result_delay').value||2),manual_approval:socialField('social_manual_approval').checked,
   signal_time_filter_enabled:socialField('social_signal_time_enabled').checked,signal_time_mode:socialField('social_signal_time_mode').value,
   signal_time_ranges:ranges,signal_time_hours:[...socialField('social_signal_hours').querySelectorAll('input:checked')].map(x=>Number(x.value)),
-  coin_daily_limit:Number(socialField('social_coin_daily_limit').value||1)};
+  coin_daily_limit:Number(socialField('social_coin_daily_limit').value||1),
+  post_template_mode:socialField('social_post_template_mode').value,post_template_id:socialField('social_post_template_id').value,
+  enabled_post_templates:[...socialField('social_template_checks').querySelectorAll('input:checked')].map(x=>x.value),
+  hashtag_mode:socialField('social_hashtag_mode').value,follow_mode:socialField('social_follow_mode').value};
  try{const r=await fetch('/api/social-publishing/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();
   if(!r.ok||!d.ok)throw new Error(d.error||'Save failed');status.textContent='Publishing preferences saved';toast('Publishing preferences saved');
  }catch(e){status.textContent=e.message||'Save failed';}
