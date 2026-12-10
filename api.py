@@ -2085,6 +2085,17 @@ def _hybrid_smart_dca_plan(position, mark, cfg):
 def _auto_dca_trigger_plan(position: Dict[str, Any], mark: float, cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Select Hybrid Smart or the original percentage-gap engine for a position."""
     mode = str(cfg.get("dca_mode") or position.get("dca_mode") or "traditional").lower()
+    if mode == "hybrid":
+        raw_cooldown = cfg.get("dca_cooldown_seconds", position.get("dca_cooldown_seconds", 300))
+        cooldown = max(0, min(int(300 if raw_cooldown is None else raw_cooldown), 3600))
+        last_fill_at = position.get("dca_last_filled_at")
+        if last_fill_at and cooldown:
+            try:
+                elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(str(last_fill_at))).total_seconds()
+                if elapsed < cooldown:
+                    return None
+            except Exception:
+                pass
     if mode == "hybrid" and not bool(cfg.get("dca_fixed_fallback", position.get("dca_fixed_fallback", True))):
         smart = _hybrid_smart_dca_plan(position, mark, cfg)
         return smart if smart and smart.get("triggered") else None
