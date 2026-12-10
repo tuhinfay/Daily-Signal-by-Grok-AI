@@ -16,7 +16,7 @@ _LEVERAGE_CACHE = {}
 _ENTRY_SETTINGS_CACHE = {}
 _MARKET_CACHE_TTL = 300.0
 _LEVERAGE_CACHE_TTL = 180.0
-_ENTRY_SETTINGS_CACHE_TTL = 900.0
+_ENTRY_SETTINGS_CACHE_TTL = 120.0
 
 
 def _credential_cache_token(client):
@@ -35,8 +35,13 @@ def _load_markets_cached(client, exchange_id, mode):
             if cached and now - cached[0] < _MARKET_CACHE_TTL:
                 setter = getattr(client, 'set_markets', None)
                 if callable(setter):
-                    setter(cached[1])
-                    return client.markets
+                    try:
+                        setter(cached[1])
+                        return client.markets
+                    except Exception:
+                        # Fall back to the exchange's normal loader if this CCXT
+                        # version cannot restore a cached market snapshot.
+                        pass
     markets = client.load_markets()
     if token and isinstance(markets, dict) and markets:
         with _EXECUTION_CACHE_LOCK:
