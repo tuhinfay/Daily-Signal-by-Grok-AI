@@ -1,0 +1,59 @@
+from scanner.social_publishing import SIGNAL_POST_TEMPLATES, render_signal_post
+
+
+def sample_signal():
+    return {
+        "symbol": "SOLUSDT",
+        "side": "LONG",
+        "trade_style": "scalp",
+        "entry_timeframe": "5m",
+        "entry": 150.25,
+        "stop_loss": 148.90,
+        "tp1": 152.10,
+        "tp2": 154.00,
+        "rr": 1.4,
+        "rr2": 2.8,
+        "adx": 28.4,
+        "rsi": 61.2,
+        "reasons": ["5M bullish structure", "RSI momentum positive"],
+    }
+
+
+def test_all_curated_templates_render_nonempty_text():
+    payload = sample_signal()
+    for template in SIGNAL_POST_TEMPLATES:
+        text = render_signal_post(payload, template["id"])
+        assert "SOLUSDT" in text
+        assert "150.25" in text
+        assert "148.90" in text
+        assert text.strip()
+
+
+def test_default_template_preserves_current_signal_layout():
+    text = render_signal_post(sample_signal(), "classic")
+    lines = text.splitlines()
+    assert lines[0] == "SOLUSDT 🟢 LONG SIGNAL · SCALPING"
+    assert lines[1] == "🎯 Entry: 150.25 (Follow 5M Candle)"
+    assert lines[2] == "🛡️ Stop Loss: 148.9"
+    assert lines[3].startswith("🥇 TP1:")
+    assert lines[4].startswith("🥈 TP2:")
+
+
+def test_hashtag_and_follow_overrides_are_applied():
+    no_tags_no_follow = render_signal_post(
+        sample_signal(), "classic", hashtag_mode="none", follow_mode="never"
+    )
+    assert "#" not in no_tags_no_follow
+    assert "Follow for" not in no_tags_no_follow
+
+    extended = render_signal_post(
+        sample_signal(), "classic", hashtag_mode="extended", follow_mode="always"
+    )
+    assert len([line for line in extended.splitlines() if line.startswith("#")]) == 5
+    assert extended.endswith("Follow for clear market analysis and disciplined trade setups.")
+
+
+def test_analysis_templates_use_signal_reasons_not_generic_claims():
+    text = render_signal_post(sample_signal(), "analysis_brief")
+    assert "5M bullish structure" in text
+    assert "RSI momentum positive" in text
