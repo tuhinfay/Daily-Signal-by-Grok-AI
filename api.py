@@ -1416,7 +1416,8 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
                 return True
             except (TypeError, ValueError, IndexError):
                 return False
-        if _rest_candle_is_new(adx_tf):
+        rest_new_frames = {tf: _rest_candle_is_new(tf) for tf in {adx_tf, rsi_tf, entry_tf}}
+        if rest_new_frames.get(adx_tf):
             adx_frame = frames.get(adx_tf)
             for field, column in (("signal_adx", "adx"), ("signal_di_plus", "di_plus"), ("signal_di_minus", "di_minus")):
                 value = _indicator_value(adx_frame, column)
@@ -1424,14 +1425,14 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
                     position[field] = value
             position["signal_adx_direction"] = _direction(adx_frame, "adx")
             rest_updated = True
-        if _rest_candle_is_new(rsi_tf):
+        if rest_new_frames.get(rsi_tf):
             rsi_frame = frames.get(rsi_tf)
             value = _indicator_value(rsi_frame, "rsi")
             if value is not None:
                 position["signal_rsi"] = value
             position["signal_rsi_direction"] = _direction(rsi_frame, "rsi")
             rest_updated = True
-        if _rest_candle_is_new(entry_tf):
+        if rest_new_frames.get(entry_tf):
             value = _indicator_value(frames.get(entry_tf), "atr")
             if value is not None:
                 position["signal_atr"] = value
