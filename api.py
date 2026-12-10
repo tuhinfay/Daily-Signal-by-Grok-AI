@@ -257,8 +257,17 @@ def _sync_exchange_take_profits(trade, only_slots=None):
             old_amount = float((row.get("take_profit_amounts") or {}).get(slot) or 0)
             expected_amount = actual_qty * fraction
             amount_changed = old_amount <= 0 or abs(old_amount - expected_amount) > max(1e-8, expected_amount * 0.005)
-            if ids.get(slot) and abs(old_price - target) <= max(1e-10, abs(target) * 1e-9) and not amount_changed:
+            if (ids.get(slot) and abs(old_price - target) <= max(1e-10, abs(target) * 1e-9)
+                    and not amount_changed and not row.get(slot + "_protection_error")):
                 continue
+            last_attempt = row.get(slot + "_protection_last_attempt")
+            if last_attempt:
+                try:
+                    if (datetime.now(timezone.utc) - datetime.fromisoformat(last_attempt)).total_seconds() < 30:
+                        continue
+                except Exception:
+                    pass
+            row[slot + "_protection_last_attempt"] = datetime.now(timezone.utc).isoformat()
             try:
                 row.update(execution_manager.update_position_take_profit(
                     execution=row, exchange_id=exchange_id, mode=mode, side=side,
@@ -4874,6 +4883,11 @@ async def update_trade(tid: str, body: TradeUpdate):
         t["tp2_filled"] = False
         changed_tp_slots.add("tp2")
     if changed_tp_slots and t.get("exchange_executions"):
+        for row in (t.get("exchange_executions") or {}).values():
+            for slot in changed_tp_slots:
+                row.pop(slot + "_order_filled", None)
+                row.pop(slot + "_order_status", None)
+                row.pop(slot + "_protection_error", None)
         tp_sync = _sync_exchange_take_profits(t, only_slots=changed_tp_slots)
         if tp_sync.get("failures"):
             t["take_profit_protection_warning"] = tp_sync["failures"]
