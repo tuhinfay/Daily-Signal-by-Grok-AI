@@ -251,19 +251,25 @@ def _free_usdt(client: Any, exchange_id: str) -> float:
     return float(free or 0)
 
 
-def _fetch_reference_price(client: Any, symbol: str) -> float:
-    """Require a positive price from the same venue used for order execution."""
+def _fetch_reference_price(client: Any, symbol: str, side: str | None = None) -> float:
+    """Use the selected venue's executable-side quote, falling back to its live last/mark."""
     fetch_ticker = getattr(client, "fetch_ticker", None)
     if not callable(fetch_ticker):
         raise RuntimeError("EXCHANGE_LIVE_PRICE_ADAPTER_UNAVAILABLE")
     ticker = fetch_ticker(symbol) or {}
     info = ticker.get("info") or {}
-    raw = (ticker.get("last") or ticker.get("mark") or ticker.get("close")
-           or info.get("markPrice") or info.get("lastPrice"))
-    try:
-        value = float(raw)
-    except (TypeError, ValueError):
-        value = 0.0
+    wanted = str(side or "").upper()
+    quote = ticker.get("ask") if wanted == "LONG" else ticker.get("bid") if wanted == "SHORT" else None
+    candidates = [quote, ticker.get("last"), ticker.get("mark"), ticker.get("close"),
+                  info.get("markPrice"), info.get("lastPrice")]
+    value = 0.0
+    for raw in candidates:
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = 0.0
+        if value > 0:
+            break
     if value <= 0:
         raise RuntimeError("EXCHANGE_LIVE_PRICE_UNAVAILABLE")
     return value
@@ -340,7 +346,7 @@ def execute_entry(
             row["symbol"] = market_symbol
             reference_price = float(price)
             if str(order_type or "MARKET").upper() == "MARKET":
-                reference_price = _fetch_reference_price(client, market_symbol)
+                reference_price = _fetch_reference_price(client, market_symbol, side)
             row["exchange_reference_price"] = reference_price
             max_leverage = _cached_max_tier_leverage(client, exchange_id, mode, market_symbol, market, float(notional_usd))
             leverage = int(max_leverage) if use_max_leverage else int(requested_leverage)
@@ -478,7 +484,7 @@ def execute_add(*, execution: dict, exchange_id: str, mode: str, symbol: str, si
     try:
         _load_markets_cached(client, exchange_id, mode)
         market_symbol, market = _symbol_for_market(client, symbol)
-        reference_price = _fetch_reference_price(client, market_symbol)
+        reference_price = _fetch_reference_price(client, market_symbol, wanted)
         wanted = str(side).upper()
         positions = client.fetch_positions([market_symbol])
         position = next((p for p in positions or [] if str(p.get("symbol")) == market_symbol
