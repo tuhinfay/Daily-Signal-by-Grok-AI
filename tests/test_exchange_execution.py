@@ -1,4 +1,4 @@
-﻿from scanner.execution_manager import execute_entry, execute_reduce, cancel_entry_order, fetch_entry_status, fetch_position_state, fetch_position_close_summary
+﻿from scanner.execution_manager import execute_entry, execute_add, execute_reduce, cancel_entry_order, fetch_entry_status, fetch_position_state, fetch_position_close_summary
 
 
 class FakeExchange:
@@ -8,6 +8,7 @@ class FakeExchange:
         self.max_leverage = max_leverage
         self.contract_size = contract_size
         self.protection = protection
+        self.ticker_price = 100.0
         self.leverage_set = None
         self.order_status = "open"
         self.fail_cancel = False
@@ -43,6 +44,9 @@ class FakeExchange:
 
     def fetch_balance(self, params=None):
         return {"free": {"USDT": self.free}}
+
+    def fetch_ticker(self, symbol):
+        return {"last": self.ticker_price, "timestamp": 1890000000000}
 
     def set_margin_mode(self, *args):
         return {}
@@ -107,6 +111,29 @@ def test_broadcast_keeps_success_when_one_exchange_has_insufficient_balance():
     assert result["results"]["bybit"]["status"] == "REJECTED"
     assert "INSUFFICIENT_EXCHANGE_BALANCE" in result["results"]["bybit"]["reason"]
     assert ok.created and not poor.created
+
+
+def test_market_entry_uses_exchange_live_price_not_scanner_reference():
+    client = FakeExchange()
+    client.ticker_price = 200.0
+    result = _run({"binance": client}, price=100.0)
+    row = result["results"]["binance"]
+    assert row["status"] == "OPEN"
+    assert row["exchange_reference_price"] == 200.0
+    assert client.created[0][3] == 0.5
+
+
+def test_dca_uses_exchange_live_price_for_contract_sizing():
+    client = FakeExchange()
+    client.ticker_price = 200.0
+    result = execute_add(
+        execution={"symbol": "BTC/USDT:USDT", "leverage": 10},
+        exchange_id="binance", mode="demo", symbol="BTCUSDT",
+        side="LONG", notional_usd=100, reference_price=100,
+        client_factory=lambda ex, mode: client,
+    )
+    assert result["status"] == "OPEN"
+    assert client.created[0][3] == 0.5
 
 
 def test_requested_notional_is_not_silently_reduced():
