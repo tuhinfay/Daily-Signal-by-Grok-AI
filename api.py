@@ -1222,6 +1222,27 @@ def _nearest_support_resistance(df, price):
     return result
 
 
+def _multi_timeframe_support_resistance(frames: Dict[str, Any], price: float) -> Dict[str, Any]:
+    """Nearest confirmed pivot support/resistance across 15m, 1h, 4h and 1d."""
+    try:
+        mark = float(price or 0)
+        if mark <= 0:
+            return {"support": None, "resistance": None}
+        supports, resistances = [], []
+        for timeframe in ("15m", "1h", "4h", "1d"):
+            levels = _nearest_support_resistance(frames.get(timeframe), mark)
+            if levels.get("support") is not None:
+                supports.append((float(levels["support"]), timeframe))
+            if levels.get("resistance") is not None:
+                resistances.append((float(levels["resistance"]), timeframe))
+        support = max(supports, key=lambda item: item[0]) if supports else (None, None)
+        resistance = min(resistances, key=lambda item: item[0]) if resistances else (None, None)
+        return {"support": support[0], "resistance": resistance[0],
+                "support_timeframe": support[1], "resistance_timeframe": resistance[1]}
+    except (TypeError, ValueError, KeyError, IndexError, OverflowError):
+        return {"support": None, "resistance": None}
+
+
 def _timeframe_trend_map(data: Dict[str, Any]) -> Dict[str, str]:
     """EMA9/EMA21 trend labels; unavailable frames are explicit, never blank."""
     trends = {tf: "N/A" for tf in ("5m", "15m", "1h", "4h", "1d")}
@@ -1248,7 +1269,7 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
     """Refresh technical context for open trades even when no new signal exists."""
     key = _market_symbol_key(symbol)
     now = time_mod.monotonic()
-    if now - _trade_indicator_refresh_at.get(key, 0.0) < 30:
+    if now - _trade_indicator_refresh_at.get(key, 0.0) < 15:
         return
     _trade_indicator_refresh_at[key] = now
     frames = {}
@@ -1265,6 +1286,19 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
         return
     _trade_indicator_frames[key] = {tf: frame.copy() for tf, frame in frames.items()}
     trends = _timeframe_trend_map(frames)
+    daily_frame = frames.get("1d")
+    if daily_frame is not None and len(daily_frame) >= 3:
+        try:
+            daily_row = daily_frame.iloc[-1]
+            two_day_base = float(daily_frame["close"].iloc[-3])
+            daily_context = dict(_daily_market_context_cache.get(key) or {})
+            daily_context.update({"daily_open": float(daily_row["open"]),
+                                  "daily_high": float(daily_row["high"]),
+                                  "daily_low": float(daily_row["low"]),
+                                  "daily_2d_base_close": two_day_base if two_day_base > 0 else None})
+            _daily_market_context_cache[key] = daily_context
+        except (TypeError, ValueError, KeyError, IndexError):
+            pass
     def _indicator_value(frame, column):
         try:
             if frame is None or len(frame) < 52:
@@ -1292,6 +1326,13 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
     stamp = datetime.now(timezone.utc).isoformat()
     for position in positions:
         style = str(position.get("trade_style") or "day").lower()
+        live_price = float(position.get("current_price") or _cache.get("prices", {}).get(key) or 0)
+        sr_levels = _multi_timeframe_support_resistance(frames, live_price)
+        market_snapshot = dict(position.get("market_structure") or _market_structure_cache.get(key) or {})
+        market_snapshot.update({k: v for k, v in sr_levels.items() if v is not None})
+        if sr_levels.get("support") is not None or sr_levels.get("resistance") is not None:
+            position["market_structure"] = market_snapshot
+            _market_structure_cache[key] = market_snapshot
         adx_frame = frames.get("1h" if style == "scalp" else "4h")
         rsi_frame = frames.get("15m" if style == "scalp" else "4h" if style == "swing" else "1h")
         adx_value = _indicator_value(adx_frame, "adx")
@@ -1378,7 +1419,7 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
     key = _market_symbol_key(symbol)
     now = time_mod.monotonic()
     cache_key = (key, timeframe)
-    if now - _trade_indicator_ws_calc_at.get(cache_key, 0.0) < 0.8:
+    if now - _trade_indicator_ws_calc_at.get(cache_key, 0.0) < 0.5:
         return
     _trade_indicator_ws_calc_at[cache_key] = now
     base_frame = (_trade_indicator_frames.get(key) or {}).get(timeframe)
@@ -1654,8 +1695,12 @@ def _persist():
 
 
 def _calc_equity():
-    u = sum((t.get("unrealized_pnl") or 0) for t in _trades.values() if t.get("status") == "OPEN")
-    _account["equity"] = round(_account["balance"] + u, 2)
+    open_positions = [t for t in _trades.values() if t.get("status") == "OPEN"]
+    u = sum(float(t.get("unrealized_pnl") or 0) for t in open_positions)
+    used_margin = sum(max(0.0, float(t.get("margin") or 0)) for t in open_positions)
+    _account["used_margin"] = round(used_margin, 2)
+    _account["available_balance"] = round(max(0.0, float(_account.get("balance") or 0) - used_margin), 2)
+    _account["equity"] = round(float(_account.get("balance") or 0) + u, 2)
 
 
 def _closed_trade_pnl(trade: Dict[str, Any]) -> float:
@@ -3623,6 +3668,13 @@ async def api_trades():
             trade["market_structure"] = dict(_market_structure_cache.get(symbol) or trade.get("market_structure") or {})
             trade.update(_daily_market_context_cache.get(symbol) or {})
             trade["market_structure"].update(_daily_market_context_cache.get(symbol) or {})
+            live_price = float(trade.get("current_price") or 0)
+            daily_open = float(trade.get("daily_open") or 0)
+            two_day_base = float(trade.get("daily_2d_base_close") or 0)
+            if live_price > 0 and daily_open > 0:
+                trade["change_1d_pct"] = round((live_price / daily_open - 1.0) * 100.0, 2)
+            if live_price > 0 and two_day_base > 0:
+                trade["change_2d_pct"] = round((live_price / two_day_base - 1.0) * 100.0, 2)
             trade["market_structure"]["liquidations"] = get_liquidation_summary(symbol)
             pressure = trade["market_structure"].setdefault("market_pressure", {})
             pressure["multi_exchange"] = get_multi_exchange_context(symbol)
