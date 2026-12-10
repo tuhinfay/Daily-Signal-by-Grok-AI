@@ -593,3 +593,24 @@ def test_closed_position_summary_uses_exchange_fills_fees_and_funding():
     assert result["trading_fees"] == 0.21
     assert result["funding_pnl"] == -0.05
     assert result["net_realized_pnl"] == 9.74
+
+
+def test_full_market_close_uses_confirmed_fill_without_second_position_fetch():
+    class CountFetchPositions(FakeExchange):
+        def __init__(self):
+            super().__init__()
+            self.position_fetches = 0
+
+        def fetch_positions(self, symbols=None):
+            self.position_fetches += 1
+            return super().fetch_positions(symbols)
+
+    client = CountFetchPositions()
+    result = execute_reduce(
+        execution={"symbol": "BTC/USDT:USDT"}, exchange_id="bybit",
+        mode="demo", side="LONG", fraction=1.0,
+        client_factory=lambda _exchange, _mode: client,
+    )
+    assert result["status"] == "CLOSED"
+    assert result["closed_amount"] == 1.25
+    assert client.position_fetches == 1
