@@ -2161,6 +2161,8 @@ def _run_paper_auto_bot(signals):
                         position["auto_dca_pending_batch_id"] = execution_result.get("batch_id")
                         position["auto_dca_pending_before_qty"] = old_qty
                         position["auto_dca_pending_before_entry"] = entry0
+                        position["auto_dca_pending_reason"] = plan.get("reason")
+                        position["auto_dca_pending_trigger_mode"] = plan.get("trigger_mode", "TRADITIONAL")
                         position["last_dca_pending_at"] = now.isoformat()
                         db.save_trade(position)
                         continue
@@ -2173,6 +2175,8 @@ def _run_paper_auto_bot(signals):
                         position["auto_dca_pending_batch_id"] = execution_result.get("batch_id")
                         position["auto_dca_pending_before_qty"] = old_qty
                         position["auto_dca_pending_before_entry"] = entry0
+                        position["auto_dca_pending_reason"] = plan.get("reason")
+                        position["auto_dca_pending_trigger_mode"] = plan.get("trigger_mode", "TRADITIONAL")
                         position["last_dca_pending_at"] = now.isoformat()
                         db.save_trade(position)
                         continue
