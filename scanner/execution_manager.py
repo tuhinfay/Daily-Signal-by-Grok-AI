@@ -484,8 +484,8 @@ def execute_add(*, execution: dict, exchange_id: str, mode: str, symbol: str, si
     try:
         _load_markets_cached(client, exchange_id, mode)
         market_symbol, market = _symbol_for_market(client, symbol)
-        reference_price = _fetch_reference_price(client, market_symbol, wanted)
         wanted = str(side).upper()
+        reference_price = _fetch_reference_price(client, market_symbol, wanted)
         positions = client.fetch_positions([market_symbol])
         position = next((p for p in positions or [] if str(p.get("symbol")) == market_symbol
                          and str(p.get("side") or "").upper() == wanted
