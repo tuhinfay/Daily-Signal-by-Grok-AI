@@ -302,13 +302,7 @@ def publish_text(platform: str, text: str) -> Dict[str, Any]:
 
 BINANCE_TRADE_CARD_TEMPLATES = {
     "binance_1": {"file": "IMG_20261211_102452.jpg", "pnl": "both"},
-    "binance_2": {"file": "IMG_20261211_102511.jpg", "pnl": "amount"},
-    "binance_3": {"file": "IMG_20261211_102518.jpg", "pnl": "amount"},
-    "binance_4": {"file": "IMG_20261211_102524.jpg", "pnl": "percent"},
-    "binance_5": {"file": "IMG_20261211_102530.jpg", "pnl": "percent"},
-    "binance_6": {"file": "IMG_20261211_102536.jpg", "pnl": "both"},
-    "binance_7": {"file": "IMG_20261211_102545.jpg", "pnl": "percent"},
-    "binance_8": {"file": "IMG_20261211_102554.jpg", "pnl": "both"},
+    "binance_2": {"file": "IMG_20261211_102554.jpg", "pnl": "both"},
 }
 
 @lru_cache(maxsize=8)
@@ -323,7 +317,7 @@ def get_clean_binance_template_bytes(template_id: str) -> bytes:
 
 
 def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
-    """Render a trade on one of the eight uploaded original Binance card designs."""
+    """Render a trade on one of the two approved original Binance card designs."""
     from PIL import Image, ImageDraw, ImageFont, ImageFilter
     import io
 
