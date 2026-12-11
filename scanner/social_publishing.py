@@ -342,8 +342,13 @@ def get_clean_binance_template_bytes(template_id: str) -> bytes:
     for x1, y1, x2, y2 in zones:
         inner.rounded_rectangle((x1 + 12, y1 + 12, x2 - 12, y2 - 12),
                                 radius=7, fill=255)
-    black = Image.new("RGB", image.size, (0, 0, 0))
-    image = Image.composite(black, image, mask)
+    # Replace sample-text regions with a softly blurred, darkened sample of
+    # the same image instead of flat black rectangles. This keeps the second
+    # photographic design visually continuous while fully hiding old values.
+    blurred = image.filter(ImageFilter.GaussianBlur(22))
+    from PIL import ImageEnhance
+    softened = ImageEnhance.Brightness(blurred).enhance(0.32)
+    image = Image.composite(softened, image, mask)
 
     output = io.BytesIO()
     image.save(output, format="PNG", optimize=True)
