@@ -5563,7 +5563,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="bot-footer"><button class="btn good" onclick="saveBotSettings()">Save bot settings</button></div>
     </div>
   </details>
-  <div class="note" id="status">Loading…</div>
+  <div class="note" id="status">Loading signals…</div>
   <div id="signalList"></div>
 </section>
 
@@ -6310,7 +6310,7 @@ async function loadSignals(){
     window._movers={gainers:d.gainers||[],losers:d.losers||[]};if(document.getElementById('tab-movers')?.style.display!=='none')loadMovers();
     if(pinManual) return; // keep manual analysis visible
     const list=document.getElementById('signalList');
-    if(!d.signals||!d.signals.length){if(d.scanning&&list.querySelector(".card"))return;if(d.scanning){list.innerHTML='<div class="empty">Loading signals…</div>';return;}list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';return;}
+    if(!d.signals||!d.signals.length){if(d.scanning&&list.querySelector(".card"))return;if(d.scanning){list.innerHTML='';return;}list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';return;}
     const h=d.signals.map(s=>s.symbol+s.side+s.score).join('|');
     if(lastSig&&h!==lastSig){beep(2);const neu=d.signals.filter(s=>!lastSig.includes(s.symbol+s.side));if(neu.length)speak(neu.slice(0,3).map(s=>`${s.side} ${s.symbol.replace('USDT','')}`).join(', '));}
     lastSig=h;
