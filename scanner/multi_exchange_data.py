@@ -255,7 +255,7 @@ def _oi_history_changes(base: str, venue_rows: list[tuple[str, float]], now_ms: 
     return {"1h": changes["1h"], "4h": changes["4h"], "24h": changes["24h"], "coverage": coverage}
 
 
-def _refresh_multi_exchange_context(base: str) -> None
+def _refresh_multi_exchange_context(base: str) -> None:
     try:
         futures = {exchange_id: _executor.submit(_venue_snapshot, exchange_id, base)
                    for exchange_id in _EXCHANGE_IDS}
