@@ -435,21 +435,26 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
         put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 690, 70, green if pnl >= 0 else red, True, 820)
     elif pnl_mode == "both":
         put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 745, 48, green if pnl >= 0 else red, True, 420)
-    # Replace the two compact price panels using adjacent source pixels, not a
-    # wide blur band. This removes baked sample labels/values while preserving
-    # the surrounding design, profile artwork and Binance footer/QR.
-    panel_y, panel_h = 790 * 2, 135 * 2
-    for panel_x, panel_w, sample_x in ((50 * 2, 310 * 2, 50 * 2),
-                                       (480 * 2, 390 * 2, 480 * 2)):
-        strip = image.crop((sample_x, panel_y, sample_x + 8, panel_y + panel_h))
-        image.paste(strip.resize((panel_w, panel_h), resampling.BICUBIC),
-                    (panel_x, panel_y))
-    draw = ImageDraw.Draw(image)
-    put("Entry Price", 60, 835, 32, "#8b8b8b", False, 380)
-    put("Average Close Price" if closed else "Mark Price",
-        490, 835, 32, "#8b8b8b", False, 380)
-    put(price(entry), 60, 895, 38, "#ffffff", False, 380)
-    put(price(exit_price), 490, 895, 38, "#ffffff", False, 380)
+    if template_id == "binance_1":
+        # The approved Classic default has a plain black price footer. Replace
+        # only those two compact panels; leave the other seven original designs
+        # untouched until each is individually aligned and reviewed.
+        panel_y, panel_h = 790 * 2, 135 * 2
+        for panel_x, panel_w, sample_x in ((50 * 2, 310 * 2, 50 * 2),
+                                           (480 * 2, 390 * 2, 480 * 2)):
+            strip = image.crop((sample_x, panel_y, sample_x + 8, panel_y + panel_h))
+            image.paste(strip.resize((panel_w, panel_h), resampling.BICUBIC),
+                        (panel_x, panel_y))
+        draw = ImageDraw.Draw(image)
+        put("Entry Price", 60, 835, 32, "#8b8b8b", False, 380)
+        put("Average Close Price" if closed else "Mark Price",
+            490, 835, 32, "#8b8b8b", False, 380)
+        put(price(entry), 60, 895, 38, "#ffffff", False, 380)
+        put(price(exit_price), 490, 895, 38, "#ffffff", False, 380)
+    else:
+        # Preserve the existing artwork/positions for the remaining designs.
+        put_centered(price(entry), 145, 900, 38, "#ffffff", False, 390)
+        put_centered(price(exit_price), 650, 900, 38, "#ffffff", False, 390)
 
 
     output = io.BytesIO()
