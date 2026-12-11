@@ -124,6 +124,19 @@ class LiveIndicatorStreamTests(unittest.TestCase):
         self.assertEqual(self.signal.get("indicator_source"), "REST_CANDLE_CLOSE")
         self.assertEqual(self.signal.get("indicator_exchange"), "BINANCE_FUTURES")
 
+    def test_swing_adx_and_rsi_share_the_same_rest_close_without_skipping_either(self):
+        swing_signal = {
+            "symbol": "BTCUSDT", "side": "LONG", "trade_style": "swing",
+            "styles": ["swing"], "entry_timeframe": "1h",
+        }
+        api._cache["signals"] = [swing_signal]
+        client = FakeBinanceClient(self.frames)
+
+        api._refresh_open_trade_indicators(client, "BTCUSDT", [])
+
+        for field in ("adx", "di_plus", "di_minus", "rsi", "atr"):
+            self.assertIsNotNone(swing_signal.get(field), field)
+
     def test_signal_stream_subscription_includes_daily_atr_timeframe(self):
         api._cache["signals"] = [self.signal]
         streams = api._active_trade_indicator_streams()
