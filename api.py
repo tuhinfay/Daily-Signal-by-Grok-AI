@@ -1710,7 +1710,7 @@ def trade_indicator_websocket_loop():
             continue
         try:
             import websocket
-            url = "wss://fstream.binance.com/stream?streams=" + "/".join(streams)
+            url = "wss://fstream.binance.com/market/stream?streams=" + "/".join(streams)
             connection = websocket.create_connection(url, timeout=5, enable_multithread=True)
             connection.settimeout(1)
             last_message_at = time_mod.monotonic()
