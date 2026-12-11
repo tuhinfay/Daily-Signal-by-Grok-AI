@@ -31,18 +31,12 @@ app = FastAPI(title="Daily Signal by Tuhinfay", version="4.0.0")
 
 BINANCE_SHARE_CARD_ASSETS = {
     'binance_1': 'IMG_20261211_102452.jpg',
-    'binance_2': 'IMG_20261211_102511.jpg',
-    'binance_3': 'IMG_20261211_102518.jpg',
-    'binance_4': 'IMG_20261211_102524.jpg',
-    'binance_5': 'IMG_20261211_102530.jpg',
-    'binance_6': 'IMG_20261211_102536.jpg',
-    'binance_7': 'IMG_20261211_102545.jpg',
-    'binance_8': 'IMG_20261211_102554.jpg',
+    'binance_2': 'IMG_20261211_102554.jpg',
 }
 
 @app.get('/share_assets/cleaned/{template_id}.jpg')
 async def cleaned_share_asset(template_id: str):
-    if template_id not in {f'binance_{index}' for index in range(1, 9)}:
+    if template_id not in BINANCE_SHARE_CARD_ASSETS:
         return JSONResponse({'error': 'Not found'}, status_code=404)
     try:
         content = social_publishing.get_clean_binance_template_bytes(template_id)
@@ -5493,7 +5487,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 </section>
 
 <div id="toast"></div>
-<div class="share-bg" id="shareBg" onclick="if(event.target===this)closeShare()"><div class="share-modal"><h3>Share Trade</h3><label class="hint" for="shareTemplate">Share card design</label><select id="shareTemplate" onchange="changeShareTemplate()"><option value="daily">Daily Signal</option><option value="binance">Binance Futures</option><option value="bybit">Bybit</option></select><div id="binanceDesignPicker" style="display:none"><label class="hint" for="shareBinanceDesign">Binance design · 8 original templates</label><select id="shareBinanceDesign" onchange="changeShareTemplate()"><option value="binance_1">01 · Default — Binance Classic</option><option value="binance_2">02 · Captain Background · PNL Amount</option><option value="binance_3">03 · Emoji Background · PNL Amount</option><option value="binance_4">04 · Binance Classic · PNL Percentage</option><option value="binance_5">05 · Emoji Background · PNL Percentage</option><option value="binance_6">06 · Emoji Background · Amount + Percentage</option><option value="binance_7">07 · Captain Background · PNL Percentage</option><option value="binance_8">08 · Captain Background · Amount + Percentage</option></select></div><div class="share-preview"><canvas id="shareCanvas" width="900" height="1080"></canvas></div><div class="actions"><button class="btn dim" onclick="closeShare()">Close</button><button class="btn good" onclick="saveShareCard()">Save Image</button></div><p class="hint">Save the trade card image to your device.</p></div></div>
+<div class="share-bg" id="shareBg" onclick="if(event.target===this)closeShare()"><div class="share-modal"><h3>Share Trade</h3><label class="hint" for="shareTemplate">Share card design</label><select id="shareTemplate" onchange="changeShareTemplate()"><option value="daily">Daily Signal</option><option value="binance">Binance Futures</option><option value="bybit">Bybit</option></select><div id="binanceDesignPicker" style="display:none"><label class="hint" for="shareBinanceDesign">Binance design · 2 selected templates</label><select id="shareBinanceDesign" onchange="changeShareTemplate()"><option value="binance_1">01 · Classic Default</option><option value="binance_2">02 · Second Uploaded Design</option></select></div><div class="share-preview"><canvas id="shareCanvas" width="900" height="1080"></canvas></div><div class="actions"><button class="btn dim" onclick="closeShare()">Close</button><button class="btn good" onclick="saveShareCard()">Save Image</button></div><p class="hint">Save the trade card image to your device.</p></div></div>
 <div class="modal-bg" id="modalBg">
   <div class="modal">
     <h3 id="mTitle">Open Trade</h3>
@@ -6325,13 +6319,7 @@ function addDcaTrade(id){
 }
 const BINANCE_SHARE_DESIGNS={
  binance_1:{file:'IMG_20261211_102452.jpg',pnl:'both'},
- binance_2:{file:'IMG_20261211_102511.jpg',pnl:'amount'},
- binance_3:{file:'IMG_20261211_102518.jpg',pnl:'amount'},
- binance_4:{file:'IMG_20261211_102524.jpg',pnl:'percent'},
- binance_5:{file:'IMG_20261211_102530.jpg',pnl:'percent'},
- binance_6:{file:'IMG_20261211_102536.jpg',pnl:'both'},
- binance_7:{file:'IMG_20261211_102545.jpg',pnl:'percent'},
- binance_8:{file:'IMG_20261211_102554.jpg',pnl:'both'}
+ binance_2:{file:'IMG_20261211_102554.jpg',pnl:'both'}
 };
 function selectedBinanceDesign(){const id=localStorage.getItem('dailySignalBinanceDesign')||'binance_1';return BINANCE_SHARE_DESIGNS[id]?id:'binance_1';}
 function shareTrade(id){const t=window._tradeCache&&window._tradeCache[String(id)];if(!t){toast('Trade details unavailable');return;}window._sharingTrade=t;shareTemplate.value='binance';shareBinanceDesign.value=selectedBinanceDesign();shareBg.style.display='flex';changeShareTemplate();}
