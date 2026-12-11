@@ -6291,14 +6291,14 @@ function addDcaTrade(id){
   updateOrderPreview();
 }
 const BINANCE_SHARE_DESIGNS={
- binance_1:'IMG_20261211_102452.jpg',
- binance_2:'IMG_20261211_102511.jpg',
- binance_3:'IMG_20261211_102518.jpg',
- binance_4:'IMG_20261211_102524.jpg',
- binance_5:'IMG_20261211_102530.jpg',
- binance_6:'IMG_20261211_102536.jpg',
- binance_7:'IMG_20261211_102545.jpg',
- binance_8:'IMG_20261211_102554.jpg'
+ binance_1:{file:'IMG_20261211_102452.jpg',pnl:'both'},
+ binance_2:{file:'IMG_20261211_102511.jpg',pnl:'amount'},
+ binance_3:{file:'IMG_20261211_102518.jpg',pnl:'amount'},
+ binance_4:{file:'IMG_20261211_102524.jpg',pnl:'percent'},
+ binance_5:{file:'IMG_20261211_102530.jpg',pnl:'percent'},
+ binance_6:{file:'IMG_20261211_102536.jpg',pnl:'both'},
+ binance_7:{file:'IMG_20261211_102545.jpg',pnl:'percent'},
+ binance_8:{file:'IMG_20261211_102554.jpg',pnl:'both'}
 };
 function selectedBinanceDesign(){const id=localStorage.getItem('dailySignalBinanceDesign')||'binance_1';return BINANCE_SHARE_DESIGNS[id]?id:'binance_1';}
 function shareTrade(id){const t=window._tradeCache&&window._tradeCache[String(id)];if(!t){toast('Trade details unavailable');return;}window._sharingTrade=t;shareTemplate.value='binance';shareBinanceDesign.value=selectedBinanceDesign();shareBg.style.display='flex';changeShareTemplate();}
@@ -6367,7 +6367,7 @@ function drawBinanceShareCard(t){
  const pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0));
  const exit=closed?(Number(t.average_close_price)||Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);
  const positive=pnl>=0,green='#27c997',red='#f6465d',lev=shareVenueLeverage(t,'binance');
- const design=shareBinanceDesign.value||selectedBinanceDesign(),filename=BINANCE_SHARE_DESIGNS[design]||BINANCE_SHARE_DESIGNS.binance_1;
+ const design=shareBinanceDesign.value||selectedBinanceDesign(),meta=BINANCE_SHARE_DESIGNS[design]||BINANCE_SHARE_DESIGNS.binance_1,filename=meta.file;
  const bg=new Image();
  window._shareCardReady=new Promise(resolve=>{
   bg.onload=()=>{
@@ -6387,9 +6387,10 @@ function drawBinanceShareCard(t){
    tx(side==='LONG'?'Long':'Short',60,520,34,side==='LONG'?green:red,'500');
    tx('|',164,520,34,'#555','400');
    tx((lev?String(lev).replace(/\.0$/,''):'—')+'x',190,520,34,'#ddd','500');
-   tx((pnl>=0?'+':'-')+fmt(Math.abs(pnl))+' '+quote,60,655,72,positive?green:red,'700',820);
    const qty=Number(t.qty)||0,notional=Number(t.notional)||Number(t.entry||0)*qty,margin=Number(t.margin)||(lev>0?notional/lev:0),pct=margin>0?pnl/margin*100:0;
-   tx((pct>=0?'+':'')+fmt(pct)+'%',60,745,48,positive?green:red,'700',420);
+   if(meta.pnl==='amount'||meta.pnl==='both')tx((pnl>=0?'+':'-')+fmt(Math.abs(pnl))+' '+quote,60,655,72,positive?green:red,'700',820);
+   if(meta.pnl==='percent')tx((pct>=0?'+':'')+fmt(pct)+'%',60,690,70,positive?green:red,'700',820);
+   if(meta.pnl==='both')tx((pct>=0?'+':'')+fmt(pct)+'%',60,745,48,positive?green:red,'700',420);
    tx('Entry Price',60,845,27,'#999','400');
    tx(closed?'Average Close Price':'Mark Price',490,845,27,'#999','400',390);
    tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),60,900,38,'#fff','500',380);
