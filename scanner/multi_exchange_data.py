@@ -20,13 +20,13 @@ from scanner.market_data_adapters import list_market_data_adapters
 _EXCHANGE_IDS = tuple(dict.fromkeys(
     spec.ccxt_id for spec in list_market_data_adapters().values()
 ))
-_TIMEOUT_MS = 4000
+_TIMEOUT_MS = 6000
 _CACHE_TTL = 30.0
 _lock = threading.RLock()
 _clients: Dict[str, Any] = {}
 _cache: Dict[str, Dict[str, Any]] = {}
 _marketlight_cache: Dict[str, Dict[str, Any]] = {}
-_executor = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="multi-market")
+_executor = concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="multi-market")
 # Keep multi-venue collection off the scanner/request path. One symbol refresh at
 # a time avoids concurrent use of shared CCXT clients; venue requests still fan out.
 _refresh_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="multi-refresh")
@@ -227,7 +227,7 @@ def _refresh_multi_exchange_context(base: str) -> None:
         venues_by_id = {}
         future_to_id = {future: exchange_id for exchange_id, future in futures.items()}
         try:
-            for future in concurrent.futures.as_completed(future_to_id, timeout=5.0):
+            for future in concurrent.futures.as_completed(future_to_id, timeout=12.0):
                 exchange_id = future_to_id[future]
                 try:
                     venues_by_id[exchange_id] = future.result()
