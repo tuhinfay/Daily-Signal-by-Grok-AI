@@ -350,18 +350,20 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
         # Blur/darken only the variable-data slots; preserve each original
         # background, profile, Binance footer and its own QR/referral artwork.
         box = (x * 2, y * 2, (x + width) * 2, (y + height) * 2)
-        patch = image.crop(box).filter(ImageFilter.GaussianBlur(radius=22))
+        patch = image.crop(box).filter(ImageFilter.GaussianBlur(radius=8))
         image.paste(patch, box)
-        overlay = Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), (0, 0, 0, 155))
+        overlay = Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), (0, 0, 0, 38))
         image.paste(overlay, (box[0], box[1]), overlay)
 
+    # Clear only the baked-in dynamic text rows; keep original labels and artwork.
     for region in (
-        (170, 65, 760, 150),
-        (170, 205, 700, 65),
-        (45, 390, 850, 92),
-        (45, 465, 360, 85),
-        (45, 565, 520, 205),
-        (45, 770, 850, 165),
+        (180, 88, 730, 48),
+        (180, 218, 680, 38),
+        (55, 410, 830, 55),
+        (55, 485, 330, 45),
+        (55, 600, 500, 62),
+        (55, 700, 450, 55),
+        (55, 865, 830, 55),
     ):
         clear_sample(*region)
 
