@@ -6434,7 +6434,7 @@ function drawBinanceShareCard(t){
    resolve();
   };
   bg.onerror=()=>{ctx.fillStyle='#000';ctx.fillRect(0,0,c.width,c.height);resolve();};
-  bg.src='/share_assets/cleaned/'+design+'.jpg?v=2';
+  bg.src='/share_assets/cleaned/'+design+'.jpg?v=3';
  });
 }
 function drawBybitShareCard(t){
