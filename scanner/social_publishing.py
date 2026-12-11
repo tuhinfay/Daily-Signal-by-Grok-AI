@@ -313,36 +313,13 @@ BINANCE_TRADE_CARD_TEMPLATES = {
 
 @lru_cache(maxsize=8)
 def get_clean_binance_template_bytes(template_id: str) -> bytes:
-    """Build each blank dynamic-field template once per process; preserve profile/name and branding."""
-    import io
-    from PIL import Image, ImageFilter
-
+    """Return the already-cleaned share_assets JPG, cached once per process."""
     meta = BINANCE_TRADE_CARD_TEMPLATES.get(str(template_id or "binance_1"),
                                              BINANCE_TRADE_CARD_TEMPLATES["binance_1"])
     source = _ROOT / "share_assets" / meta["file"]
     if not source.is_file():
         raise RuntimeError(f"Binance share-card template is missing: {meta['file']}")
-    if template_id == "binance_1":
-        # Design 01 is already cleaned in share_assets; never blur it a second time.
-        return source.read_bytes()
-    image = Image.open(source).convert("RGB").resize((1872, 2560), Image.Resampling.LANCZOS)
-    # The trader name/profile row (y=88..136) is deliberately untouched.
-    for x, y, width, height in (
-        (180, 218, 680, 38),
-        (55, 410, 830, 55),
-        (55, 485, 330, 45),
-        (55, 600, 500, 62),
-        (55, 700, 450, 55),
-        (55, 865, 830, 55),
-    ):
-        box = (x * 2, y * 2, (x + width) * 2, (y + height) * 2)
-        patch = image.crop(box).filter(ImageFilter.GaussianBlur(radius=8))
-        image.paste(patch, box)
-        overlay = Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), (0, 0, 0, 38))
-        image.paste(overlay, (box[0], box[1]), overlay)
-    output = io.BytesIO()
-    image.save(output, format="JPEG", quality=95, optimize=True)
-    return output.getvalue()
+    return source.read_bytes()
 
 
 def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
