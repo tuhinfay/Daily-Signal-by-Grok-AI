@@ -5932,11 +5932,11 @@ function tradeIndicatorHTML(t){
  const direction=v=>({UP:"↑",DOWN:"↓",FLAT:"→"})[String(v||"FLAT").toUpperCase()]||"→";
  const directionColor=v=>String(v||"FLAT").toUpperCase()==="UP"?"var(--gn)":String(v||"FLAT").toUpperCase()==="DOWN"?"var(--rd)":"var(--gd)";
  const adxDir=snap.signal_adx_direction||t.signal_adx_direction||"FLAT",rsiDir=snap.signal_rsi_direction||t.signal_rsi_direction||"FLAT";
- const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':'var(--gd)'):'var(--mut)';
+ const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':adx>=20?'var(--gd)':'var(--rd)'):'var(--mut)';
  const rsiColor=Number.isFinite(rsi)?((rsi>=70||rsi<=30)?'var(--rd)':((rsi>=45&&rsi<=55)?'var(--gd)':'var(--gn)')):'var(--mut)';
  const entryTf=t.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h'}[String(t.trade_style||'day').toLowerCase()]||'15m');
 
- const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'—')+'</b> · -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'—')+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> · ATR(14) <b>'+(Number.isFinite(atr)?fmt(atr):'—')+'</b>'+'</div>';
+ const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'—')+'</b> · -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'—')+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> · ATR(14) <b>'+(Number.isFinite(atr)?fmtSymbolPrice(t.symbol,atr):'—')+'</b>'+'</div>';
  return summary+timeframeHTML({timeframe_trends:trends,bias_1d:snap.bias_1d||t.bias_1d,bias_4h:snap.bias_4h||t.bias_4h,entry_timeframe:entryTf});
 }
 
