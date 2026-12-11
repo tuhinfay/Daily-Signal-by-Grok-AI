@@ -305,7 +305,7 @@ BINANCE_TRADE_CARD_TEMPLATES = {
     "binance_2": {"file": "IMG_20261211_102554.jpg", "pnl": "both"},
 }
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=2)
 def get_clean_binance_template_bytes(template_id: str) -> bytes:
     """Return the already-cleaned share_assets JPG, cached once per process."""
     meta = BINANCE_TRADE_CARD_TEMPLATES.get(str(template_id or "binance_1"),
