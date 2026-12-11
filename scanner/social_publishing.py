@@ -352,7 +352,16 @@ def get_clean_binance_template_bytes(template_id: str) -> bytes:
 
     output = io.BytesIO()
     image.save(output, format="PNG", optimize=True)
-    return output.getvalue()
+    cleaned_bytes = output.getvalue()
+
+    # Keep the generated, ready-to-render assets separate from the two original
+    # source artworks in share_assets. The originals remain available for safe
+    # reprocessing; the app serves these cleaned PNGs to the share-card canvas.
+    cleaned_dir = _ROOT / "share_assets" / "cleaned"
+    cleaned_dir.mkdir(parents=True, exist_ok=True)
+    cleaned_path = cleaned_dir / f"{template_id}.png"
+    cleaned_path.write_bytes(cleaned_bytes)
+    return cleaned_bytes
 
 
 def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
