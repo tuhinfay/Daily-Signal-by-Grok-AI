@@ -1312,6 +1312,7 @@ _trade_indicator_refresh_at: Dict[str, float] = {}
 _trade_indicator_frames: Dict[str, Dict[str, Any]] = {}
 _trade_indicator_ws_calc_at: Dict[tuple, float] = {}
 _trade_indicator_ws_last_at: Dict[tuple, float] = {}
+_trade_indicator_binance_last_at: Dict[tuple, float] = {}
 _trade_indicator_rest_candle_at: Dict[tuple, Any] = {}
 _open_trade_rotation = 0
 _movers_advanced_cache: Dict[str, Any] = {"data": {}, "updated_at": 0.0, "updated_by_symbol": {}, "symbols": 0, "errors": 0, "retry_after": 0.0}
@@ -1622,14 +1623,20 @@ def _active_trade_indicator_streams():
     return sorted(f"{symbol}@kline_{tf}" for symbol in symbols for tf in ("5m", "15m", "1h", "4h"))
 
 
-def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, Any]) -> None:
-    """Recalculate display indicators from a live Binance kline; never alters trade protection."""
+def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, Any], source: str = "BINANCE") -> None:
+    """Update intrabar indicators from the preferred live feed; only Binance confirms candle closes."""
     key = _market_symbol_key(symbol)
+    source = str(source or "BINANCE").upper()
     now = time_mod.monotonic()
     cache_key = (key, timeframe)
-    if now - _trade_indicator_ws_calc_at.get(cache_key, 0.0) < 0.5:
+    if source == "BINANCE":
+        _trade_indicator_binance_last_at[cache_key] = now
+    elif source == "BYBIT" and now - _trade_indicator_binance_last_at.get(cache_key, 0.0) < 3.0:
+        return  # Binance is healthy; ignore backup ticks to prevent venue mixing.
+    calc_key = (key, timeframe, source)
+    if now - _trade_indicator_ws_calc_at.get(calc_key, 0.0) < 0.5:
         return
-    _trade_indicator_ws_calc_at[cache_key] = now
+    _trade_indicator_ws_calc_at[calc_key] = now
     base_frame = (_trade_indicator_frames.get(key) or {}).get(timeframe)
     if base_frame is None or len(base_frame) < 52:
         return
@@ -1657,7 +1664,7 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
                 return None
 
         stamp = datetime.now(timezone.utc).isoformat()
-        candle_closed = bool(candle.get("x"))
+        candle_closed = source == "BINANCE" and bool(candle.get("x"))
         for position in list(_trades.values()):
             if position.get("status") != "OPEN" or _market_symbol_key(position.get("symbol")) != key:
                 continue
@@ -1689,8 +1696,8 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
                     position["signal_atr"] = round(value, 8)
             if indicator_updated:
                 _trade_indicator_ws_last_at[(key, timeframe)] = time_mod.monotonic()
-                position["indicator_source"] = "WEBSOCKET"
-                position["indicator_exchange"] = "BINANCE_FUTURES"
+                position["indicator_source"] = "WEBSOCKET" if source == "BINANCE" else "WEBSOCKET_BACKUP"
+                position["indicator_exchange"] = "BINANCE_FUTURES" if source == "BINANCE" else "BYBIT_LINEAR"
                 position["indicator_live_timeframe"] = timeframe
                 position["indicator_updated_at"] = stamp
             # Persist candle-close snapshots only; intrabar updates stay in RAM.
@@ -1740,6 +1747,84 @@ def trade_indicator_websocket_loop():
                 )
         except Exception as exc:
             print(f"[trade-indicator-ws] disconnected; REST fallback remains active: {exc}")
+            time_mod.sleep(5)
+        finally:
+            try:
+                if connection is not None:
+                    connection.close()
+            except Exception:
+                pass
+
+
+def trade_indicator_bybit_websocket_loop():
+    """Bybit V5 is intrabar-only backup; Binance remains the sole candle-close authority."""
+    while _monitor_running:
+        connection = None
+        symbols = sorted({
+            _market_symbol_key(position.get("symbol")).upper()
+            for position in list(_trades.values())
+            if position.get("status") == "OPEN" and position.get("symbol")
+        })
+        if not symbols:
+            time_mod.sleep(2)
+            continue
+        try:
+            import websocket
+            connection = websocket.create_connection(
+                "wss://stream.bybit.com/v5/public/linear", timeout=5, enable_multithread=True)
+            connection.settimeout(1)
+            intervals = {"5m": "5", "15m": "15", "1h": "60", "4h": "240"}
+            topics = [f"kline.{interval}.{symbol}" for symbol in symbols for interval in intervals.values()]
+            connection.send(json.dumps({"op": "subscribe", "args": topics}))
+            print(f"[trade-indicator-bybit] connected backup for {len(topics)} kline topics")
+            last_message_at = time_mod.monotonic()
+            last_ping_at = last_message_at
+            while _monitor_running:
+                current_symbols = sorted({
+                    _market_symbol_key(position.get("symbol")).upper()
+                    for position in list(_trades.values())
+                    if position.get("status") == "OPEN" and position.get("symbol")
+                })
+                if current_symbols != symbols:
+                    break
+                now = time_mod.monotonic()
+                if now - last_ping_at >= 20:
+                    connection.send(json.dumps({"op": "ping"}))
+                    last_ping_at = now
+                try:
+                    raw = connection.recv()
+                except websocket.WebSocketTimeoutException:
+                    if time_mod.monotonic() - last_message_at >= 30:
+                        print("[trade-indicator-bybit] no backup messages for 30s; reconnecting")
+                        break
+                    continue
+                if not raw:
+                    break
+                last_message_at = time_mod.monotonic()
+                payload = json.loads(raw)
+                topic = str(payload.get("topic") or "")
+                if not topic.startswith("kline.") or not isinstance(payload.get("data"), list):
+                    continue
+                parts = topic.split(".")
+                if len(parts) != 3:
+                    continue
+                interval = {"5": "5m", "15": "15m", "60": "1h", "240": "4h"}.get(parts[1])
+                if not interval:
+                    continue
+                for item in payload.get("data") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    # Bybit confirm is deliberately ignored: only Binance may close a candle.
+                    candle = {
+                        "t": item.get("start"), "o": item.get("open"), "h": item.get("high"),
+                        "l": item.get("low"), "c": item.get("close"), "v": item.get("volume"),
+                        "x": False,
+                    }
+                    if candle["t"] is None or any(candle[k] is None for k in ("o", "h", "l", "c", "v")):
+                        continue
+                    _apply_trade_indicator_kline(parts[2], interval, candle, source="BYBIT")
+        except Exception as exc:
+            print(f"[trade-indicator-bybit] backup disconnected: {str(exc)[:180]}")
             time_mod.sleep(5)
         finally:
             try:
@@ -3735,6 +3820,7 @@ def startup():
     threading.Thread(target=daily_open_cache_loop, daemon=True).start()
     threading.Thread(target=trade_indicator_loop, daemon=True).start()
     threading.Thread(target=trade_indicator_websocket_loop, daemon=True).start()
+    threading.Thread(target=trade_indicator_bybit_websocket_loop, daemon=True).start()
     threading.Thread(target=exchange_order_sync_loop, daemon=True).start()
 
 
