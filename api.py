@@ -5845,8 +5845,8 @@ function dcaReferenceHTML(t){
   const first=Number(t.original_entry||t.dca_reference_entry||(history[0]&&history[0].price)||0);
   const average=Number(t.entry||0);
   const previous=Number(t.dca_count||0)>0?Number(t.previous_dca_fill||(history[history.length-1]&&history[history.length-1].price)||0):0;
-  const mode=String(t.dca_mode||'traditional').toLowerCase()==='hybrid'?'Hybrid Smart':'Traditional';
-  return '<div class="vals dca-reference-values"><div><em>Original First Entry</em><strong>'+fmtSymbolPrice(t.symbol,first,t.price_precision)+'</strong></div><div><em>Current Average Entry</em><strong>'+fmtSymbolPrice(t.symbol,average,t.price_precision)+'</strong></div><div><em>Previous DCA Fill</em><strong>'+(previous>0?fmtSymbolPrice(t.symbol,previous,t.price_precision):'—')+'</strong></div><div><em>DCA Mode</em><strong>'+mode+'</strong></div></div>';
+  const mode=String(t.dca_mode||'traditional').toLowerCase()==='hybrid'?'Smart Hybrid':'Traditional';
+  return '<div class="vals dca-reference-values"><div><em>First Entry</em><strong>'+fmtSymbolPrice(t.symbol,first,t.price_precision)+'</strong></div><div><em>Avg Entry</em><strong>'+fmtSymbolPrice(t.symbol,average,t.price_precision)+'</strong></div><div><em>Prev. DCA</em><strong>'+(previous>0?fmtSymbolPrice(t.symbol,previous,t.price_precision):'—')+'</strong></div><div><em>DCA Type</em><strong>'+mode+'</strong></div></div>';
 }
 function tradePriceChangeTags(t,closed){
  const side=String(t.side||'LONG').toUpperCase(),mark=Number(closed?(t.close_price||t.current_price):(t.current_price));
