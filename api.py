@@ -30,8 +30,8 @@ import config
 app = FastAPI(title="Daily Signal by Tuhinfay", version="4.0.0")
 
 BINANCE_SHARE_CARD_ASSETS = {
-    'binance_1': 'IMG_20261211_102452.jpg',
-    'binance_2': 'IMG_20261211_102554.jpg',
+    'binance_1': '1797007080626-6558c33f08584e62aff9f490acb2390c.png',
+    'binance_2': '1797007279525-b34e9b5c94a246e29e3a760a4b4fd7a0.png',
 }
 
 @app.get('/share_assets/cleaned/{template_id}.jpg')
@@ -6318,8 +6318,8 @@ function addDcaTrade(id){
   updateOrderPreview();
 }
 const BINANCE_SHARE_DESIGNS={
- binance_1:{file:'IMG_20261211_102452.jpg',pnl:'both'},
- binance_2:{file:'IMG_20261211_102554.jpg',pnl:'both'}
+ binance_1:{file:'1797007080626-6558c33f08584e62aff9f490acb2390c.png',pnl:'both'},
+ binance_2:{file:'1797007279525-b34e9b5c94a246e29e3a760a4b4fd7a0.png',pnl:'both'}
 };
 function selectedBinanceDesign(){const id=localStorage.getItem('dailySignalBinanceDesign')||'binance_1';return BINANCE_SHARE_DESIGNS[id]?id:'binance_1';}
 function shareTrade(id){const t=window._tradeCache&&window._tradeCache[String(id)];if(!t){toast('Trade details unavailable');return;}window._sharingTrade=t;shareTemplate.value='binance';shareBinanceDesign.value=selectedBinanceDesign();shareBg.style.display='flex';changeShareTemplate();}
@@ -6374,7 +6374,7 @@ function drawShareCard(t){
     resolve();
    };
    source.onerror=()=>resolve();
-   source.src='/share_assets/IMG_20261211_102452.jpg';
+   source.src='/share_assets/1797007080626-6558c33f08584e62aff9f490acb2390c.png';
   });
  }
  window._shareCardReady=Promise.all([addQr(bybitQr,260,'BYBIT','AJR5EMO','#f5f7fb'),addBinanceQrFromTemplate()]);
