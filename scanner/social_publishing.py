@@ -322,6 +322,9 @@ def get_clean_binance_template_bytes(template_id: str) -> bytes:
     source = _ROOT / "share_assets" / meta["file"]
     if not source.is_file():
         raise RuntimeError(f"Binance share-card template is missing: {meta['file']}")
+    if template_id == "binance_1":
+        # Design 01 is already cleaned in share_assets; never blur it a second time.
+        return source.read_bytes()
     image = Image.open(source).convert("RGB").resize((1872, 2560), Image.Resampling.LANCZOS)
     # The trader name/profile row (y=88..136) is deliberately untouched.
     for x, y, width, height in (
@@ -867,3 +870,5 @@ def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
         if str(event_type).lower() == "signal":
             queued_payload.setdefault("_social_event_created_at", datetime.now(timezone.utc).isoformat())
         _EVENT_QUEUE.put((str(event_type), queued_payload))
+
+[executed on device: DESKTOP-S2E9RQE (b3584446-f63c-49da-9e43-3854a6219636)]
