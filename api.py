@@ -46,7 +46,7 @@ async def cleaned_share_asset(template_id: str):
         return JSONResponse({'error': 'Not found'}, status_code=404)
     try:
         content = social_publishing.get_clean_binance_template_bytes(template_id)
-        media_type = 'image/png' if content.startswith(b'\\x89PNG\\r\\n\\x1a\\n') else 'image/jpeg'
+        media_type = 'image/png' if content.startswith(b'\x89PNG\r\n\x1a\n') else 'image/jpeg'
         return Response(content=content, media_type=media_type,
                         headers={'Cache-Control': 'public, max-age=86400'})
     except Exception as exc:
@@ -63,7 +63,7 @@ async def share_asset(filename: str):
         return JSONResponse({'error': 'Not found'}, status_code=404)
     with open(path, 'rb') as asset_file:
         signature = asset_file.read(12)
-    if signature.startswith(b'\\x89PNG\\r\\n\\x1a\\n'):
+    if signature.startswith(b'\x89PNG\r\n\x1a\n'):
         media_type = 'image/png'
     elif signature.startswith(b'RIFF') and signature[8:12] == b'WEBP':
         media_type = 'image/webp'
