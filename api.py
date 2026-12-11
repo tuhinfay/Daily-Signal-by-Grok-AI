@@ -1623,7 +1623,8 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             except (TypeError, ValueError, IndexError):
                 return False
 
-        if _signal_rest_new(adx_tf):
+        rest_new_frames = {tf: _signal_rest_new(tf) for tf in {adx_tf, rsi_tf, entry_tf}}
+        if rest_new_frames.get(adx_tf):
             frame = frames.get(adx_tf)
             for field, column in (("adx", "adx"), ("di_plus", "di_plus"), ("di_minus", "di_minus")):
                 value = _indicator_value(frame, column)
@@ -1631,14 +1632,14 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
                     signal[field] = value
             signal["adx_direction"] = _direction(frame, "adx")
             rest_updated = True
-        if _signal_rest_new(rsi_tf):
+        if rest_new_frames.get(rsi_tf):
             frame = frames.get(rsi_tf)
             value = _indicator_value(frame, "rsi")
             if value is not None:
                 signal["rsi"] = value
             signal["rsi_direction"] = _direction(frame, "rsi")
             rest_updated = True
-        if _signal_rest_new(entry_tf):
+        if rest_new_frames.get(entry_tf):
             value = _indicator_value(frames.get(entry_tf), "atr")
             if value is not None:
                 signal["atr"] = value
@@ -6309,7 +6310,7 @@ async function loadSignals(){
     window._movers={gainers:d.gainers||[],losers:d.losers||[]};if(document.getElementById('tab-movers')?.style.display!=='none')loadMovers();
     if(pinManual) return; // keep manual analysis visible
     const list=document.getElementById('signalList');
-    if(!d.signals||!d.signals.length){if(d.scanning&&list.children.length)return;list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';return;}
+    if(!d.signals||!d.signals.length){if(d.scanning&&list.querySelector(".card"))return;if(d.scanning){list.innerHTML='<div class="empty">Loading signals…</div>';return;}list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';return;}
     const h=d.signals.map(s=>s.symbol+s.side+s.score).join('|');
     if(lastSig&&h!==lastSig){beep(2);const neu=d.signals.filter(s=>!lastSig.includes(s.symbol+s.side));if(neu.length)speak(neu.slice(0,3).map(s=>`${s.side} ${s.symbol.replace('USDT','')}`).join(', '));}
     lastSig=h;
