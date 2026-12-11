@@ -6365,7 +6365,23 @@ function drawShareCard(t){
  rr(64,888,772,250,20,'#111d2d','#33445a');txt('JOIN OUR EXCHANGE COMMUNITY',450,922,16,'#f2f5fa','700','center');
  const bybitQr='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAIAAAC2BqGFAAAEEUlEQVR42u2dUW/jMAyD28P9/7/cexgwDIVLkFR6i5vPb21TL9UoipJl5/54PG6M948/mABDY2gGhsbQGJqBoTE0A0OfdfzVH9/v93TGr1Tz+4tPL3+++f3+U3a6vFjfyXIGPa15/+kPB9HnRrTzv9J4caDxCu9LeE7QKnzuHb8dRBMML04d2keWzqU9PQpEjqfPi716fv+Hg+itEF0DZKL2ltc4kVP/lYmEhaMJhlDHm+Z98uhX5PD1Uvvyq6lSWf1/KAJEb4XoQkVpeefouQjgx0bgA+UjiD4Togt2M+XdEp66uOGUPopax6tbOorZQTTB8LPG/U0tYWYRcskDUSASXzHXCnSwBdGfhWiNOAEcHbscFWVWKsT9a3mn/WbpkaZeBNEEQ6gjimw+22h+cKSr9vRIXB/Fh1DHhrUOR0tFasyJKtpFli+LezDFX+3oIJpgeCnq8LWnjgxODIzcX5OPU1l99RVnlb3IHkH0ORBd1xk6cSai66RcqZ3Md6BJVQREEwwJhksfLxpcbnK5Wnt60T460drzCUH0KTNDX2CZAPEX6PQMTq2jC6eO18LRBMPrjWaFJfpKJL1rSbvkIrOhQF/s8xWIvkZm+ATSAgtzAadj49f7UXEGjv5QeecnLHpzXITHeUtu1ExStJyBaOQd1OHrpKj/atKONVklWM7gNJfO28ZA9DkSliWinVA2l2VRS1iEuHrruVmxAdEEQ6ijKD5EvuzXUuZ7tc1Cqx/SIwIB0bvVOsxUyil9TLo+RPWu2+9W7ygA0QRDMkO9LdCRz+YuPl9HF0c4TdYMfTuA6K0yQxEoovKFo7QmZcxI7UUNmN2VIJpgeM3MMKoBOXvYozpUtIbt536TNRQ2C20u7zR8Jqmgk4jqRcLlGvbTNcWxnfNUEETvI+9Snd+xW9Q4Gwm7Sf5SlF9ANPLustRRaJ2oDjAPyA45mGzjT0VmuKG88+sMZttrUZoo2r30DAee5OJ7LYgmGF6KOvyDJKNTk953HmtxfJJDL/PGMBB9pmDonKujs6bD8ejsGehW14YJLYgmGEIdEQ84HS1Rmjc5D9BZa4/oUf98ikr7IFpHP6d3OHKRoldRtHtFT8OaPOsLjiYYQh2OvzvnaHUbI4QXR8dUFPLfyRsnKQKIPlNmWFQbuk+djbTz3DLailvsyAPRBEOoo87uIk8szhuMyMdJJid7eMkMd0N0lLlp+NRLcGZ3s3NNcRiR1qwEw20RPcT+LVlGihr0nR0u5jnGRcICopF3UMevjKhbxX+OZNTi77S/dtEVRJ8Y0f66b9RRGD2vY6kXJ88kiQ7qo9ZBMGT41DF55uzSyxzHjx4Cq8+PrlPBgjNB9C+Pdz0KlQGiMTSGZmBoDM3A0BgaQzMw9C7jH237qCalKPU7AAAAAElFTkSuQmCC',binanceQr='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcCAIAAAAF2lUaAAADXklEQVR42u3dwQ6jMAyE4WW17//K3WsvSFj2BEK//1hRoBnZUyfBHJ/P5w/exV9DQFQQFUQFUUFUooKoICqICqICqL+Ov+uHHQcx/iFz+acO9e6Mo99dv7q/XSulRg3kSr9gqjYw1OrOb3qMR3fql73+5xT93N2/vS4iVTpF0TF3p5azfVVLznzvERdeOVa359P1Z2JcROp0i+Iir09NcGUb1Xr0SvHJ2pokQqiEhU8dZL0fOwVH63eW3q+WqSCqETFb3nqSv/oXKtTsyZ+b3rcRKr0C6JiD09N7GXt7CG64n9Xzp/4PD1uIlX6BVGxn6c+YT6zusaZOL46PneNm0iVfkFUPNdTq2uQnfNcWaesrmueHT/lhZ09TYn9UCJV+gVR8VxP7XhJ1RsS66adZ2Om9jp1xk2kgqhExfs9tVOTfR9zZQ42/Xzq1O+qfndq/lmkSr8gKm7nWNljr+MfVd9dec+J63a8X6RKvyAqnlunTu1x7XjSVH+GqbXhld+t3rNIlX5BVDy3Tu3k/U5/wU5/3WrNnX4GZmo+gKdKvyAq3umpiXe8pD2v4+udWjkxHyBSpV8QFY9i7F1vU+uOiZ77K/stTI1Jx19FqvQLouK5njpVI1Y9b6rerV7rrl4NU9cVqdIviIq969SVdVu1Bq0+qzpV+071uBCpICpR8f46dcpHr3jMVO/AznkS+5ZFKohKVPyWp1b9ZmoOdmp9NL33uPpfRB8lEBVEfSXH1D7YqpdM7XGd6ruUrh1XvudcpEq/ICr2rlMTvXw773RL++hKjxSpICpR8Vuemu7Jl9jL06mhp/YcJdZfRar0C6JiP09N+MrU2mdiTrjz7vTOuIlUEJWo2IJWD/1Ev730muvKPUor/5eIVOkXRMUedWq6X3zHR9N9BKt+3PmfoU4FUYmK93tqeq00XadO1YjlSYCb3oEjUqVfEBXP9dSpmvVpe2XT9zM1N67fL4hKVLzTU3fxyJU17tkeq6lzqlNBVKLi/Z56V+04VS8m+iVN9Y1Sp4KoRAVPvdN3O+uy1edQO55Xra1FKohKVLzfU1fO607Vc9V+TJ0at/NfwXtpQFSi4v2empibTXhYZ2013a84XfuKVOkXRMUtHHf1pIVIBVGJCqKCqCAqiAqiEhVEBVER4z9+nLlnh7jOBAAAAElFTkSuQmCC';
  function addQr(data,cx,label,ref,color){return new Promise(resolve=>{const img=new Image();img.onload=()=>{rr(cx-65,940,130,130,9,'#fff');ctx.drawImage(img,cx-58,947,116,116);txt(label,cx,1090,14,color,'800','center');txt('Referral: '+ref,cx,1117,13,'#e8edf5','600','center');resolve();};img.onerror=resolve;img.src=data;});}
- window._shareCardReady=Promise.all([addQr(bybitQr,260,'BYBIT','AJR5EMO','#f5f7fb'),addQr(binanceQr,640,'BINANCE FUTURES','1010539895','#f0b90b')]);
+ // The embedded Binance QR data URI in older builds is truncated/invalid.
+ // Reuse the verified QR printed in the original Binance template instead.
+ function addBinanceQrFromTemplate(){
+  return new Promise(resolve=>{
+   const source=new Image();
+   source.onload=()=>{
+    rr(575,940,130,130,9,'#fff');
+    ctx.drawImage(source,720,1070,170,170,582,947,116,116);
+    txt('BINANCE FUTURES',640,1090,14,'#f0b90b','800','center');
+    txt('Referral: 1010539895',640,1117,13,'#e8edf5','600','center');
+    resolve();
+   };
+   source.onerror=()=>resolve();
+   source.src='/share_assets/IMG_20261211_102452.jpg';
+  });
+ }
+ window._shareCardReady=Promise.all([addQr(bybitQr,260,'BYBIT','AJR5EMO','#f5f7fb'),addBinanceQrFromTemplate()]);
 }
 function shareCardTimestamp(value){
  const d=value?new Date(value):new Date();
@@ -6399,9 +6415,10 @@ function drawBinanceShareCard(t){
    const w=936,h=1280;c.width=w*2;c.height=h*2;ctx.setTransform(2,0,0,2,0,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(bg,0,0,w,h);
    // Keep the trader/profile name exactly as printed in the uploaded share_assets image.
    // Only the trade-specific sample-value slots are refreshed below.
-   const clear=(x,y,ww,hh)=>{ctx.save();ctx.filter='blur(2px)';ctx.drawImage(bg,x,y,ww,hh,x,y,ww,hh);ctx.filter='none';ctx.restore();};
-   // Clear only the original sample text fields; do not paint a dark horizontal overlay.
-   [[180,218,680,38],[55,410,830,55],[55,485,330,45],[55,600,500,62],[55,700,450,55],[55,755,830,70],[55,865,830,55]].forEach(r=>clear(...r));
+   // Keep the uploaded artwork untouched. The source templates already contain
+   // the Entry Price / Average Close Price headings; repainting blurred rectangles
+   // over them created visible horizontal bands and then redrawing the headings
+   // caused duplicate text. Only live trade values are drawn below.
    const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(14,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
    const stamp=shareCardTimestamp(closed?(t.closed_at||t.created_at):(t.created_at||Date.now()));
    // Trader name is part of the original template; never redraw/replace it.
@@ -6417,8 +6434,6 @@ function drawBinanceShareCard(t){
    if(meta.pnl==='amount'||meta.pnl==='both')tx((pnl>=0?'+':'-')+fmt(Math.abs(pnl))+' '+quote,60,655,72,positive?green:red,'700',820);
    if(meta.pnl==='percent')tx((pct>=0?'+':'')+fmt(pct)+'%',60,690,70,positive?green:red,'700',820);
    if(meta.pnl==='both')tx((pct>=0?'+':'')+fmt(pct)+'%',60,745,48,positive?green:red,'700',420);
-   tx('Entry Price',60,845,27,'#999','400');
-   tx(closed?'Average Close Price':'Mark Price',490,845,27,'#999','400',390);
    tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),60,900,38,'#fff','500',380);
    tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),490,900,38,'#fff','500',390);
    resolve();
