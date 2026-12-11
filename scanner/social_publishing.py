@@ -431,13 +431,21 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
         put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 690, 70, green if pnl >= 0 else red, True, 820)
     elif pnl_mode == "both":
         put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 745, 48, green if pnl >= 0 else red, True, 420)
-    # The original JPG already contains the Entry/Close/Mark labels.
-    # Draw only the live price values; drawing the labels again caused duplicates.
-    # Centers match the baked-in label columns in the supplied artwork.
-    left_center, right_center = 145, 650
-    column_width = 390
-    put_centered(price(entry), left_center, 900, 38, "#ffffff", False, column_width)
-    put_centered(price(exit_price), right_center, 900, 38, "#ffffff", False, column_width)
+    # Replace the two compact price panels using adjacent source pixels, not a
+    # wide blur band. This removes baked sample labels/values while preserving
+    # the surrounding design, profile artwork and Binance footer/QR.
+    panel_y, panel_h = 790, 135
+    for panel_x, panel_w, sample_x in ((50, 310, 50), (480, 390, 480)):
+        strip = image.crop((sample_x, panel_y, sample_x + 4, panel_y + panel_h))
+        image.paste(strip.resize((panel_w, panel_h), Image.Resampling.BICUBIC),
+                    (panel_x, panel_y))
+    draw = ImageDraw.Draw(image)
+    put("Entry Price", 60, 835, 32, "#8b8b8b", False, 380)
+    put("Average Close Price" if closed else "Mark Price",
+        490, 835, 32, "#8b8b8b", False, 380)
+    put(price(entry), 60, 895, 38, "#ffffff", False, 380)
+    put(price(exit_price), 490, 895, 38, "#ffffff", False, 380)
+
 
     output = io.BytesIO()
     image.save(output, format="PNG", optimize=True)
