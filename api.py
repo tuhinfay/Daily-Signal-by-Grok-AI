@@ -1573,7 +1573,51 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             position["indicator_source"] = "REST_CANDLE_CLOSE"
             position["indicator_exchange"] = "BINANCE_FUTURES"
             position["indicator_updated_at"] = stamp
-        management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
+        # Signals also need a REST candle-close fallback when the live socket is unavailable.
+    # Keep per-style/timeframe candle stamps so a fresh 5m candle cannot mask stale 1h/4h data.
+    for public_signal in _cache.get("signals", []):
+        if _market_symbol_key(public_signal.get("symbol")) != key:
+            continue
+        style = str(public_signal.get("trade_style") or public_signal.get("style") or
+                    ((public_signal.get("styles") or ["day"])[0])).lower()
+        adx_tf = "1h" if style == "scalp" else "4h"
+        rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
+        entry_tf = str(public_signal.get("entry_timeframe") or
+                       {"scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"}.get(style, "15m")).lower()
+        signal_updated = False
+        for tf in {adx_tf, rsi_tf, entry_tf}:
+            frame = frames.get(tf)
+            if frame is None or len(frame) < 52:
+                continue
+            rest_key = (key, "signal", style, tf)
+            candle_at = frame.index[-1]
+            if _trade_indicator_rest_candle_at.get(rest_key) == candle_at:
+                continue
+            _trade_indicator_rest_candle_at[rest_key] = candle_at
+            if tf == adx_tf:
+                for field, column in (("adx", "adx"), ("di_plus", "di_plus"), ("di_minus", "di_minus")):
+                    value = _indicator_value(frame, column)
+                    if value is not None:
+                        public_signal[field] = value
+                public_signal["adx_direction"] = _direction(frame, "adx")
+                signal_updated = True
+            if tf == rsi_tf:
+                value = _indicator_value(frame, "rsi")
+                if value is not None:
+                    public_signal["rsi"] = value
+                public_signal["rsi_direction"] = _direction(frame, "rsi")
+                signal_updated = True
+            if tf == entry_tf:
+                value = _indicator_value(frame, "atr")
+                if value is not None:
+                    public_signal["atr"] = value
+                signal_updated = True
+        if signal_updated:
+            public_signal["indicator_source"] = "REST_CANDLE_CLOSE"
+            public_signal["indicator_exchange"] = "BINANCE_FUTURES"
+            public_signal["indicator_updated_at"] = stamp
+
+    management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
         management_frame = frames.get(management_tf)
         if management_frame is not None and len(management_frame) >= 50:
             try:
@@ -1665,7 +1709,7 @@ def trade_indicator_loop():
             if symbols:
                 if client is None:
                     client = BinanceClient(futures=True)
-                batch = [symbols[(cursor + offset) % len(symbols)] for offset in range(min(5, len(symbols)))]
+                batch = [symbols[(cursor + offset) % len(symbols)] for offset in range(min(10, len(symbols)))]
                 cursor = (cursor + len(batch)) % len(symbols)
                 for symbol in batch:
                     _refresh_open_trade_indicators(client, symbol, grouped.get(symbol, []))
@@ -4016,7 +4060,7 @@ async def api_signal_indicators():
 
 
 @app.get("/api/signals")
-async def api_signals(style: str = Query("all")):
+def api_signals(style: str = Query("all")):
     open_keys = {(t["symbol"], t["side"]) for t in _trades.values() if t.get("status") == "OPEN"}
     out = []
     for s in _cache["signals"]:
@@ -4147,7 +4191,7 @@ async def get_auto_trade():
     return {"config": _bot_config, **_auto_trade_engine_info(), "runtime": _auto_trade_runtime}
 
 @app.post("/api/auto-trade")
-async def set_auto_trade(body: Dict[str, Any]):
+def set_auto_trade(body: Dict[str, Any]):
     try:
         _bot_config.update({"advanced_enabled": bool(body.get("advanced_enabled", False)), "advanced_sl_pct": max(0.0,min(float(body.get("advanced_sl_pct",0)),50.0)), "advanced_tp1_pct": max(0.0,min(float(body.get("advanced_tp1_pct",0)),100.0)), "advanced_tp2_pct": max(0.0,min(float(body.get("advanced_tp2_pct",0)),200.0)), "advanced_limit_offset_pct": max(0.0,min(float(body.get("advanced_limit_offset_pct",0)),20.0)), "advanced_profit_lock": bool(body.get("advanced_profit_lock",False)), "advanced_profit_activation_pct": max(0.1,min(float(body.get("advanced_profit_activation_pct",0.8)),50.0)), "advanced_profit_callback_pct": max(0.1,min(float(body.get("advanced_profit_callback_pct",0.5)),5.0)), "dca_range_min_pct": max(0.0,min(float(body.get("dca_range_min_pct",0)),50.0)), "dca_range_max_pct": max(0.0,min(float(body.get("dca_range_max_pct",0)),100.0)), "enabled": bool(body.get("enabled", False)), "symbols": str(body.get("symbols") or "").upper().replace(" ", "")[:500], "min_score": max(60,min(int(body.get("min_score",75)),100)), "min_quality": str(body.get("min_quality") or "A").upper(), "amount_usd": max(5.0,min(float(body.get("amount_usd",50)),1000000.0)), "max_open": max(1,min(int(body.get("max_open",2)),100)), "trailing_pct": max(0.0,min(float(body.get("trailing_pct",0.8)),5.0)), "exit_on_opposite": bool(body.get("exit_on_opposite",True)), "hedge_opposite_enabled": bool(body.get("hedge_opposite_enabled",False)), "trade_style": str(body.get("trade_style") or "day").lower(), "cooldown_minutes": max(0,min(int(body.get("cooldown_minutes",30)),1440)), "max_symbol_trades_day": max(1,min(int(body.get("max_symbol_trades_day",3)),30)), "max_daily_loss_pct": max(0.0,min(float(body.get("max_daily_loss_pct",2.0)),20.0)), "min_rr": max(1.0,min(float(body.get("min_rr",1.5)),10.0)), "direction": str(body.get("direction") or "both").lower(), "dca_enabled": bool(body.get("dca_enabled", False)), "dca_mode": (str(body.get("dca_mode") or "traditional").lower() if str(body.get("dca_mode") or "traditional").lower() in ("traditional","hybrid") else "traditional"), "dca_zone_timeframe": "1h+4h", "dca_atr_multiplier": max(0.5,min(float(body.get("dca_atr_multiplier",1.0)),3.0)), "dca_confirmation_score": max(1,min(int(body.get("dca_confirmation_score",2)),3)), "dca_fixed_fallback": bool(body.get("dca_fixed_fallback",True)), "dca_cooldown_seconds": max(0,min(int(body.get("dca_cooldown_seconds",300)),3600)), "dca_gap_pct": max(0.1,min(float(body.get("dca_gap_pct",1.5)),20.0)), "dca_max_orders": max(1,min(int(body.get("dca_max_orders",2)),100)), "dca_multiplier": max(1.0,min(float(body.get("dca_multiplier",1.5)),5.0)), "dca_reference_mode": (str(body.get("dca_reference_mode") or "original").lower() if str(body.get("dca_reference_mode") or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.get("dca_smart_catchup",True)), "scalp_full_exit": bool(body.get("scalp_full_exit",False)), "scalp_tp_pct": max(0.05,min(float(body.get("scalp_tp_pct",0.5)),20.0)), "scalp_sl_pct": max(0.05,min(float(body.get("scalp_sl_pct",1.0)),20.0)), "smart_trailing_mode": (str(body.get("smart_trailing_mode") or "off").lower() if str(body.get("smart_trailing_mode") or "off").lower() in ("off","atr","supertrend","combined") else "off"), "smart_trailing_activation_pct": max(0.1,min(float(body.get("smart_trailing_activation_pct",0.8)),20.0)), "smart_trailing_atr_multiplier": max(0.5,min(float(body.get("smart_trailing_atr_multiplier",2.0)),6.0)), "smart_trailing_timeframe": (str(body.get("smart_trailing_timeframe") or "15m").lower() if str(body.get("smart_trailing_timeframe") or "15m").lower() in ("5m","15m","1h","4h") else "15m")})
         if _bot_config["dca_range_max_pct"] and _bot_config["dca_range_max_pct"] < _bot_config["dca_range_min_pct"]:
@@ -4362,7 +4406,7 @@ async def clear_all_account_data(body: ResetDataBody):
 
 
 @app.get("/api/trades")
-async def api_trades():
+def api_trades():
     # This endpoint must remain local/fast: never make Binance network calls while
     # rendering the trade list. Daily-open context is best-effort from background
     # cache only; live mark prices are maintained by price_monitor_loop().
@@ -5720,7 +5764,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 </section>
 
 <div id="toast"></div>
-<div class="share-bg" id="shareBg" onclick="if(event.target===this)closeShare()"><div class="share-modal"><h3>Share Trade</h3><label class="hint" for="shareTemplate">Share card design</label><select id="shareTemplate" onchange="changeShareTemplate()"><option value="daily">Daily Signal</option><option value="binance">Binance Futures</option><option value="bybit">Bybit</option></select><div id="binanceDesignPicker" style="display:none"><label class="hint" for="shareBinanceDesign">Binance design · 2 selected templates</label><select id="shareBinanceDesign" onchange="changeShareTemplate()"><option value="binance_1">01 · Classic Default</option><option value="binance_2">02 · Second Uploaded Design</option></select></div><div class="share-preview"><canvas id="shareCanvas" width="900" height="1080"></canvas></div><div class="actions"><button class="btn dim" onclick="closeShare()">Close</button><button class="btn good" onclick="saveShareCard()">Save Image</button></div><p class="hint">Save the trade card image to your device.</p></div></div>
+<div class="share-bg" id="shareBg" onclick="if(event.target===this)closeShare()"><div class="share-modal"><h3>Share Trade</h3><label class="hint" for="shareTemplate">Share card design</label><select id="shareTemplate" onchange="changeShareTemplate()"><option value="daily">Daily Signal</option><option value="binance">Binance Futures</option><option value="bybit">Bybit</option></select><div id="binanceDesignPicker" style="display:none"><label class="hint" for="shareBinanceDesign">Binance design · 2 selected templates</label><select id="shareBinanceDesign" onchange="changeBinanceDesign()"><option value="binance_1">01 · Classic Default</option><option value="binance_2">02 · Second Uploaded Design</option></select></div><div class="share-preview"><canvas id="shareCanvas" width="900" height="1080"></canvas></div><div class="actions"><button class="btn dim" onclick="closeShare()">Close</button><button class="btn good" onclick="saveShareCard()">Save Image</button></div><p class="hint">Save the trade card image to your device.</p></div></div>
 <div class="modal-bg" id="modalBg">
   <div class="modal">
     <h3 id="mTitle">Open Trade</h3>
@@ -5817,7 +5861,24 @@ async function refreshAutoTradeExecutionInfo(){try{const r=await fetch('/api/aut
 async function loadBotSettings(){try{const d=await(await fetch('/api/auto-trade')).json(),c=d.config||{};updateBotExecutionInfo(d);botEnabled.value=String(!!c.enabled);botScore.value=c.min_score??75;botQuality.value=c.min_quality||'A';botStyle.value=['scalp','day','swing'].includes(c.trade_style)?c.trade_style:'day';document.querySelectorAll('input[name="botStyleChoice"]').forEach(x=>x.checked=x.value===botStyle.value);botDirection.value=c.direction||'both';botAmount.value=c.amount_usd??50;botMaxOpen.value=c.max_open??2;botTrail.value=c.trailing_pct??0.8;botMinRR.value=c.min_rr??1.5;botCooldown.value=c.cooldown_minutes??30;botMaxSymbolDay.value=c.max_symbol_trades_day??3;botDailyLoss.value=c.max_daily_loss_pct??2;botSymbols.value=c.symbols||'';botDcaEnabled.value=String(!!c.dca_enabled);botDcaGap.value=c.dca_gap_pct??1.5;botDcaMax.value=c.dca_max_orders??2;botDcaMultiplier.value=c.dca_multiplier??1.5;botDcaMode.value=c.dca_mode||"traditional";botDcaZoneTF.value=c.dca_zone_timeframe||"1h+4h";botDcaATR.value=c.dca_atr_multiplier??1;botDcaConfirm.value=c.dca_confirmation_score??2;botDcaCooldown.value=c.dca_cooldown_seconds??300;botDcaFallback.checked=c.dca_fixed_fallback!==false;botDcaReference.value=c.dca_reference_mode||"original";botDcaSmart.value=String(c.dca_smart_catchup!==false);botScalpFullExit.checked=!!c.scalp_full_exit;botScalpTP.value=c.scalp_tp_pct??0.5;botScalpSL.value=c.scalp_sl_pct??1;botDcaMinPct.value=c.dca_range_min_pct??0;botDcaMaxPct.value=c.dca_range_max_pct??0;botAdvanced.value=String(!!c.advanced_enabled);botAdvancedFields.style.display=c.advanced_enabled?'block':'none';botAdvSL.value=c.advanced_sl_pct??0;botAdvTP1.value=c.advanced_tp1_pct??0;botAdvTP2.value=c.advanced_tp2_pct??0;botAdvOffset.value=c.advanced_limit_offset_pct??0;botAdvActivation.value=c.advanced_profit_activation_pct??0.8;botAdvCallback.value=c.advanced_profit_callback_pct??0.3;botAdvProfitLock.checked=c.advanced_profit_lock!==false;botSmartTrailMode.value=c.smart_trailing_mode||"off";botSmartTrailActivation.value=c.smart_trailing_activation_pct??0.8;botSmartTrailATR.value=c.smart_trailing_atr_multiplier??2;botSmartTrailTF.value=c.smart_trailing_timeframe||"15m";botOpposite.checked=c.exit_on_opposite!==false;botHedgeOpposite.checked=!!c.hedge_opposite_enabled;botState.textContent=c.enabled?'ON':'OFF';botState.style.color=c.enabled?'#53d5aa':'';}catch(e){}}
 document.addEventListener('change',e=>{if(e.target.matches('input[name="botStyleChoice"]'))botStyle.value=e.target.value;});
 document.getElementById('botAdvanced').addEventListener('change',()=>{botAdvancedFields.style.display=botAdvanced.value==='true'?'block':'none';});
-async function saveBotSettings(){const p={advanced_enabled:botAdvanced.value==='true',advanced_sl_pct:+botAdvSL.value,advanced_tp1_pct:+botAdvTP1.value,advanced_tp2_pct:+botAdvTP2.value,advanced_limit_offset_pct:+botAdvOffset.value,advanced_profit_lock:botAdvProfitLock.checked,advanced_profit_activation_pct:+botAdvActivation.value,advanced_profit_callback_pct:+botAdvCallback.value,smart_trailing_mode:botSmartTrailMode.value,smart_trailing_activation_pct:+botSmartTrailActivation.value,smart_trailing_atr_multiplier:+botSmartTrailATR.value,smart_trailing_timeframe:botSmartTrailTF.value,enabled:botEnabled.value==='true',min_score:+botScore.value,min_quality:botQuality.value,trade_style:botStyle.value,direction:botDirection.value,amount_usd:+botAmount.value,max_open:+botMaxOpen.value,trailing_pct:+botTrail.value,min_rr:+botMinRR.value,cooldown_minutes:+botCooldown.value,max_symbol_trades_day:+botMaxSymbolDay.value,max_daily_loss_pct:+botDailyLoss.value,symbols:botSymbols.value,dca_enabled:botDcaEnabled.value==='true',dca_gap_pct:+botDcaGap.value,dca_max_orders:+botDcaMax.value,dca_multiplier:+botDcaMultiplier.value,dca_mode:botDcaMode.value,dca_zone_timeframe:botDcaZoneTF.value,dca_atr_multiplier:+botDcaATR.value,dca_confirmation_score:+botDcaConfirm.value,dca_fixed_fallback:botDcaFallback.checked,dca_cooldown_seconds:+botDcaCooldown.value,dca_reference_mode:botDcaReference.value,dca_smart_catchup:botDcaSmart.value==="true",scalp_full_exit:botScalpFullExit.checked,scalp_tp_pct:+botScalpTP.value||0.5,scalp_sl_pct:+botScalpSL.value||1,dca_range_min_pct:+botDcaMinPct.value||0,dca_range_max_pct:+botDcaMaxPct.value||0,exit_on_opposite:botOpposite.checked,hedge_opposite_enabled:botHedgeOpposite.checked};try{const r=await fetch('/api/auto-trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Bot settings failed');return;}botState.textContent=d.config.enabled?'ON':'OFF';botState.style.color=d.config.enabled?'#53d5aa':'';updateBotExecutionInfo(d);const route=d.execution_mode==='EXCHANGE'?((d.enabled_exchanges||[]).join(', ').toUpperCase()+' '+String(d.mode||'demo').toUpperCase()):'paper only · no exchange enabled';toast(d.config.enabled?'Auto Trade saved · '+route:'Auto Trade settings saved');}catch(e){toast('Could not save Auto Trade settings');}}
+async function saveBotSettings(){
+ if(window._savingBotSettings)return;
+ window._savingBotSettings=true;
+ const saveBtn=document.querySelector('#botPanel .bot-footer .btn');
+ const oldLabel=saveBtn?.textContent||'Save bot settings';
+ if(saveBtn){saveBtn.disabled=true;saveBtn.textContent='Saving…';}
+ const p={advanced_enabled:botAdvanced.value==='true',advanced_sl_pct:+botAdvSL.value,advanced_tp1_pct:+botAdvTP1.value,advanced_tp2_pct:+botAdvTP2.value,advanced_limit_offset_pct:+botAdvOffset.value,advanced_profit_lock:botAdvProfitLock.checked,advanced_profit_activation_pct:+botAdvActivation.value,advanced_profit_callback_pct:+botAdvCallback.value,smart_trailing_mode:botSmartTrailMode.value,smart_trailing_activation_pct:+botSmartTrailActivation.value,smart_trailing_atr_multiplier:+botSmartTrailATR.value,smart_trailing_timeframe:botSmartTrailTF.value,enabled:botEnabled.value==='true',min_score:+botScore.value,min_quality:botQuality.value,trade_style:botStyle.value,direction:botDirection.value,amount_usd:+botAmount.value,max_open:+botMaxOpen.value,trailing_pct:+botTrail.value,min_rr:+botMinRR.value,cooldown_minutes:+botCooldown.value,max_symbol_trades_day:+botMaxSymbolDay.value,max_daily_loss_pct:+botDailyLoss.value,symbols:botSymbols.value,dca_enabled:botDcaEnabled.value==='true',dca_gap_pct:+botDcaGap.value,dca_max_orders:+botDcaMax.value,dca_multiplier:+botDcaMultiplier.value,dca_mode:botDcaMode.value,dca_zone_timeframe:botDcaZoneTF.value,dca_atr_multiplier:+botDcaATR.value,dca_confirmation_score:+botDcaConfirm.value,dca_fixed_fallback:botDcaFallback.checked,dca_cooldown_seconds:+botDcaCooldown.value,dca_reference_mode:botDcaReference.value,dca_smart_catchup:botDcaSmart.value==="true",scalp_full_exit:botScalpFullExit.checked,scalp_tp_pct:+botScalpTP.value||0.5,scalp_sl_pct:+botScalpSL.value||1,dca_range_min_pct:+botDcaMinPct.value||0,dca_range_max_pct:+botDcaMaxPct.value||0,exit_on_opposite:botOpposite.checked,hedge_opposite_enabled:botHedgeOpposite.checked};
+ try{
+  const r=await fetch('/api/auto-trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});
+  const d=await r.json();
+  if(!r.ok||!d.ok){toast(d.error||'Bot settings failed');return;}
+  botState.textContent=d.config.enabled?'ON':'OFF';botState.style.color=d.config.enabled?'#53d5aa':'';
+  updateBotExecutionInfo(d);
+  const route=d.execution_mode==='EXCHANGE'?((d.enabled_exchanges||[]).join(', ').toUpperCase()+' '+String(d.mode||'demo').toUpperCase()):'paper only · no exchange enabled';
+  toast(d.config.enabled?'Auto Trade saved · '+route:'Auto Trade settings saved');
+ }catch(e){toast('Could not save Auto Trade settings: '+(e.message||'network error'),5000);}
+ finally{window._savingBotSettings=false;if(saveBtn){saveBtn.disabled=false;saveBtn.textContent=oldLabel;}}
+}
 if('Notification'in window && Notification.permission==='default') Notification.requestPermission();
 
 function speak(text){if(!voiceOn||!('speechSynthesis'in window))return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.rate=1;u.lang='en-US';speechSynthesis.speak(u);}catch(e){}}
@@ -6606,11 +6667,21 @@ function syncBinanceDesignOptions(){
  select.value=selected;
 }
 function shareTrade(id){const t=window._tradeCache&&window._tradeCache[String(id)];if(!t){toast('Trade details unavailable');return;}window._sharingTrade=t;shareTemplate.value='binance';syncBinanceDesignOptions();shareBinanceDesign.value=selectedBinanceDesign();shareBg.style.display='flex';changeShareTemplate();}
+function changeBinanceDesign(){
+ const id=shareBinanceDesign.value;
+ if(!BINANCE_SHARE_DESIGNS[id]){shareBinanceDesign.value=selectedBinanceDesign();return;}
+ localStorage.setItem('dailySignalBinanceDesign',id);
+ if(window._sharingTrade)drawBinanceShareCard(window._sharingTrade);
+}
 function changeShareTemplate(){
  localStorage.setItem('dailySignalShareTemplate',shareTemplate.value);
  const picker=document.getElementById('binanceDesignPicker');
  if(picker)picker.style.display=shareTemplate.value==='binance'?'block':'none';
- if(shareTemplate.value==='binance'){syncBinanceDesignOptions();const id=BINANCE_SHARE_DESIGNS[shareBinanceDesign.value]?shareBinanceDesign.value:'binance_1';shareBinanceDesign.value=id;localStorage.setItem('dailySignalBinanceDesign',id);}
+ if(shareTemplate.value==='binance'){
+  const id=BINANCE_SHARE_DESIGNS[shareBinanceDesign.value]?shareBinanceDesign.value:selectedBinanceDesign();
+  shareBinanceDesign.value=id;
+  localStorage.setItem('dailySignalBinanceDesign',id);
+ }
  if(window._sharingTrade)drawShareCard(window._sharingTrade);
 }
 function closeShare(){shareBg.style.display='none';}
@@ -6922,7 +6993,7 @@ setInterval(checkAlerts,10000);
 setInterval(refreshModalMarket,1500);
 // Refresh trade data in-place every 3 seconds; never reload the document.
 window.addEventListener('scroll',()=>{window._lastTradeScrollAt=Date.now();},{passive:true});
-setInterval(()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();},1000);
+setInterval(()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();},3000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();});
 setInterval(async()=>{const a=await(await fetch('/api/account')).json();setAcc(a);sOpen.textContent=a.open_trades||0;},8000);
 </script>
