@@ -46,7 +46,8 @@ async def cleaned_share_asset(template_id: str):
         return JSONResponse({'error': 'Not found'}, status_code=404)
     try:
         content = social_publishing.get_clean_binance_template_bytes(template_id)
-        return Response(content=content, media_type='image/jpeg',
+        media_type = 'image/png' if content.startswith(b'\\x89PNG\\r\\n\\x1a\\n') else 'image/jpeg'
+        return Response(content=content, media_type=media_type,
                         headers={'Cache-Control': 'public, max-age=86400'})
     except Exception as exc:
         return JSONResponse({'error': str(exc)[:160]}, status_code=404)
@@ -60,7 +61,14 @@ async def share_asset(filename: str):
     path = os.path.join(os.path.dirname(__file__), 'share_assets', filename)
     if not os.path.isfile(path):
         return JSONResponse({'error': 'Not found'}, status_code=404)
-    media_type = 'image/jpeg' if filename.lower().endswith(('.jpg', '.jpeg')) else 'image/webp'
+    with open(path, 'rb') as asset_file:
+        signature = asset_file.read(12)
+    if signature.startswith(b'\\x89PNG\\r\\n\\x1a\\n'):
+        media_type = 'image/png'
+    elif signature.startswith(b'RIFF') and signature[8:12] == b'WEBP':
+        media_type = 'image/webp'
+    else:
+        media_type = 'image/jpeg' if filename.lower().endswith(('.jpg', '.jpeg')) else 'image/webp'
     return FileResponse(path, media_type=media_type, headers={'Cache-Control': 'public, max-age=86400'})
 
 # Conservative price-move buffer for a post-TP1 stop; actual costs vary by venue and account tier.
@@ -6413,15 +6421,10 @@ function drawBinanceShareCard(t){
  window._shareCardReady=new Promise(resolve=>{
   bg.onload=()=>{
    const w=936,h=1280;c.width=w*2;c.height=h*2;ctx.setTransform(2,0,0,2,0,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(bg,0,0,w,h);
-   // Keep the trader/profile name exactly as printed in the uploaded share_assets image.
-   // Only the trade-specific sample-value slots are refreshed below.
-   // Keep the uploaded artwork untouched. The source templates already contain
-   // the Entry Price / Average Close Price headings; repainting blurred rectangles
-   // over them created visible horizontal bands and then redrawing the headings
-   // caused duplicate text. Only live trade values are drawn below.
+   // Keep the original header/profile artwork unchanged. Replace the two
+   // compact baked-in price panels with background sampled from beside each panel.
    const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(14,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
    const stamp=shareCardTimestamp(closed?(t.closed_at||t.created_at):(t.created_at||Date.now()));
-   // Trader name is part of the original template; never redraw/replace it.
    tx(stamp,180,250,27,'#e8e8e8','400',680);
    const sym=String(t.symbol||'—').replace('/','').replace(':USDT','').replace(':USDC','').replace(':','');
    const quote=/USDC/i.test(String(t.symbol||''))?'USDC':'USDT';
@@ -6434,8 +6437,13 @@ function drawBinanceShareCard(t){
    if(meta.pnl==='amount'||meta.pnl==='both')tx((pnl>=0?'+':'-')+fmt(Math.abs(pnl))+' '+quote,60,655,72,positive?green:red,'700',820);
    if(meta.pnl==='percent')tx((pct>=0?'+':'')+fmt(pct)+'%',60,690,70,positive?green:red,'700',820);
    if(meta.pnl==='both')tx((pct>=0?'+':'')+fmt(pct)+'%',60,745,48,positive?green:red,'700',420);
-   tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),60,900,38,'#fff','500',380);
-   tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),490,900,38,'#fff','500',390);
+   ctx.drawImage(bg,50,790,4,135,50,790,310,135);
+   ctx.drawImage(bg,480,790,4,135,480,790,390,135);
+   ctx.textAlign='left';
+   tx('Entry Price',60,835,32,'#8b8b8b','400',380);
+   tx(closed?'Average Close Price':'Mark Price',490,835,32,'#8b8b8b','400',380);
+   tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),60,895,38,'#fff','500',380);
+   tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),490,895,38,'#fff','500',380);
    resolve();
   };
   bg.onerror=()=>{ctx.fillStyle='#000';ctx.fillRect(0,0,c.width,c.height);resolve();};
