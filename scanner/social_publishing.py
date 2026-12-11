@@ -336,6 +336,10 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
         raise RuntimeError(f"Binance share-card template is missing: {filename}")
 
     image = Image.open(io.BytesIO(get_clean_binance_template_bytes(template_id))).convert("RGB")
+    # The browser renderer uses a 2x backing canvas for crisp export. Keep the
+    # server renderer at the same 2x pixel dimensions before applying 2x text coordinates.
+    resampling = getattr(Image, "Resampling", Image)
+    image = image.resize((image.width * 2, image.height * 2), resampling.LANCZOS)
     draw = ImageDraw.Draw(image)
     font_paths = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -434,10 +438,11 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
     # Replace the two compact price panels using adjacent source pixels, not a
     # wide blur band. This removes baked sample labels/values while preserving
     # the surrounding design, profile artwork and Binance footer/QR.
-    panel_y, panel_h = 790, 135
-    for panel_x, panel_w, sample_x in ((50, 310, 50), (480, 390, 480)):
-        strip = image.crop((sample_x, panel_y, sample_x + 4, panel_y + panel_h))
-        image.paste(strip.resize((panel_w, panel_h), Image.Resampling.BICUBIC),
+    panel_y, panel_h = 790 * 2, 135 * 2
+    for panel_x, panel_w, sample_x in ((50 * 2, 310 * 2, 50 * 2),
+                                       (480 * 2, 390 * 2, 480 * 2)):
+        strip = image.crop((sample_x, panel_y, sample_x + 8, panel_y + panel_h))
+        image.paste(strip.resize((panel_w, panel_h), resampling.BICUBIC),
                     (panel_x, panel_y))
     draw = ImageDraw.Draw(image)
     put("Entry Price", 60, 835, 32, "#8b8b8b", False, 380)
