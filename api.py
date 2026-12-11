@@ -1001,7 +1001,7 @@ def _social_publishing_defaults():
         "daily_limit": 100 if name == "binance_square" else 20,
         "min_gap_minutes": 15 if name == "binance_square" else 5}
         for name in ("telegram", "facebook", "binance_square")},
-        "referral_code": "", "result_delay_minutes": 2, "manual_approval": True,
+        "referral_code": "", "result_delay_minutes": 2, "manual_approval": False,
         "signal_time_filter_enabled": True, "signal_time_mode": "ranges",
         "signal_time_ranges": [{"from": "05:00", "to": "00:00"}],
         "signal_time_hours": [], "signal_time_defaults_version": 1, "coin_daily_limit": 1,
@@ -1034,7 +1034,7 @@ def _get_social_publishing_settings():
             defaults["platforms"][name] = merged
         defaults["referral_code"] = str(saved.get("referral_code") or "")[:80]
         defaults["result_delay_minutes"] = max(0, min(60, int(saved.get("result_delay_minutes", 2))))
-        defaults["manual_approval"] = bool(saved.get("manual_approval", True))
+        defaults["manual_approval"] = False
         legacy_empty_schedule = (not saved.get("signal_time_defaults_version")
             and not saved.get("signal_time_ranges") and not saved.get("signal_time_hours"))
         defaults["signal_time_filter_enabled"] = bool(saved.get("signal_time_filter_enabled", defaults["signal_time_filter_enabled"]))
@@ -1122,7 +1122,7 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     clean["referral_code"] = str(body.get("referral_code") or "")[:80]
     try: clean["result_delay_minutes"] = max(0, min(60, int(body.get("result_delay_minutes", 2))))
     except (ValueError, TypeError): clean["result_delay_minutes"] = 2
-    clean["manual_approval"] = bool(body.get("manual_approval", True))
+    clean["manual_approval"] = False
     clean["signal_time_filter_enabled"] = bool(body.get("signal_time_filter_enabled", False))
     clean["signal_time_mode"] = body.get("signal_time_mode") if body.get("signal_time_mode") in ("ranges", "hours") else "ranges"
     try: clean["coin_daily_limit"] = max(1, min(100, int(body.get("coin_daily_limit", 1))))
@@ -5446,7 +5446,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <div class="row2"><div><label>Daily post limit</label><input type="number" id="social_binance_square_daily_limit" min="1" max="500" value="100"></div><div><label>Minimum gap (minutes)</label><input type="number" id="social_binance_square_gap" min="0" max="1440" value="15"></div></div></div>
         <div class="social-platform"><b>Bybit / ByX</b><span class="hint">Official public publishing API support is not yet verified.</span></div>
         <div class="row2"><div><label>Referral code (optional)</label><input id="social_referral_code" maxlength="80"></div><div><label>Result verification delay (minutes)</label><input type="number" id="social_result_delay" min="0" max="60" value="2"></div></div>
-        <label><input type="checkbox" id="social_manual_approval" checked> Require manual approval for closed-trade posts</label>
+        <label><input type="checkbox" id="social_manual_approval" disabled> Manual approval disabled · closed-trade posts auto-publish after result checks</label>
         <div class="actions"><button class="btn good" onclick="saveSocialPublishingSettings()">Save publishing settings</button><span id="socialPublishingStatus" class="hint"></span></div>
       </div>
     </details>
@@ -5874,7 +5874,7 @@ async function loadSocialPublishingSettings(){
     const el=socialField('social_'+name+'_'+key);if(el)el.type==='checkbox'?el.checked=!!value:el.value=value??'';
    }}
   socialField('social_referral_code').value=c.referral_code||'';socialField('social_result_delay').value=c.result_delay_minutes??2;
-  socialField('social_manual_approval').checked=c.manual_approval!==false;
+  socialField('social_manual_approval').checked=false;
   socialField('social_post_template_mode').value=c.post_template_mode||'default';
   socialField('social_post_template_id').value=c.post_template_id||'classic';
   socialField('social_hashtag_mode').value=c.hashtag_mode||'template';
@@ -5941,7 +5941,7 @@ async function saveSocialPublishingSettings(){
  const rangeText=socialField('social_signal_time_ranges').value;
  const ranges=rangeText.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean).map(line=>{const m=line.match(/^(\\d{2}:\\d{2})\\s*-\\s*(\\d{2}:\\d{2})$/);return m?{from:m[1],to:m[2]}:null;});
  if(ranges.length!==rangeText.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean).length){status.textContent='Invalid time range. Use HH:MM-HH:MM.';return;}
- const body={platforms,referral_code:socialField('social_referral_code').value,result_delay_minutes:Number(socialField('social_result_delay').value||2),manual_approval:socialField('social_manual_approval').checked,
+ const body={platforms,referral_code:socialField('social_referral_code').value,result_delay_minutes:Number(socialField('social_result_delay').value||2),manual_approval:false,
   signal_time_filter_enabled:socialField('social_signal_time_enabled').checked,signal_time_mode:socialField('social_signal_time_mode').value,
   signal_time_ranges:ranges,signal_time_hours:[...socialField('social_signal_hours').querySelectorAll('input:checked')].map(x=>Number(x.value)),
   coin_daily_limit:Number(socialField('social_coin_daily_limit').value||1),
