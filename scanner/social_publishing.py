@@ -301,66 +301,19 @@ def publish_text(platform: str, text: str) -> Dict[str, Any]:
 
 
 BINANCE_TRADE_CARD_TEMPLATES = {
-    "binance_1": {"file": "IMG_20261211_102452.jpg", "pnl": "both"},
-    "binance_2": {"file": "IMG_20261211_102554.jpg", "pnl": "both"},
+    "binance_1": {"file": "1797007080626-6558c33f08584e62aff9f490acb2390c.png", "pnl": "both"},
+    "binance_2": {"file": "1797007279525-b34e9b5c94a246e29e3a760a4b4fd7a0.png", "pnl": "both"},
 }
 
 @lru_cache(maxsize=2)
 def get_clean_binance_template_bytes(template_id: str) -> bytes:
-    """Remove only the printed sample glyphs, preserving the original artwork."""
-    import io
-    from PIL import Image, ImageChops, ImageFilter
-
+    """Serve the two user-edited, clean Binance template PNGs without masking."""
     meta = BINANCE_TRADE_CARD_TEMPLATES.get(str(template_id or "binance_1"),
                                              BINANCE_TRADE_CARD_TEMPLATES["binance_1"])
     source = _ROOT / "share_assets" / meta["file"]
     if not source.is_file():
         raise RuntimeError(f"Binance share-card template is missing: {meta['file']}")
-
-    image = Image.open(source).convert("RGB")
-    # Match the Bybit template approach: leave the artwork itself untouched and
-    # clear only the ink in fields that are populated dynamically at share time.
-    # These are search windows, not solid panels; the mask is derived from the
-    # actual contrast of the baked text against its local background.
-    zones = [
-        (166, 205, 700, 260),   # render timestamp
-        (48, 372, 670, 440),    # symbol / perpetual
-        (48, 446, 410, 505),    # side / leverage
-        (48, 552, 590, 660),    # PnL amount
-        (48, 674, 430, 748),    # PnL percentage
-        (48, 795, 430, 920),    # entry label + value
-        (475, 795, 900, 920),   # mark / average-close label + value
-    ]
-
-    # A small local blur estimates the background beneath each glyph. Only
-    # high-contrast pixels inside the known text windows are replaced, so the
-    # original gradients, photo texture, borders and branding remain sharp.
-    local_background = image.filter(ImageFilter.GaussianBlur(7))
-    ink_mask = Image.new("L", image.size, 0)
-    for x1, y1, x2, y2 in zones:
-        crop = image.crop((x1, y1, x2, y2))
-        background_crop = local_background.crop((x1, y1, x2, y2))
-        contrast = ImageChops.difference(crop, background_crop).convert("L")
-        # Include anti-aliased edges, then grow the mask slightly to remove
-        # faint halos around old characters without wiping the surrounding UI.
-        glyphs = contrast.point(lambda value: 255 if value >= 13 else 0)
-        glyphs = glyphs.filter(ImageFilter.MaxFilter(5))
-        ink_mask.paste(glyphs, (x1, y1))
-
-    # Replace just the detected glyph pixels with nearby background samples.
-    # No dark overlays, rounded panels or large blurred rectangles are added.
-    image = Image.composite(local_background, image, ink_mask)
-
-    output = io.BytesIO()
-    image.save(output, format="PNG", optimize=True)
-    cleaned_bytes = output.getvalue()
-
-    # Keep generated clean assets separate; original source artwork is preserved.
-    cleaned_dir = _ROOT / "share_assets" / "cleaned"
-    cleaned_dir.mkdir(parents=True, exist_ok=True)
-    cleaned_path = cleaned_dir / f"{template_id}.png"
-    cleaned_path.write_bytes(cleaned_bytes)
-    return cleaned_bytes
+    return source.read_bytes()
 
 
 def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
