@@ -6425,22 +6425,14 @@ function drawBinanceShareCard(t){
    if(meta.pnl==='amount'||meta.pnl==='both')tx((pnl>=0?'+':'-')+fmt(Math.abs(pnl))+' '+quote,60,655,72,positive?green:red,'700',820);
    if(meta.pnl==='percent')tx((pct>=0?'+':'')+fmt(pct)+'%',60,690,70,positive?green:red,'700',820);
    if(meta.pnl==='both')tx((pct>=0?'+':'')+fmt(pct)+'%',60,745,48,positive?green:red,'700',420);
-   if(design==='binance_1'){
-    ctx.drawImage(bg,50,790,4,135,50,790,310,135);
-    ctx.drawImage(bg,480,790,4,135,480,790,390,135);
-    ctx.textAlign='left';
-    tx('Entry Price',60,835,32,'#8b8b8b','400',380);
-    tx(closed?'Average Close Price':'Mark Price',490,835,32,'#8b8b8b','400',380);
-    tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),60,895,38,'#fff','500',380);
-    tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),490,895,38,'#fff','500',380);
-   }else{
-    tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),60,900,38,'#fff','500',380);
-    tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),490,900,38,'#fff','500',390);
-   }
+   tx('Entry Price',60,835,32,'#8b8b8b','400',380);
+   tx(closed?'Average Close Price':'Mark Price',490,835,32,'#8b8b8b','400',380);
+   tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),60,895,38,'#fff','500',380);
+   tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),490,895,38,'#fff','500',380);
    resolve();
   };
   bg.onerror=()=>{ctx.fillStyle='#000';ctx.fillRect(0,0,c.width,c.height);resolve();};
-  bg.src='/share_assets/'+filename;
+  bg.src='/share_assets/cleaned/'+design+'.jpg';
  });
 }
 function drawBybitShareCard(t){
