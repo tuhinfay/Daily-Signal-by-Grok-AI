@@ -99,6 +99,19 @@ class LiveIndicatorStreamTests(unittest.TestCase):
         self.assertEqual(self.signal.get("indicator_source"), "WEBSOCKET")
         self.assertIn(("BTCUSDT", "5m"), api._trade_indicator_binance_last_at)
 
+    def test_rest_candle_fallback_updates_signal_indicators_without_open_trade(self):
+        api._cache["signals"] = [self.signal]
+        api._trade_indicator_refresh_at = {}
+        client = FakeBinanceClient(self.frames)
+
+        api._refresh_open_trade_indicators(client, "BTCUSDT", [])
+
+        for field in ("adx", "di_plus", "di_minus", "rsi", "atr"):
+            self.assertIsNotNone(self.signal.get(field), field)
+        self.assertEqual(self.signal.get("indicator_source"), "REST_CANDLE_CLOSE")
+        self.assertEqual(self.signal.get("indicator_exchange"), "BINANCE_FUTURES")
+        self.assertTrue(self.signal.get("indicator_updated_at"))
+
     def test_bybit_backup_never_confirms_or_masks_binance_candle_close_fallback(self):
         api._cache["signals"] = [self.signal]
         api._trade_indicator_frames = {
