@@ -1287,6 +1287,8 @@ async def order_request_timing(request, call_next):
 
 _cache: Dict[str, Any] = {
     "signals": [], "last_updated": None, "scanning": False,
+    "scan_started_at": None, "scan_estimate_seconds": None,
+    "scan_last_duration_seconds": None,
     "error": None, "scanned_count": 0,
     "gainers": [], "losers": [], "prices": {},
     "auto_scan": True,
@@ -1301,6 +1303,7 @@ _price_monitor_status: Dict[str, Any] = {
 }
 _scan_lock = threading.Lock()
 _scan_retry_after = 0.0
+_scan_duration_samples: List[float] = []
 _scan_max_leverage: Dict[str, Optional[int]] = {}
 _daily_open_cache: Dict[str, Dict[str, float]] = {}
 _symbol_price_precision: Dict[str, int] = {}
@@ -1370,6 +1373,9 @@ def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
     trade["closed_indicator_snapshot"] = {
         "signal_adx": trade.get("signal_adx"),
         "signal_rsi": trade.get("signal_rsi"),
+        "signal_di_plus": trade.get("signal_di_plus"),
+        "signal_di_minus": trade.get("signal_di_minus"),
+        "signal_atr": trade.get("signal_atr"),
         "signal_adx_direction": trade.get("signal_adx_direction", "FLAT"),
         "signal_rsi_direction": trade.get("signal_rsi_direction", "FLAT"),
         "timeframe_trends": dict(trade.get("timeframe_trends") or {}),
@@ -1534,7 +1540,8 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
                 candle_at = frame.index[-1]
                 cache_key = (key, tf, id(position))
                 ws_key = (key, tf)
-                ws_fresh = (time_mod.monotonic() - _trade_indicator_ws_last_at.get(ws_key, 0.0)) < 15.0
+                # Only Binance activity suppresses REST candle-close fallback; Bybit is backup-only.
+                ws_fresh = (time_mod.monotonic() - _trade_indicator_binance_last_at.get(ws_key, 0.0)) < 15.0
                 if ws_fresh or _trade_indicator_rest_candle_at.get(cache_key) == candle_at:
                     return False
                 _trade_indicator_rest_candle_at[cache_key] = candle_at
@@ -1632,7 +1639,7 @@ def _active_trade_indicator_streams():
     return sorted(
         f"{symbol.lower()}@kline_{tf}"
         for symbol in _active_trade_indicator_symbols()
-        for tf in ("5m", "15m", "1h", "4h")
+        for tf in ("5m", "15m", "1h", "4h", "1d")
     )
 
 
@@ -1656,6 +1663,9 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
     try:
         live_frame = base_frame.copy()
         candle_time = pd.to_datetime(int(candle.get("t")), unit="ms")
+        # Ignore delayed ticks from an older candle; never roll the cache backwards.
+        if len(live_frame.index) and candle_time < live_frame.index[-1]:
+            return
         columns = ["open", "high", "low", "close", "volume"]
         values = [float(candle[name]) for name in ("o", "h", "l", "c", "v")]
         live_frame.loc[candle_time, columns] = values
@@ -1721,7 +1731,7 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
         for public_signal in _cache.get("signals", []):
             if _market_symbol_key(public_signal.get("symbol")) != key:
                 continue
-            style = str(public_signal.get("style") or "day").lower()
+            style = str(public_signal.get("trade_style") or public_signal.get("style") or ((public_signal.get("styles") or ["day"])[0])).lower()
             adx_tf = "1h" if style == "scalp" else "4h"
             rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
             entry_tf = str(public_signal.get("entry_timeframe") or {"scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"}.get(style, "15m")).lower()
@@ -1823,9 +1833,10 @@ def trade_indicator_bybit_websocket_loop():
             connection = websocket.create_connection(
                 "wss://stream.bybit.com/v5/public/linear", timeout=5, enable_multithread=True)
             connection.settimeout(1)
-            intervals = {"5m": "5", "15m": "15", "1h": "60", "4h": "240"}
+            intervals = {"5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "D"}
             topics = [f"kline.{interval}.{symbol}" for symbol in symbols for interval in intervals.values()]
-            connection.send(json.dumps({"op": "subscribe", "args": topics}))
+            for offset in range(0, len(topics), 10):
+                connection.send(json.dumps({"op": "subscribe", "args": topics[offset:offset + 10]}))
             print(f"[trade-indicator-bybit] connected backup for {len(topics)} kline topics")
             last_message_at = time_mod.monotonic()
             last_ping_at = last_message_at
@@ -1854,7 +1865,7 @@ def trade_indicator_bybit_websocket_loop():
                 parts = topic.split(".")
                 if len(parts) != 3:
                     continue
-                interval = {"5": "5m", "15": "15m", "60": "1h", "240": "4h"}.get(parts[1])
+                interval = {"5": "5m", "15": "15m", "60": "1h", "240": "4h", "D": "1d"}.get(parts[1])
                 if not interval:
                     continue
                 for item in payload.get("data") or []:
@@ -3916,6 +3927,22 @@ def api_market_structure(symbol: str):
     return {"ok": True, "market_structure": snapshot, "cached": False}
 
 
+@app.get("/api/signals/indicators")
+async def api_signal_indicators():
+    """Lightweight live indicator snapshots; avoids rebuilding full signal cards."""
+    return {"signals": [{
+        "symbol": item.get("symbol"), "side": item.get("side"),
+        "trade_style": item.get("trade_style") or item.get("style") or ((item.get("styles") or ["day"])[0]),
+        "entry_timeframe": item.get("entry_timeframe"),
+        "adx": item.get("adx"), "di_plus": item.get("di_plus"), "di_minus": item.get("di_minus"),
+        "rsi": item.get("rsi"), "atr": item.get("atr"),
+        "adx_direction": item.get("adx_direction", "FLAT"),
+        "rsi_direction": item.get("rsi_direction", "FLAT"),
+        "indicator_source": item.get("indicator_source"),
+        "indicator_updated_at": item.get("indicator_updated_at"),
+    } for item in (_cache.get("signals") or [])]}
+
+
 @app.get("/api/signals")
 async def api_signals(style: str = Query("all")):
     open_keys = {(t["symbol"], t["side"]) for t in _trades.values() if t.get("status") == "OPEN"}
@@ -3936,6 +3963,8 @@ async def api_signals(style: str = Query("all")):
     _calc_equity()
     return {
         "last_updated": _cache["last_updated"], "scanning": _cache["scanning"],
+        "scan_started_at": _cache.get("scan_started_at"),
+        "scan_estimate_seconds": _cache.get("scan_estimate_seconds"),
         "auto_scan": _cache["auto_scan"], "error": _cache["error"],
         "scanned_count": _cache["scanned_count"], "count": len(out),
         "signals": out, "gainers": _cache.get("gainers", []), "losers": _cache.get("losers", []),
