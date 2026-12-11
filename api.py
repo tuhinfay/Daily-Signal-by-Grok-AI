@@ -6227,7 +6227,7 @@ async function copyPublicSignal(s){
  }catch(e){toast('Copy failed — '+(e.message||'allow clipboard access and try again'));}
 }
 function cardHTML(s){
-  const L=s.side==='LONG';const mp=s.market_price??s.entry;const lev=s.max_leverage;const cid='ch_'+s.symbol+'_'+(s.style||'day');
+  const L=s.side==='LONG';const mp=s.market_price??s.entry;const lev=s.max_leverage;const signalStyle=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();const cid='ch_'+s.symbol+'_'+signalStyle;
   // Keep signal payload out of inline HTML/JS: reasons or setup text may contain apostrophes.
   window._signalCache=window._signalCache||Object.create(null);
   window._signalCache[String(s.symbol)+'|'+String(s.side)]=s;
@@ -6238,7 +6238,8 @@ function cardHTML(s){
     <div class="head"><div><span class="side ${L?'L':'S'}">${s.side}</span><span class="sym">${s.symbol}</span>
       <span class="tag q">${s.quality||'B'}</span><span class="tag">${lev?lev+'x max':'20x max'}</span><span class="tag ${(Number(s.daily_change_pct)||0)>=0?'up':'dn'}">${s.daily_change_pct==null?'—':(Number(s.daily_change_pct)>=0?'+':'')+Number(s.daily_change_pct).toFixed(2)+'% 24H'}</span></div>
       <div class="score" title="Confluence score capped at 100; it is not a win probability">${s.score}</div></div>
-      <div class="sub">${s.setup||''} · ${(s.styles||[]).map(x=>({scalp:'Scalp',day:'Day',swing:'Swing',hybrid:'Hybrid'}[String(x).toLowerCase()]||String(x))).join('/')} · Entry ${s.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h','hybrid':'15m'}[String((s.styles||['day'])[0]).toLowerCase()]||'15m')} · ADX(14) <b style="color:${Number(s.adx)>=25?'var(--gn)':Number(s.adx)>=20?'var(--gd)':'var(--rd)'}">${s.adx??'—'}</b> <b title="ADX strength slope" style="color:${s.adx_direction==='UP'?'var(--gn)':s.adx_direction==='DOWN'?'var(--rd)':'var(--gd)'}">${s.adx_direction==='UP'?'↑':s.adx_direction==='DOWN'?'↓':'→'}</b> · +DI <b style="color:var(--gn)">${s.di_plus==null?'—':Number(s.di_plus).toFixed(1)}</b> · -DI <b style="color:var(--rd)">${s.di_minus==null?'—':Number(s.di_minus).toFixed(1)}</b> · RSI <b style="color:${Number(s.rsi)>=55&&Number(s.rsi)<70?'var(--gn)':((Number(s.rsi)<=45&&Number(s.rsi)>30)||Number(s.rsi)>=70||Number(s.rsi)<=30)?'var(--rd)':'var(--gd)'}">${s.rsi??'—'}</b> <b title="RSI momentum slope" style="color:${s.rsi_direction==='UP'?'var(--gn)':s.rsi_direction==='DOWN'?'var(--rd)':'var(--gd)'}">${s.rsi_direction==='UP'?'↑':s.rsi_direction==='DOWN'?'↓':'→'}</b> · ATR(14) <b>${s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr,s.price_precision)}</b></div>
+      <div class="sub">${s.setup||''} · ${(s.styles||[]).map(x=>({scalp:'Scalp',day:'Day',swing:'Swing',hybrid:'Hybrid'}[String(x).toLowerCase()]||String(x))).join('/')}</div>
+      <div class="sub" id="ind_${s.symbol}_${signalStyle}">${signalIndicatorHTML(s)}</div>
       ${timeframeHTML(s)}
       ${marketSummaryHTML(s)}
     <div class="vals">
@@ -6260,17 +6261,55 @@ function cardHTML(s){
     <div class="actions">${btn}<button type="button" class="btn dim" onpointerdown="startSignalCopy(event,'${s.symbol}','${s.side}')" onpointerup="finishSignalCopy(event)" onpointercancel="cancelSignalCopy()" onpointerleave="cancelSignalCopy()" onclick="openSignalChart(event,'${s.symbol}')">Chart</button></div>
     <div class="chartbox" id="${cid}"></div></article>`;
 }
+function signalIndicatorHTML(s){
+  const adx=s.adx==null?NaN:Number(s.adx),rsi=s.rsi==null?NaN:Number(s.rsi);
+  const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':adx>=20?'var(--gd)':'var(--rd)'):'var(--mut)';
+  const rsiColor=Number.isFinite(rsi)?(rsi>=55&&rsi<70?'var(--gn)':((rsi<=45&&rsi>30)||rsi>=70||rsi<=30)?'var(--rd)':'var(--gd)'):'var(--mut)';
+  const direction=v=>v==='UP'?'↑':v==='DOWN'?'↓':'→';
+  const directionColor=v=>v==='UP'?'var(--gn)':v==='DOWN'?'var(--rd)':'var(--gd)';
+  const style=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();
+  const entryTf=s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[style]||'15m');
+  return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b>'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr))+'</b>';
+}
+async function refreshLiveSignalIndicators(){
+  if(document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
+  try{
+    const response=await fetch('/api/signals/indicators',{cache:'no-store'});
+    if(!response.ok)return;
+    const data=await response.json();
+    for(const signal of (data.signals||[])){
+      const style=String(signal.trade_style||'day').toLowerCase();
+      const host=document.getElementById('ind_'+signal.symbol+'_'+style);
+      if(host)host.innerHTML=signalIndicatorHTML(signal);
+    }
+  }catch(e){}
+}
+function renderScanStatus(){
+  const state=window._scanStatus;if(!state)return;
+  if(state.scanning){
+    let suffix='Estimating…';
+    if(Number.isFinite(Number(state.startedAt))&&Number.isFinite(Number(state.estimateSeconds))&&Number(state.estimateSeconds)>0){
+      const elapsed=Math.max(0,Date.now()/1000-Number(state.startedAt));
+      const remaining=Math.max(0,Math.ceil(Number(state.estimateSeconds)-elapsed));
+      suffix=remaining>0?'~'+remaining+'s remaining':'Taking longer than usual…';
+    }
+    status.textContent='Scanning… '+suffix;
+  }else{
+    status.textContent=state.error?'⚠️ '+state.error:`${state.count||0} signals · ${state.scannedCount||0} pairs · ${state.lastUpdated||''}${state.autoScan?' · auto':''}`;
+  }
+}
 async function loadSignals(){
   try{
     const d=await(await fetch('/api/signals?style='+style)).json();
     setAcc(d.account); renderStats(d.stats, tradeStats); renderStats(d.stats, accStats);
     sOpen.textContent=(d.stats&&d.stats.open)||0;
     autoScan=!!d.auto_scan; autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';
-    status.textContent=d.scanning?'Scanning…':(d.error?'⚠️ '+d.error:`${d.count||0} signals · ${d.scanned_count||0} pairs · ${d.last_updated||''}${autoScan?' · auto':''}`);
+    window._scanStatus={scanning:!!d.scanning,startedAt:d.scan_started_at,estimateSeconds:d.scan_estimate_seconds,error:d.error,count:d.count,scannedCount:d.scanned_count,lastUpdated:d.last_updated,autoScan};
+    renderScanStatus();
     window._movers={gainers:d.gainers||[],losers:d.losers||[]};if(document.getElementById('tab-movers')?.style.display!=='none')loadMovers();
     if(pinManual) return; // keep manual analysis visible
     const list=document.getElementById('signalList');
-    if(!d.signals||!d.signals.length){list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';return;}
+    if(!d.signals||!d.signals.length){if(d.scanning&&list.children.length)return;list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';return;}
     const h=d.signals.map(s=>s.symbol+s.side+s.score).join('|');
     if(lastSig&&h!==lastSig){beep(2);const neu=d.signals.filter(s=>!lastSig.includes(s.symbol+s.side));if(neu.length)speak(neu.slice(0,3).map(s=>`${s.side} ${s.symbol.replace('USDT','')}`).join(', '));}
     lastSig=h;
@@ -6293,7 +6332,8 @@ async function analyzeManual(){
 }
 async function refreshSignalMarketStructures(signals){
   for(const s of (signals||[]).slice(0,3)){
-    const cid='ch_'+s.symbol+'_'+(s.style||'day');
+    const strategy=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();
+    const cid='ch_'+s.symbol+'_'+strategy;
     const target=document.getElementById('ms_'+cid);
     if(!target)continue;
     try{
@@ -6865,6 +6905,8 @@ setTimeout(()=>{loadExchanges();loadSocialPublishingSettings();},250);
 setInterval(refreshAutoTradeExecutionInfo,20000);
 loadSignals();
 setInterval(()=>{if(!pinManual)loadSignals();},20000);
+setInterval(renderScanStatus,1000);
+setInterval(refreshLiveSignalIndicators,1500);
 setInterval(checkAlerts,10000);
 setInterval(refreshModalMarket,1500);
 // Refresh trade data in-place every 3 seconds; never reload the document.
