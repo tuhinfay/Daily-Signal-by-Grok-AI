@@ -299,15 +299,30 @@ def publish_text(platform: str, text: str) -> Dict[str, Any]:
     return publish_post(platform, text)
 
 
+BINANCE_TRADE_CARD_TEMPLATES = {
+    "binance_1": "IMG_20261211_102452.jpg",
+    "binance_2": "IMG_20261211_102511.jpg",
+    "binance_3": "IMG_20261211_102518.jpg",
+    "binance_4": "IMG_20261211_102524.jpg",
+    "binance_5": "IMG_20261211_102530.jpg",
+    "binance_6": "IMG_20261211_102536.jpg",
+    "binance_7": "IMG_20261211_102545.jpg",
+    "binance_8": "IMG_20261211_102554.jpg",
+}
+
+
 def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
-    """Render the existing Binance share-card template for a running/closed trade."""
-    from PIL import Image, ImageDraw, ImageFont
+    """Render a trade on one of the eight uploaded original Binance card designs."""
+    from PIL import Image, ImageDraw, ImageFont, ImageFilter
     import io
-    template = _ROOT / "share_assets" / "binance_template.webp"
+
+    template_id = str(payload.get("share_template_id") or "binance_1")
+    filename = BINANCE_TRADE_CARD_TEMPLATES.get(template_id, BINANCE_TRADE_CARD_TEMPLATES["binance_1"])
+    template = _ROOT / "share_assets" / filename
     if not template.is_file():
-        raise RuntimeError("Binance share-card template is missing")
-    image = Image.open(template).convert("RGB")
-    image = image.resize((2242, 3072), Image.Resampling.LANCZOS)
+        raise RuntimeError(f"Binance share-card template is missing: {filename}")
+
+    image = Image.open(template).convert("RGB").resize((1872, 2560), Image.Resampling.LANCZOS)
     draw = ImageDraw.Draw(image)
     font_paths = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -319,6 +334,7 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
         "C:/Windows/Fonts/arialbd.ttf",
     ]
+
     def font(size: int, bold: bool = False):
         for path in (bold_paths if bold else font_paths):
             try:
@@ -326,14 +342,39 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
             except OSError:
                 continue
         return ImageFont.load_default()
+
+    def clear_sample(x: int, y: int, width: int, height: int) -> None:
+        # The uploaded JPGs are sample cards with old trade values baked in.
+        # Blur/darken only the variable-data slots; preserve each original
+        # background, profile, Binance footer and its own QR/referral artwork.
+        box = (x * 2, y * 2, (x + width) * 2, (y + height) * 2)
+        patch = image.crop(box).filter(ImageFilter.GaussianBlur(radius=22))
+        image.paste(patch, box)
+        overlay = Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), (0, 0, 0, 155))
+        image.paste(overlay, (box[0], box[1]), overlay)
+
+    for region in (
+        (170, 65, 760, 150),
+        (170, 205, 700, 65),
+        (45, 390, 850, 92),
+        (45, 465, 360, 85),
+        (45, 565, 520, 205),
+        (45, 770, 850, 165),
+    ):
+        clear_sample(*region)
+
+    draw = ImageDraw.Draw(image)
+
     def put(value: Any, x: int, y: int, size: int, color: str, bold: bool = False, max_width: int = 0):
-        f = font(size, bold)
         text_value = str(value)
+        f = font(size * 2, bold)
         if max_width:
-            while size > 28 and draw.textbbox((0, 0), text_value, font=f)[2] > max_width:
+            limit = max_width * 2
+            while size > 14 and draw.textbbox((0, 0), text_value, font=f)[2] > limit:
                 size -= 2
-                f = font(size, bold)
+                f = font(size * 2, bold)
         draw.text((x * 2, y * 2), text_value, font=f, fill=color, anchor="ls")
+
     closed = str(payload.get("status") or "").upper() == "CLOSED"
     if closed:
         if payload.get("realized_pnl") is None:
@@ -341,8 +382,12 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
         pnl = float(payload["realized_pnl"])
     else:
         pnl = float(payload.get("realized_pnl") or 0) + float(payload.get("unrealized_pnl") or 0)
+
     entry = float(payload.get("entry") or 0)
-    exit_price = float((payload.get("average_close_price") or payload.get("close_price") or payload.get("current_price") or entry) if closed else (payload.get("current_price") or entry))
+    exit_price = float(
+        (payload.get("average_close_price") or payload.get("close_price") or payload.get("current_price") or entry)
+        if closed else (payload.get("current_price") or entry)
+    )
     leverage = float(payload.get("leverage") or 0)
     qty = float(payload.get("qty") or 0)
     notional = float(payload.get("notional") or (entry * qty))
@@ -355,25 +400,36 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
         stamp = datetime.fromisoformat(str(stamp_value).replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M:%S")
     except Exception:
         stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
-    symbol = str(payload.get("symbol") or "—").replace("/", "").replace(":USDT", "").replace(":", "")
+
+    raw_symbol = str(payload.get("symbol") or "—")
+    symbol = raw_symbol.replace("/", "").replace(":USDT", "").replace(":USDC", "").replace(":", "")
+    quote = "USDC" if "USDC" in raw_symbol.upper() else "USDT"
+
     def price(value: float) -> str:
-        return f"{value:.8f}".rstrip("0").rstrip(".") if value else "—"
-    put("Win Ratio 100% VIP Trader", 202, 140, 86, "#ffffff", True, 1700)
-    put(stamp, 202, 274, 58, "#e8e8e8")
-    put(symbol + " Perpetual", 68, 510, 122, "#ffffff", True, 1960)
-    put("Long" if side == "LONG" else "Short", 68, 585, 82, green if side == "LONG" else red)
-    put("|", 184, 585, 82, "#555555")
-    put((f"{leverage:g}x" if leverage else "—"), 230, 585, 82, "#dddddd")
-    put(("+" if pnl >= 0 else "-") + f"{abs(pnl):,.2f} USDT", 68, 760, 176, green if pnl >= 0 else red, True, 1800)
-    put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 68, 865, 110, green if pnl >= 0 else red, True)
-    put("Entry Price", 68, 1002, 68, "#999999")
-    put("Average Close Price" if closed else "Mark Price", 550, 1002, 68, "#999999")
-    put(price(entry), 68, 1070, 94, "#ffffff")
-    put(price(exit_price), 550, 1070, 94, "#ffffff")
+        precision = payload.get("price_precision")
+        if precision is not None:
+            try:
+                return f"{value:,.{max(0, min(12, int(precision)))}f}"
+            except (TypeError, ValueError):
+                pass
+        return f"{value:,.8f}".rstrip("0").rstrip(".")
+
+    put("Win Ratio 100% VIP Trader", 180, 125, 39, "#ffffff", True, 720)
+    put(stamp, 180, 250, 27, "#e8e8e8")
+    put(symbol + " Perpetual", 60, 455, 48, "#ffffff", True, 820)
+    put("Long" if side == "LONG" else "Short", 60, 520, 34, green if side == "LONG" else red)
+    put("|", 164, 520, 34, "#555555")
+    put((f"{leverage:g}x" if leverage else "—"), 190, 520, 34, "#dddddd")
+    put(("+" if pnl >= 0 else "-") + f"{abs(pnl):,.2f} {quote}", 60, 655, 72, green if pnl >= 0 else red, True, 820)
+    put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 745, 48, green if pnl >= 0 else red, True, 420)
+    put("Entry Price", 60, 845, 27, "#999999")
+    put("Average Close Price" if closed else "Mark Price", 490, 845, 27, "#999999", False, 390)
+    put(price(entry), 60, 900, 38, "#ffffff", False, 380)
+    put(price(exit_price), 490, 900, 38, "#ffffff", False, 390)
+
     output = io.BytesIO()
     image.save(output, format="PNG", optimize=True)
     return output.getvalue()
-
 
 
 SIGNAL_POST_TEMPLATES = [
