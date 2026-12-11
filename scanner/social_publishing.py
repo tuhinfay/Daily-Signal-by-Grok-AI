@@ -336,6 +336,12 @@ def get_clean_binance_template_bytes(template_id: str) -> bytes:
     # Feather only the edges. The center remains fully covered so old digits
     # cannot show through underneath the new live values.
     mask = mask.filter(ImageFilter.GaussianBlur(9))
+    # Restore fully opaque centers after feathering so none of the old digits
+    # can remain faintly visible through the replacement text.
+    inner = ImageDraw.Draw(mask)
+    for x1, y1, x2, y2 in zones:
+        inner.rounded_rectangle((x1 + 12, y1 + 12, x2 - 12, y2 - 12),
+                                radius=7, fill=255)
     black = Image.new("RGB", image.size, (0, 0, 0))
     image = Image.composite(black, image, mask)
 
