@@ -42,7 +42,7 @@ async def cleaned_share_asset(template_id: str):
         content = social_publishing.get_clean_binance_template_bytes(template_id)
         media_type = 'image/png' if content.startswith(b'\x89PNG\r\n\x1a\n') else 'image/jpeg'
         return Response(content=content, media_type=media_type,
-                        headers={'Cache-Control': 'public, max-age=86400'})
+                        headers={'Cache-Control': 'no-store, max-age=0, must-revalidate'})
     except Exception as exc:
         return JSONResponse({'error': str(exc)[:160]}, status_code=404)
 
@@ -6379,11 +6379,13 @@ function drawShareCard(t){
  }
  window._shareCardReady=Promise.all([addQr(bybitQr,260,'BYBIT','AJR5EMO','#f5f7fb'),addBinanceQrFromTemplate()]);
 }
-function shareCardTimestamp(value){
- const d=value?new Date(value):new Date();
- if(!Number.isFinite(d.getTime()))return '—';
- const p=n=>String(n).padStart(2,'0');
- return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+function shareCardTimestamp(){
+ const parts=new Intl.DateTimeFormat('en-GB',{
+  timeZone:'Asia/Dhaka',year:'numeric',month:'2-digit',day:'2-digit',
+  hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'
+ }).formatToParts(new Date());
+ const v=Object.fromEntries(parts.map(x=>[x.type,x.value]));
+ return v.year+'-'+v.month+'-'+v.day+' '+v.hour+':'+v.minute+':'+v.second;
 }
 function shareVenueLeverage(t,venue){
  const executions=t&&t.exchange_executions;
@@ -6412,7 +6414,7 @@ function drawBinanceShareCard(t){
    // Keep the original header/profile artwork unchanged. Replace the two
    // compact baked-in price panels with background sampled from beside each panel.
    const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(14,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
-   const stamp=shareCardTimestamp(closed?(t.closed_at||t.created_at):(t.created_at||Date.now()));
+   const stamp=shareCardTimestamp();
    tx(stamp,180,250,27,'#e8e8e8','400',680);
    const sym=String(t.symbol||'—').replace('/','').replace(':USDT','').replace(':USDC','').replace(':','');
    const quote=/USDC/i.test(String(t.symbol||''))?'USDC':'USDT';
@@ -6432,7 +6434,7 @@ function drawBinanceShareCard(t){
    resolve();
   };
   bg.onerror=()=>{ctx.fillStyle='#000';ctx.fillRect(0,0,c.width,c.height);resolve();};
-  bg.src='/share_assets/cleaned/'+design+'.jpg';
+  bg.src='/share_assets/cleaned/'+design+'.jpg?v=2';
  });
 }
 function drawBybitShareCard(t){
