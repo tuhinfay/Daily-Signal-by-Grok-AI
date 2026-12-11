@@ -307,9 +307,9 @@ BINANCE_TRADE_CARD_TEMPLATES = {
 
 @lru_cache(maxsize=2)
 def get_clean_binance_template_bytes(template_id: str) -> bytes:
-    """Return a cached base image with all baked-in sample trade fields removed."""
+    """Remove only the printed sample glyphs, preserving the original artwork."""
     import io
-    from PIL import Image, ImageDraw, ImageFilter
+    from PIL import Image, ImageChops, ImageFilter
 
     meta = BINANCE_TRADE_CARD_TEMPLATES.get(str(template_id or "binance_1"),
                                              BINANCE_TRADE_CARD_TEMPLATES["binance_1"])
@@ -318,45 +318,44 @@ def get_clean_binance_template_bytes(template_id: str) -> bytes:
         raise RuntimeError(f"Binance share-card template is missing: {meta['file']}")
 
     image = Image.open(source).convert("RGB")
-    # Both uploaded designs contain baked-in sample values in the same content
-    # zones. Soft-edged dark masks remove those samples without adding hard bars.
+    # Match the Bybit template approach: leave the artwork itself untouched and
+    # clear only the ink in fields that are populated dynamically at share time.
+    # These are search windows, not solid panels; the mask is derived from the
+    # actual contrast of the baked text against its local background.
     zones = [
-        (166, 205, 700, 260),   # timestamp
+        (166, 205, 700, 260),   # render timestamp
         (48, 372, 670, 440),    # symbol / perpetual
         (48, 446, 410, 505),    # side / leverage
         (48, 552, 590, 660),    # PnL amount
         (48, 674, 430, 748),    # PnL percentage
         (48, 795, 430, 920),    # entry label + value
-        (475, 795, 900, 920),   # mark / average close label + value
+        (475, 795, 900, 920),   # mark / average-close label + value
     ]
-    mask = Image.new("L", image.size, 0)
-    mask_draw = ImageDraw.Draw(mask)
+
+    # A small local blur estimates the background beneath each glyph. Only
+    # high-contrast pixels inside the known text windows are replaced, so the
+    # original gradients, photo texture, borders and branding remain sharp.
+    local_background = image.filter(ImageFilter.GaussianBlur(7))
+    ink_mask = Image.new("L", image.size, 0)
     for x1, y1, x2, y2 in zones:
-        mask_draw.rounded_rectangle((x1, y1, x2, y2), radius=12, fill=255)
-    # Feather only the edges. The center remains fully covered so old digits
-    # cannot show through underneath the new live values.
-    mask = mask.filter(ImageFilter.GaussianBlur(9))
-    # Restore fully opaque centers after feathering so none of the old digits
-    # can remain faintly visible through the replacement text.
-    inner = ImageDraw.Draw(mask)
-    for x1, y1, x2, y2 in zones:
-        inner.rounded_rectangle((x1 + 12, y1 + 12, x2 - 12, y2 - 12),
-                                radius=7, fill=255)
-    # Replace sample-text regions with a softly blurred, darkened sample of
-    # the same image instead of flat black rectangles. This keeps the second
-    # photographic design visually continuous while fully hiding old values.
-    blurred = image.filter(ImageFilter.GaussianBlur(22))
-    from PIL import ImageEnhance
-    softened = ImageEnhance.Brightness(blurred).enhance(0.32)
-    image = Image.composite(softened, image, mask)
+        crop = image.crop((x1, y1, x2, y2))
+        background_crop = local_background.crop((x1, y1, x2, y2))
+        contrast = ImageChops.difference(crop, background_crop).convert("L")
+        # Include anti-aliased edges, then grow the mask slightly to remove
+        # faint halos around old characters without wiping the surrounding UI.
+        glyphs = contrast.point(lambda value: 255 if value >= 13 else 0)
+        glyphs = glyphs.filter(ImageFilter.MaxFilter(5))
+        ink_mask.paste(glyphs, (x1, y1))
+
+    # Replace just the detected glyph pixels with nearby background samples.
+    # No dark overlays, rounded panels or large blurred rectangles are added.
+    image = Image.composite(local_background, image, ink_mask)
 
     output = io.BytesIO()
     image.save(output, format="PNG", optimize=True)
     cleaned_bytes = output.getvalue()
 
-    # Keep the generated, ready-to-render assets separate from the two original
-    # source artworks in share_assets. The originals remain available for safe
-    # reprocessing; the app serves these cleaned PNGs to the share-card canvas.
+    # Keep generated clean assets separate; original source artwork is preserved.
     cleaned_dir = _ROOT / "share_assets" / "cleaned"
     cleaned_dir.mkdir(parents=True, exist_ok=True)
     cleaned_path = cleaned_dir / f"{template_id}.png"
