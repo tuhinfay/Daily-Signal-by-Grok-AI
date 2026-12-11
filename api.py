@@ -6399,8 +6399,9 @@ function drawBinanceShareCard(t){
    const w=936,h=1280;c.width=w*2;c.height=h*2;ctx.setTransform(2,0,0,2,0,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(bg,0,0,w,h);
    // Keep the trader/profile name exactly as printed in the uploaded share_assets image.
    // Only the trade-specific sample-value slots are refreshed below.
-   const clear=(x,y,ww,hh)=>{ctx.save();ctx.filter='blur(6px)';ctx.drawImage(bg,x,y,ww,hh,x,y,ww,hh);ctx.filter='none';ctx.fillStyle='rgba(0,0,0,.16)';ctx.fillRect(x,y,ww,hh);ctx.restore();};
-   [[180,218,680,38],[55,410,830,55],[55,485,330,45],[55,600,500,62],[55,700,450,55],[55,865,830,55]].forEach(r=>clear(...r));
+   const clear=(x,y,ww,hh)=>{ctx.save();ctx.filter='blur(2px)';ctx.drawImage(bg,x,y,ww,hh,x,y,ww,hh);ctx.filter='none';ctx.restore();};
+   // Clear only the original sample text fields; do not paint a dark horizontal overlay.
+   [[180,218,680,38],[55,410,830,55],[55,485,330,45],[55,600,500,62],[55,700,450,55],[55,755,830,70],[55,865,830,55]].forEach(r=>clear(...r));
    const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(14,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
    const stamp=shareCardTimestamp(closed?(t.closed_at||t.created_at):(t.created_at||Date.now()));
    // Trader name is part of the original template; never redraw/replace it.
@@ -6423,7 +6424,7 @@ function drawBinanceShareCard(t){
    resolve();
   };
   bg.onerror=()=>{ctx.fillStyle='#000';ctx.fillRect(0,0,c.width,c.height);resolve();};
-  bg.src='/share_assets/cleaned/'+design+'.jpg';
+  bg.src='/share_assets/'+filename;
  });
 }
 function drawBybitShareCard(t){
