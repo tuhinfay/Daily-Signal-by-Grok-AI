@@ -2,7 +2,7 @@
 """Daily Signal by Tuhinfay — auto-scan, SQLite, live trades"""
 
 from fastapi import FastAPI, Query, BackgroundTasks, Request, UploadFile, File, Form
-from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, FileResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, FileResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
@@ -39,6 +39,18 @@ BINANCE_SHARE_CARD_ASSETS = {
     'binance_7': 'IMG_20261211_102545.jpg',
     'binance_8': 'IMG_20261211_102554.jpg',
 }
+
+@app.get('/share_assets/cleaned/{template_id}.jpg')
+async def cleaned_share_asset(template_id: str):
+    if template_id not in {f'binance_{index}' for index in range(1, 9)}:
+        return JSONResponse({'error': 'Not found'}, status_code=404)
+    try:
+        content = social_publishing.get_clean_binance_template_bytes(template_id)
+        return Response(content=content, media_type='image/jpeg',
+                        headers={'Cache-Control': 'public, max-age=86400'})
+    except Exception as exc:
+        return JSONResponse({'error': str(exc)[:160]}, status_code=404)
+
 
 @app.get('/share_assets/{filename}')
 async def share_asset(filename: str):
@@ -6417,7 +6429,7 @@ function drawBinanceShareCard(t){
    resolve();
   };
   bg.onerror=()=>{ctx.fillStyle='#000';ctx.fillRect(0,0,c.width,c.height);resolve();};
-  bg.src='/share_assets/'+filename;
+  bg.src='/share_assets/cleaned/'+design+'.jpg';
  });
 }
 function drawBybitShareCard(t){
