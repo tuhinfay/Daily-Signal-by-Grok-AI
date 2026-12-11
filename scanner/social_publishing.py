@@ -431,13 +431,11 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
         put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 690, 70, green if pnl >= 0 else red, True, 820)
     elif pnl_mode == "both":
         put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 745, 48, green if pnl >= 0 else red, True, 420)
-    # Keep both price columns on a shared center line so labels and values
-    # remain visually balanced even when the right-hand label is longer.
-    left_center, right_center = 255, 685
+    # The original JPG already contains the Entry/Close/Mark labels.
+    # Draw only the live price values; drawing the labels again caused duplicates.
+    # Centers match the baked-in label columns in the supplied artwork.
+    left_center, right_center = 145, 650
     column_width = 390
-    put_centered("Entry Price", left_center, 845, 27, "#999999", False, column_width)
-    put_centered("Average Close Price" if closed else "Mark Price",
-                 right_center, 845, 27, "#999999", False, column_width)
     put_centered(price(entry), left_center, 900, 38, "#ffffff", False, column_width)
     put_centered(price(exit_price), right_center, 900, 38, "#ffffff", False, column_width)
 
