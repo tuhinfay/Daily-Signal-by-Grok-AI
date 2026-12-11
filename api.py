@@ -1703,6 +1703,43 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
             # Persist candle-close snapshots only; intrabar updates stay in RAM.
             if candle_closed and indicator_updated:
                 db.save_trade(position)
+
+        # Keep the visible Signals list live as well as My Trades.
+        for public_signal in _cache.get("signals", []):
+            if _market_symbol_key(public_signal.get("symbol")) != key:
+                continue
+            style = str(public_signal.get("style") or "day").lower()
+            adx_tf = "1h" if style == "scalp" else "4h"
+            rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
+            entry_tf = str(public_signal.get("entry_timeframe") or {"scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"}.get(style, "15m")).lower()
+            if timeframe == adx_tf:
+                value = _finite_value(row, "adx")
+                if value is not None:
+                    public_signal["adx"] = round(value, 1)
+                value = _finite_value(row, "di_plus")
+                if value is not None:
+                    public_signal["di_plus"] = round(value, 1)
+                value = _finite_value(row, "di_minus")
+                if value is not None:
+                    public_signal["di_minus"] = round(value, 1)
+                public_signal["adx_direction"] = position.get("signal_adx_direction", "FLAT") if position.get("status") == "OPEN" else "FLAT"
+            if timeframe == rsi_tf:
+                value = _finite_value(row, "rsi")
+                if value is not None:
+                    public_signal["rsi"] = round(value, 1)
+                previous_rsi = _finite_value(previous, "rsi")
+                current_rsi = _finite_value(row, "rsi")
+                if current_rsi is not None and previous_rsi is not None:
+                    delta = current_rsi - previous_rsi
+                    public_signal["rsi_direction"] = "UP" if delta > 0.05 else "DOWN" if delta < -0.05 else "FLAT"
+            if timeframe == entry_tf:
+                value = _finite_value(row, "atr")
+                if value is not None:
+                    public_signal["atr"] = round(value, 8)
+            if timeframe in (adx_tf, rsi_tf, entry_tf):
+                public_signal["indicator_source"] = "WEBSOCKET" if source == "BINANCE" else "WEBSOCKET_BACKUP"
+                public_signal["indicator_exchange"] = "BINANCE_FUTURES" if source == "BINANCE" else "BYBIT_LINEAR"
+                public_signal["indicator_updated_at"] = stamp
     except Exception as exc:
         print(f"[trade-indicator-ws] {key} {timeframe}: {exc}")
 
