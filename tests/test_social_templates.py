@@ -103,7 +103,7 @@ def test_auto_random_template_mode_publishes_signal(monkeypatch):
     assert result == {"binance_square": "POSTED"}
 
 
-def test_eight_uploaded_binance_share_designs_exist_and_render():
+def test_only_two_approved_binance_share_designs_exist_and_render():
     payload = {
         "status": "CLOSED",
         "symbol": "ETHUSDC",
@@ -117,12 +117,13 @@ def test_eight_uploaded_binance_share_designs_exist_and_render():
         "margin": 0.7816,
         "closed_at": "2026-12-11T10:25:51+06:00",
     }
-    assert len(BINANCE_TRADE_CARD_TEMPLATES) == 8
+    assert set(BINANCE_TRADE_CARD_TEMPLATES) == {"binance_1", "binance_2"}
+    assert len(BINANCE_TRADE_CARD_TEMPLATES) == 2
     for template_id, template_meta in BINANCE_TRADE_CARD_TEMPLATES.items():
         filename = template_meta["file"]
         assert (_ROOT / "share_assets" / filename).is_file(), filename
         image = render_binance_trade_card({**payload, "share_template_id": template_id})
-        assert image.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+        assert image.startswith(bytes((137, 80, 78, 71, 13, 10, 26, 10)))
         assert len(image) > 20_000
 
 

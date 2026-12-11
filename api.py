@@ -6591,16 +6591,26 @@ function addDcaTrade(id){
   updateOrderPreview();
 }
 const BINANCE_SHARE_DESIGNS={
- binance_1:{file:'1797007080626-6558c33f08584e62aff9f490acb2390c.png',pnl:'both'},
- binance_2:{file:'1797007279525-b34e9b5c94a246e29e3a760a4b4fd7a0.png',pnl:'both'}
+ binance_1:{file:'1797007080626-6558c33f08584e62aff9f490acb2390c.png',label:'Classic Default',pnl:'both'},
+ binance_2:{file:'1797007279525-b34e9b5c94a246e29e3a760a4b4fd7a0.png',label:'Second Uploaded Design',pnl:'both'}
 };
 function selectedBinanceDesign(){const id=localStorage.getItem('dailySignalBinanceDesign')||'binance_1';return BINANCE_SHARE_DESIGNS[id]?id:'binance_1';}
-function shareTrade(id){const t=window._tradeCache&&window._tradeCache[String(id)];if(!t){toast('Trade details unavailable');return;}window._sharingTrade=t;shareTemplate.value='binance';shareBinanceDesign.value=selectedBinanceDesign();shareBg.style.display='flex';changeShareTemplate();}
+function syncBinanceDesignOptions(){
+ const select=document.getElementById('shareBinanceDesign');if(!select)return;
+ const selected=selectedBinanceDesign();
+ select.replaceChildren(...Object.entries(BINANCE_SHARE_DESIGNS).map(([id,meta],index)=>{
+  const option=document.createElement('option');option.value=id;
+  option.textContent=(index+1).toString().padStart(2,'0')+' · '+meta.label;
+  return option;
+ }));
+ select.value=selected;
+}
+function shareTrade(id){const t=window._tradeCache&&window._tradeCache[String(id)];if(!t){toast('Trade details unavailable');return;}window._sharingTrade=t;shareTemplate.value='binance';syncBinanceDesignOptions();shareBinanceDesign.value=selectedBinanceDesign();shareBg.style.display='flex';changeShareTemplate();}
 function changeShareTemplate(){
  localStorage.setItem('dailySignalShareTemplate',shareTemplate.value);
  const picker=document.getElementById('binanceDesignPicker');
  if(picker)picker.style.display=shareTemplate.value==='binance'?'block':'none';
- if(shareTemplate.value==='binance'){const id=BINANCE_SHARE_DESIGNS[shareBinanceDesign.value]?shareBinanceDesign.value:'binance_1';shareBinanceDesign.value=id;localStorage.setItem('dailySignalBinanceDesign',id);}
+ if(shareTemplate.value==='binance'){syncBinanceDesignOptions();const id=BINANCE_SHARE_DESIGNS[shareBinanceDesign.value]?shareBinanceDesign.value:'binance_1';shareBinanceDesign.value=id;localStorage.setItem('dailySignalBinanceDesign',id);}
  if(window._sharingTrade)drawShareCard(window._sharingTrade);
 }
 function closeShare(){shareBg.style.display='none';}
