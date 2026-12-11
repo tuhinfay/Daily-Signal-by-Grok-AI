@@ -1614,13 +1614,26 @@ def trade_indicator_loop():
 
  
 
-def _active_trade_indicator_streams():
+def _active_trade_indicator_symbols():
     symbols = {
-        _market_symbol_key(position.get("symbol")).lower()
+        _market_symbol_key(position.get("symbol")).upper()
         for position in list(_trades.values())
         if position.get("status") == "OPEN" and position.get("symbol")
     }
-    return sorted(f"{symbol}@kline_{tf}" for symbol in symbols for tf in ("5m", "15m", "1h", "4h"))
+    symbols.update(
+        _market_symbol_key(signal.get("symbol")).upper()
+        for signal in _cache.get("signals", [])
+        if signal.get("symbol")
+    )
+    return sorted(symbol for symbol in symbols if symbol)
+
+
+def _active_trade_indicator_streams():
+    return sorted(
+        f"{symbol.lower()}@kline_{tf}"
+        for symbol in _active_trade_indicator_symbols()
+        for tf in ("5m", "15m", "1h", "4h")
+    )
 
 
 def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, Any], source: str = "BINANCE") -> None:
@@ -1801,11 +1814,7 @@ def trade_indicator_bybit_websocket_loop():
     """Bybit V5 is intrabar-only backup; Binance remains the sole candle-close authority."""
     while _monitor_running:
         connection = None
-        symbols = sorted({
-            _market_symbol_key(position.get("symbol")).upper()
-            for position in list(_trades.values())
-            if position.get("status") == "OPEN" and position.get("symbol")
-        })
+        symbols = _active_trade_indicator_symbols()
         if not symbols:
             time_mod.sleep(2)
             continue
@@ -1821,11 +1830,7 @@ def trade_indicator_bybit_websocket_loop():
             last_message_at = time_mod.monotonic()
             last_ping_at = last_message_at
             while _monitor_running:
-                current_symbols = sorted({
-                    _market_symbol_key(position.get("symbol")).upper()
-                    for position in list(_trades.values())
-                    if position.get("status") == "OPEN" and position.get("symbol")
-                })
+                current_symbols = _active_trade_indicator_symbols()
                 if current_symbols != symbols:
                     break
                 now = time_mod.monotonic()
