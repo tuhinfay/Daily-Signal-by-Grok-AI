@@ -1,6 +1,12 @@
 import json
 
-from scanner.social_publishing import SIGNAL_POST_TEMPLATES, render_signal_post
+from scanner.social_publishing import (
+    BINANCE_TRADE_CARD_TEMPLATES,
+    SIGNAL_POST_TEMPLATES,
+    _ROOT,
+    render_binance_trade_card,
+    render_signal_post,
+)
 
 
 def sample_signal():
@@ -95,3 +101,39 @@ def test_auto_random_template_mode_publishes_signal(monkeypatch):
 
     result = social.publish_auto_event("signal", sample_signal())
     assert result == {"binance_square": "POSTED"}
+
+
+def test_eight_uploaded_binance_share_designs_exist_and_render():
+    payload = {
+        "status": "CLOSED",
+        "symbol": "ETHUSDC",
+        "side": "SHORT",
+        "leverage": 100,
+        "entry": 1954.04,
+        "average_close_price": 1937.65,
+        "realized_pnl": 7.97,
+        "qty": 0.04,
+        "notional": 78.16,
+        "margin": 0.7816,
+        "closed_at": "2026-12-11T10:25:51+06:00",
+    }
+    assert len(BINANCE_TRADE_CARD_TEMPLATES) == 8
+    for template_id, filename in BINANCE_TRADE_CARD_TEMPLATES.items():
+        assert (_ROOT / "share_assets" / filename).is_file(), filename
+        image = render_binance_trade_card({**payload, "share_template_id": template_id})
+        assert image.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+        assert len(image) > 20_000
+
+
+def test_closed_binance_share_card_requires_verified_realized_pnl():
+    payload = {
+        "status": "CLOSED",
+        "symbol": "BTCUSDT",
+        "entry": 100000,
+        "average_close_price": 101000,
+        "realized_pnl": None,
+    }
+    import pytest
+
+    with pytest.raises(ValueError, match="confirmed realized PnL"):
+        render_binance_trade_card(payload)
