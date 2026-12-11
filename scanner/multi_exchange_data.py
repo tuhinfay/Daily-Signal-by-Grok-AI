@@ -26,6 +26,8 @@ _lock = threading.RLock()
 _clients: Dict[str, Any] = {}
 _cache: Dict[str, Dict[str, Any]] = {}
 _marketlight_cache: Dict[str, Dict[str, Any]] = {}
+_oi_history: Dict[str, list[Dict[str, Any]]] = {}
+_OI_HISTORY_MS = 25 * 60 * 60 * 1000
 _executor = concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="multi-market")
 # Keep multi-venue collection off the scanner/request path. One symbol refresh at
 # a time avoids concurrent use of shared CCXT clients; venue requests still fan out.
@@ -220,7 +222,40 @@ def _marketlight(base: str):
     return result
 
 
-def _refresh_multi_exchange_context(base: str) -> None:
+def _oi_history_changes(base: str, venue_rows: list[tuple[str, float]], now_ms: int) -> Dict[str, Any]:
+    """Calculate OI deltas using only venues common to both snapshots."""
+    current = {str(name): float(value) for name, value in venue_rows
+               if value is not None and float(value) > 0}
+    if not current:
+        return {"1h": None, "4h": None, "24h": None, "coverage": {}}
+    with _lock:
+        history = _oi_history.setdefault(base, [])
+        history.append({"timestamp_ms": int(now_ms), "venues": current})
+        cutoff = int(now_ms) - _OI_HISTORY_MS
+        history[:] = [row for row in history if int(row.get("timestamp_ms") or 0) >= cutoff]
+        snapshots = list(history)
+    changes, coverage = {}, {}
+    for label, duration, tolerance in (
+        ("1h", 3_600_000, 10 * 60_000),
+        ("4h", 14_400_000, 20 * 60_000),
+        ("24h", 86_400_000, 60 * 60_000),
+    ):
+        target = int(now_ms) - duration
+        candidates = [row for row in snapshots if int(row.get("timestamp_ms") or 0) <= target]
+        previous = max(candidates, key=lambda row: int(row["timestamp_ms"])) if candidates else None
+        if previous is None or target - int(previous["timestamp_ms"]) > tolerance:
+            changes[label], coverage[label] = None, 0
+            continue
+        prior = previous.get("venues") or {}
+        common = set(current).intersection(prior)
+        old_total = sum(float(prior[name]) for name in common)
+        new_total = sum(float(current[name]) for name in common)
+        changes[label] = round((new_total / old_total - 1.0) * 100.0, 2) if old_total > 0 else None
+        coverage[label] = len(common)
+    return {"1h": changes["1h"], "4h": changes["4h"], "24h": changes["24h"], "coverage": coverage}
+
+
+def _refresh_multi_exchange_context(base: str) -> None
     try:
         futures = {exchange_id: _executor.submit(_venue_snapshot, exchange_id, base)
                    for exchange_id in _EXCHANGE_IDS}
@@ -264,17 +299,17 @@ def _refresh_multi_exchange_context(base: str) -> None:
                          for v in valid if v.get("open_interest_usd") is not None
                          and float(v["open_interest_usd"]) > 0]
         oi_venue_total = sum(value for _name, value in oi_venue_rows)
-        # Marketlight is already a cross-exchange aggregate. Prefer it as the
-        # canonical total; use the sum of direct CCXT venue snapshots only as fallback
-        # so Binance/Bybit events are not counted twice through overlapping sources.
+        now_ms = int(time.time() * 1000)
+        oi_changes = _oi_history_changes(base, oi_venue_rows, now_ms)
         marketlight_oi = (ml.get("open_interest_usd")
                          if ml.get("open_interest_usd") is not None
                          and float(ml.get("open_interest_usd") or 0) > 0 else None)
-        oi_total = marketlight_oi if marketlight_oi is not None else (oi_venue_total or None)
-        oi_sources = (["Marketlight aggregate"] if marketlight_oi is not None
-                      else [name for name, _value in oi_venue_rows])
+        # Sum direct official venue OI first; Marketlight is fallback only.
+        oi_total = oi_venue_total if oi_venue_total > 0 else marketlight_oi
+        oi_sources = ([name for name, _value in oi_venue_rows]
+                      if oi_venue_total > 0 else (["Marketlight fallback"] if marketlight_oi is not None else []))
         output = {
-            "source": "CCXT public exchange APIs + Marketlight (CC BY 4.0)",
+            "source": "Official public exchange APIs" + (" + Marketlight fallback" if marketlight_oi is not None else ""),
             "base": base, "updated_at": int(time.time() * 1000),
             "exchange_count": len(valid), "exchange_total": len(_EXCHANGE_IDS),
             "exchanges": venues, "timeframes": aggregated,
@@ -283,6 +318,12 @@ def _refresh_multi_exchange_context(base: str) -> None:
             "oi_venue_count": len(oi_venue_rows),
             "oi_venue_sources": [name for name, _value in oi_venue_rows],
             "oi_sources": oi_sources,
+            "oi_source_mode": "official_venues" if oi_venue_total > 0 else ("marketlight_fallback" if marketlight_oi is not None else "unavailable"),
+            "oi_change_1h_pct": oi_changes["1h"] if oi_changes["1h"] is not None else ml.get("oi_change_1h_pct"),
+            "oi_change_4h_pct": oi_changes["4h"] if oi_changes["4h"] is not None else ml.get("oi_change_4h_pct"),
+            "oi_change_24h_pct": oi_changes["24h"] if oi_changes["24h"] is not None else ml.get("oi_change_24h_pct"),
+            "oi_change_coverage": oi_changes["coverage"],
+            "oi_crosscheck_usd": marketlight_oi if oi_venue_total > 0 else None,
             "bid_usdt": round(bid, 2) if depth_total else None,
             "ask_usdt": round(ask, 2) if depth_total else None,
             "book_imbalance_pct": round((bid - ask) / depth_total * 100, 2) if depth_total else None,
@@ -322,6 +363,9 @@ def get_multi_exchange_context(symbol: str) -> Dict[str, Any]:
         "exchange_total": len(_EXCHANGE_IDS), "exchanges": [],
         "timeframes": {}, "open_interest_usd": None, "oi_venue_total_usd": None,
         "oi_venue_count": 0, "oi_venue_sources": [], "oi_sources": [],
+        "oi_source_mode": "warming_up", "oi_change_1h_pct": None,
+        "oi_change_4h_pct": None, "oi_change_24h_pct": None,
+        "oi_change_coverage": {}, "oi_crosscheck_usd": None,
         "bid_usdt": None, "ask_usdt": None,
         "book_imbalance_pct": None, "marketlight": {"status": "refreshing", "liquidations": {}},
         "refreshing": base in _refreshing,

@@ -1,8 +1,7 @@
-"""Free public liquidation streams from Binance USD-M and Bybit linear perps.
+"""Official public liquidation streams from Binance, Bybit and Gate.io.
 
-Both feeds are exchange-reported forced-liquidation events. They are sampled by
-the venues (not complete exchange ledgers), forward-only, and retained in memory
-for at most 24 hours. No API keys or trading permissions are used.
+Exchange-reported events are sampled by each venue (not complete liquidation
+ledgers), retained in memory for at most 24 hours, and need no API credentials.
 """
 from __future__ import annotations
 
@@ -18,12 +17,17 @@ import websocket
 _lock = threading.Lock()
 _orders: Dict[str, Dict[str, Any]] = {}
 _bybit_orders: Dict[str, Dict[str, Any]] = {}
+_gate_orders: Dict[str, Dict[str, Any]] = {}
+_gate_contract_multipliers: Dict[str, float] = {}
 _started_at = None
 _bybit_started_at = None
+_gate_started_at = None
 _connected = False
 _bybit_connected = False
+_gate_connected = False
 _thread_started = False
 _bybit_thread_started = False
+_gate_thread_started = False
 
 
 def _on_open(_ws):
@@ -103,6 +107,105 @@ def _record_bybit_event(event: Dict[str, Any], envelope_ts: int | None = None) -
         _prune_orders(_bybit_orders)
 
 
+def _refresh_gate_contract_multipliers() -> None:
+    """Load official Gate USDT contract multipliers for quote-notional conversion."""
+    try:
+        with httpx.Client(timeout=6.0, headers={"User-Agent": "DailySignal/1.0"}) as client:
+            response = client.get("https://api.gateio.ws/api/v4/futures/usdt/contracts")
+            response.raise_for_status()
+            rows = response.json() or []
+        multipliers = {}
+        for row in rows:
+            contract = str(row.get("name") or "").upper()
+            try:
+                multiplier = abs(float(row.get("quanto_multiplier") or 0))
+            except (TypeError, ValueError):
+                multiplier = 0
+            if contract and multiplier > 0:
+                multipliers[contract] = multiplier
+        with _lock:
+            _gate_contract_multipliers.clear()
+            _gate_contract_multipliers.update(multipliers)
+        print(f"[liquidation-feed:gate] loaded {len(multipliers)} USDT contract multipliers")
+    except Exception as exc:
+        print(f"[liquidation-feed:gate] contract multiplier discovery failed: {exc}")
+
+
+def _record_gate_event(event: Dict[str, Any], envelope_ts: int | None = None) -> None:
+    contract = str(event.get("contract") or "").upper()
+    if not contract.endswith("_USDT"):
+        return
+    try:
+        size, price = float(event.get("size") or 0), float(event.get("price") or 0)
+        event_ms = int(event.get("time_ms") or event.get("time") or envelope_ts or 0)
+    except (TypeError, ValueError):
+        return
+    if not size or price <= 0 or event_ms <= 0:
+        return
+    with _lock:
+        multiplier = _gate_contract_multipliers.get(contract)
+    if multiplier is None or multiplier <= 0:
+        return
+    row = {
+        "exchange": "Gate.io", "symbol": contract.replace("_", ""),
+        "liquidated_side": "SHORT" if size > 0 else "LONG",
+        "timestamp_ms": event_ms,
+        "notional_usdt": price * abs(size) * multiplier,
+    }
+    key = f"{contract}:{event_ms}:{size}:{price}"
+    with _lock:
+        _gate_orders[key] = row
+        _prune_orders(_gate_orders)
+
+
+def _gate_on_message(_ws, message):
+    try:
+        payload = json.loads(message)
+        if payload.get("channel") != "futures.public_liquidates" or payload.get("event") != "update":
+            return
+        envelope_ts = int(payload.get("time_ms") or 0)
+        for event in payload.get("result") or []:
+            if isinstance(event, dict):
+                _record_gate_event(event, envelope_ts)
+    except Exception as exc:
+        print(f"[liquidation-feed:gate] message parse failed: {exc}")
+
+
+def _gate_application_ping(ws):
+    while getattr(ws, "keep_running", False):
+        try:
+            ws.send(json.dumps({"time": int(time.time()), "channel": "futures.ping"}))
+        except Exception:
+            return
+        time.sleep(10)
+
+
+def _gate_on_open(ws):
+    global _gate_connected, _gate_started_at
+    with _lock:
+        _gate_connected = True
+        if _gate_started_at is None:
+            _gate_started_at = datetime.now(timezone.utc).isoformat()
+    ws.send(json.dumps({
+        "time": int(time.time()), "channel": "futures.public_liquidates",
+        "event": "subscribe", "payload": ["!all"],
+    }))
+    threading.Thread(target=_gate_application_ping, args=(ws,), daemon=True,
+                     name="gate-liquidation-ping").start()
+    threading.Thread(target=_refresh_gate_contract_multipliers, daemon=True,
+                     name="gate-contract-multipliers").start()
+
+
+def _gate_on_close(_ws, _status, _message):
+    global _gate_connected
+    with _lock:
+        _gate_connected = False
+
+
+def _gate_on_error(_ws, error):
+    print(f"[liquidation-feed:gate] websocket error: {error}")
+
+
 def _bybit_on_message(_ws, message):
     try:
         payload = json.loads(message)
@@ -159,7 +262,7 @@ def _bybit_on_error(_ws, error):
 
 
 def start_liquidation_feed():
-    global _thread_started, _bybit_thread_started
+    global _thread_started, _bybit_thread_started, _gate_thread_started
     with _lock:
         if not _thread_started:
             _thread_started = True
@@ -171,6 +274,11 @@ def start_liquidation_feed():
             start_bybit = True
         else:
             start_bybit = False
+        if not _gate_thread_started:
+            _gate_thread_started = True
+            start_gate = True
+        else:
+            start_gate = False
 
     if start_binance:
         def run_binance():
@@ -212,6 +320,26 @@ def start_liquidation_feed():
                 time.sleep(5)
         threading.Thread(target=run_bybit, name="bybit-liquidation-feed", daemon=True).start()
 
+    if start_gate:
+        def run_gate():
+            while True:
+                try:
+                    ws = websocket.WebSocketApp(
+                        "wss://fx-ws.gateio.ws/v4/ws/usdt",
+                        on_open=_gate_on_open,
+                        on_message=_gate_on_message,
+                        on_error=_gate_on_error,
+                        on_close=_gate_on_close,
+                    )
+                    ws.run_forever(ping_interval=20, ping_timeout=10)
+                except Exception as exc:
+                    print(f"[liquidation-feed:gate] reconnecting after error: {exc}")
+                with _lock:
+                    global _gate_connected
+                    _gate_connected = False
+                time.sleep(5)
+        threading.Thread(target=run_gate, name="gate-liquidation-feed", daemon=True).start()
+
 
 def get_liquidation_summary(symbol: str) -> Dict[str, Any]:
     clean = str(symbol or "").upper().replace("/", "").split(":")[0]
@@ -220,19 +348,22 @@ def get_liquidation_summary(symbol: str) -> Dict[str, Any]:
     with _lock:
         binance_rows = [dict(row) for row in _orders.values() if row["symbol"] == clean]
         bybit_rows = [dict(row) for row in _bybit_orders.values() if row["symbol"] == clean]
+        gate_rows = [dict(row) for row in _gate_orders.values() if row["symbol"] == clean]
         started = _started_at
         bybit_started = _bybit_started_at
+        gate_started = _gate_started_at
         binance_connected = _connected
         bybit_connected = _bybit_connected
+        gate_connected = _gate_connected
 
-    all_rows = binance_rows + bybit_rows
+    all_rows = binance_rows + bybit_rows + gate_rows
     result = {}
     for label, duration in windows.items():
         selected = [row for row in all_rows if now_ms - duration <= row["timestamp_ms"] <= now_ms]
         long_usdt = sum(row["notional_usdt"] for row in selected if row["liquidated_side"] == "LONG")
         short_usdt = sum(row["notional_usdt"] for row in selected if row["liquidated_side"] == "SHORT")
         by_exchange = {}
-        for exchange in ("Binance", "Bybit"):
+        for exchange in ("Binance", "Bybit", "Gate.io"):
             exchange_rows = [row for row in selected if row["exchange"] == exchange]
             by_exchange[exchange.lower()] = {
                 "long_usdt": round(sum(row["notional_usdt"] for row in exchange_rows if row["liquidated_side"] == "LONG"), 2),
@@ -252,14 +383,17 @@ def get_liquidation_summary(symbol: str) -> Dict[str, Any]:
         active_sources.append("Binance WS")
     if bybit_connected or bybit_started:
         active_sources.append("Bybit WS")
+    if gate_connected or gate_started:
+        active_sources.append("Gate.io WS")
     return {
         "timeframes": result,
         "source": " + ".join(active_sources) if active_sources else "Binance + Bybit public WebSocket",
         "sources": {
             "binance": {"connected": binance_connected, "collected_since": started, "events_24h": len(binance_rows)},
             "bybit": {"connected": bybit_connected, "collected_since": bybit_started, "events_24h": len(bybit_rows)},
+            "gate": {"connected": gate_connected, "collected_since": gate_started, "events_24h": len(gate_rows)},
         },
-        "connected": binance_connected or bybit_connected,
-        "collected_since": started or bybit_started,
+        "connected": binance_connected or bybit_connected or gate_connected,
+        "collected_since": started or bybit_started or gate_started,
         "historical": False,
     }

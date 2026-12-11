@@ -9,6 +9,7 @@ class MultiExchangeAggregationTests(unittest.TestCase):
     def setUp(self):
         data._cache.clear()
         data._marketlight_cache.clear()
+        data._oi_history.clear()
         data._refreshing.clear()
 
     def _wait_for_refresh(self, symbol):
@@ -45,6 +46,41 @@ class MultiExchangeAggregationTests(unittest.TestCase):
         self.assertEqual(result["timeframes"]["5m"]["total_volume_usdt"], 400.0)
         self.assertEqual(result["timeframes"]["5m"]["exchange_count"], 2)
         self.assertAlmostEqual(result["book_imbalance_pct"], 33.333, places=2)
+
+    def test_official_venue_oi_is_primary_and_marketlight_is_crosscheck(self):
+        def venue(exchange_id, base):
+            value = {"binanceusdm": 100.0, "bybit": 200.0}.get(exchange_id)
+            return {
+                "exchange": exchange_id, "status": "ok" if value is not None else "unavailable",
+                "timeframes": {}, "bid_usdt": None, "ask_usdt": None,
+                "open_interest_usd": value,
+            }
+
+        with patch.object(data, "_venue_snapshot", side_effect=venue), patch.object(
+            data, "_marketlight", return_value={
+                "status": "ok", "open_interest_usd": 999.0,
+                "oi_change_24h_pct": 8.0, "liquidations": {},
+            }
+        ):
+            result = self._wait_for_refresh("ETHUSDT")
+
+        self.assertEqual(result["open_interest_usd"], 300.0)
+        self.assertEqual(result["oi_venue_count"], 2)
+        self.assertEqual(result["oi_source_mode"], "official_venues")
+        self.assertEqual(set(result["oi_sources"]), {"binanceusdm", "bybit"})
+        self.assertEqual(result["oi_crosscheck_usd"], 999.0)
+        self.assertEqual(result["oi_change_24h_pct"], 8.0)
+
+    def test_oi_history_uses_only_common_venues_for_change(self):
+        data._oi_history["BTC"] = [{
+            "timestamp_ms": 1_000_000,
+            "venues": {"binance": 100.0, "bybit": 100.0},
+        }]
+        result = data._oi_history_changes(
+            "BTC", [("binance", 110.0), ("okx", 900.0)], 4_600_000
+        )
+        self.assertEqual(result["1h"], 10.0)
+        self.assertEqual(result["coverage"]["1h"], 1)
 
     def test_no_available_venue_keeps_missing_metrics_null(self):
         with patch.object(data, "_venue_snapshot", return_value={

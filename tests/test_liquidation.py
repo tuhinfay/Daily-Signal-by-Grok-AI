@@ -116,5 +116,28 @@ class LiquidationEstimateTests(unittest.TestCase):
                 liquidation_feed._bybit_orders.update(original_bybit)
 
 
+    def test_gate_public_liquidation_event_uses_contract_multiplier(self):
+        now_ms = int(time.time() * 1000)
+        with liquidation_feed._lock:
+            original_orders = dict(liquidation_feed._gate_orders)
+            original_multipliers = dict(liquidation_feed._gate_contract_multipliers)
+            liquidation_feed._gate_orders.clear()
+            liquidation_feed._gate_contract_multipliers["BTC_USDT"] = 0.001
+        try:
+            liquidation_feed._record_gate_event({
+                "contract": "BTC_USDT", "size": "-4", "price": "100",
+                "time_ms": now_ms - 250,
+            })
+            result = liquidation_feed.get_liquidation_summary("BTCUSDT")
+            self.assertEqual(result["timeframes"]["1h"]["long_usdt"], 0.4)
+            self.assertEqual(result["timeframes"]["1h"]["by_exchange"]["gate.io"]["orders"], 1)
+        finally:
+            with liquidation_feed._lock:
+                liquidation_feed._gate_orders.clear()
+                liquidation_feed._gate_orders.update(original_orders)
+                liquidation_feed._gate_contract_multipliers.clear()
+                liquidation_feed._gate_contract_multipliers.update(original_multipliers)
+
+
 if __name__ == "__main__":
     unittest.main()
