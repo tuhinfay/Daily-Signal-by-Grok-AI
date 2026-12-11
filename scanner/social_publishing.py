@@ -444,7 +444,7 @@ def _signal_template_context(payload: Dict[str, Any]) -> Dict[str, str]:
         momentum.append("ADX " + str(adx))
     momentum_text = " · ".join(momentum)
     if not summary:
-        summary = trend or ("Wait for the " + tf + " candle close; enter only if price confirms the " + side + " direction.)
+        summary = trend or ("Wait for the " + tf + " candle close; enter only if price confirms the " + side + " direction.")
     if not details:
         facts = [x for x in (reasons_text, trend, momentum_text) if x]
         details = " | ".join(facts) if facts else summary
