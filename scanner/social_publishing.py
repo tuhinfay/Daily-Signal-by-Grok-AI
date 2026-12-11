@@ -847,5 +847,3 @@ def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
         if str(event_type).lower() == "signal":
             queued_payload.setdefault("_social_event_created_at", datetime.now(timezone.utc).isoformat())
         _EVENT_QUEUE.put((str(event_type), queued_payload))
-
-[executed on device: DESKTOP-S2E9RQE (b3584446-f63c-49da-9e43-3854a6219636)]
