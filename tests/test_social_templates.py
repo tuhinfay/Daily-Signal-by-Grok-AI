@@ -42,7 +42,7 @@ def test_default_template_preserves_current_signal_layout():
     lines = text.splitlines()
     assert lines[0] == "SOLUSDT 🟢 LONG SIGNAL · SCALPING"
     assert lines[1] == "🎯 Entry: 150.25 (Follow 5M Candle)"
-    assert lines[2] == "🛡️ Stop Loss: 148.9"
+    assert lines[2] == "🛡️ SL: 148.9"
     assert lines[3].startswith("🥇 TP1:")
     assert lines[4].startswith("🥈 TP2:")
 
