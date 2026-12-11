@@ -307,13 +307,41 @@ BINANCE_TRADE_CARD_TEMPLATES = {
 
 @lru_cache(maxsize=2)
 def get_clean_binance_template_bytes(template_id: str) -> bytes:
-    """Return the already-cleaned share_assets JPG, cached once per process."""
+    """Return a cached base image with all baked-in sample trade fields removed."""
+    import io
+    from PIL import Image, ImageDraw, ImageFilter
+
     meta = BINANCE_TRADE_CARD_TEMPLATES.get(str(template_id or "binance_1"),
                                              BINANCE_TRADE_CARD_TEMPLATES["binance_1"])
     source = _ROOT / "share_assets" / meta["file"]
     if not source.is_file():
         raise RuntimeError(f"Binance share-card template is missing: {meta['file']}")
-    return source.read_bytes()
+
+    image = Image.open(source).convert("RGB")
+    # Both uploaded designs contain baked-in sample values in the same content
+    # zones. Soft-edged dark masks remove those samples without adding hard bars.
+    zones = [
+        (166, 205, 700, 260),   # timestamp
+        (48, 372, 670, 440),    # symbol / perpetual
+        (48, 446, 410, 505),    # side / leverage
+        (48, 552, 590, 660),    # PnL amount
+        (48, 674, 430, 748),    # PnL percentage
+        (48, 795, 430, 920),    # entry label + value
+        (475, 795, 900, 920),   # mark / average close label + value
+    ]
+    mask = Image.new("L", image.size, 0)
+    mask_draw = ImageDraw.Draw(mask)
+    for x1, y1, x2, y2 in zones:
+        mask_draw.rounded_rectangle((x1, y1, x2, y2), radius=12, fill=255)
+    # Feather only the edges. The center remains fully covered so old digits
+    # cannot show through underneath the new live values.
+    mask = mask.filter(ImageFilter.GaussianBlur(9))
+    black = Image.new("RGB", image.size, (0, 0, 0))
+    image = Image.composite(black, image, mask)
+
+    output = io.BytesIO()
+    image.save(output, format="PNG", optimize=True)
+    return output.getvalue()
 
 
 def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
@@ -429,26 +457,12 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
         put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 690, 70, green if pnl >= 0 else red, True, 820)
     elif pnl_mode == "both":
         put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 745, 48, green if pnl >= 0 else red, True, 420)
-    if template_id == "binance_1":
-        # The approved Classic default has a plain black price footer. Replace
-        # only those two compact panels; leave the other seven original designs
-        # untouched until each is individually aligned and reviewed.
-        panel_y, panel_h = 790 * 2, 135 * 2
-        for panel_x, panel_w, sample_x in ((50 * 2, 310 * 2, 50 * 2),
-                                           (480 * 2, 390 * 2, 480 * 2)):
-            strip = image.crop((sample_x, panel_y, sample_x + 8, panel_y + panel_h))
-            image.paste(strip.resize((panel_w, panel_h), resampling.BICUBIC),
-                        (panel_x, panel_y))
-        draw = ImageDraw.Draw(image)
-        put("Entry Price", 60, 835, 32, "#8b8b8b", False, 380)
-        put("Average Close Price" if closed else "Mark Price",
-            490, 835, 32, "#8b8b8b", False, 380)
-        put(price(entry), 60, 895, 38, "#ffffff", False, 380)
-        put(price(exit_price), 490, 895, 38, "#ffffff", False, 380)
-    else:
-        # Preserve the existing artwork/positions for the remaining designs.
-        put_centered(price(entry), 145, 900, 38, "#ffffff", False, 390)
-        put_centered(price(exit_price), 650, 900, 38, "#ffffff", False, 390)
+    # Both approved designs use the same dynamic price labels and values.
+    put("Entry Price", 60, 835, 32, "#8b8b8b", False, 380)
+    put("Average Close Price" if closed else "Mark Price",
+        490, 835, 32, "#8b8b8b", False, 380)
+    put(price(entry), 60, 895, 38, "#ffffff", False, 380)
+    put(price(exit_price), 490, 895, 38, "#ffffff", False, 380)
 
 
     output = io.BytesIO()
