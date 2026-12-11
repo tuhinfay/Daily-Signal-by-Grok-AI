@@ -118,7 +118,8 @@ def test_eight_uploaded_binance_share_designs_exist_and_render():
         "closed_at": "2026-12-11T10:25:51+06:00",
     }
     assert len(BINANCE_TRADE_CARD_TEMPLATES) == 8
-    for template_id, filename in BINANCE_TRADE_CARD_TEMPLATES.items():
+    for template_id, template_meta in BINANCE_TRADE_CARD_TEMPLATES.items():
+        filename = template_meta["file"]
         assert (_ROOT / "share_assets" / filename).is_file(), filename
         image = render_binance_trade_card({**payload, "share_template_id": template_id})
         assert image.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
