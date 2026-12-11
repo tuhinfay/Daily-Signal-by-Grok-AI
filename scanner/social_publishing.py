@@ -369,6 +369,17 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
                 f = font(size * 2, bold)
         draw.text((x * 2, y * 2), text_value, font=f, fill=color, anchor="ls")
 
+    def put_centered(value: Any, center_x: int, y: int, size: int, color: str,
+                     bold: bool = False, max_width: int = 0):
+        text_value = str(value)
+        f = font(size * 2, bold)
+        if max_width:
+            limit = max_width * 2
+            while size > 14 and draw.textbbox((0, 0), text_value, font=f)[2] > limit:
+                size -= 2
+                f = font(size * 2, bold)
+        draw.text((center_x * 2, y * 2), text_value, font=f, fill=color, anchor="ms")
+
     closed = str(payload.get("status") or "").upper() == "CLOSED"
     if closed:
         if payload.get("realized_pnl") is None:
@@ -420,10 +431,15 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
         put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 690, 70, green if pnl >= 0 else red, True, 820)
     elif pnl_mode == "both":
         put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 745, 48, green if pnl >= 0 else red, True, 420)
-    put("Entry Price", 60, 845, 27, "#999999")
-    put("Average Close Price" if closed else "Mark Price", 490, 845, 27, "#999999", False, 390)
-    put(price(entry), 60, 900, 38, "#ffffff", False, 380)
-    put(price(exit_price), 490, 900, 38, "#ffffff", False, 390)
+    # Keep both price columns on a shared center line so labels and values
+    # remain visually balanced even when the right-hand label is longer.
+    left_center, right_center = 255, 685
+    column_width = 390
+    put_centered("Entry Price", left_center, 845, 27, "#999999", False, column_width)
+    put_centered("Average Close Price" if closed else "Mark Price",
+                 right_center, 845, 27, "#999999", False, column_width)
+    put_centered(price(entry), left_center, 900, 38, "#ffffff", False, column_width)
+    put_centered(price(exit_price), right_center, 900, 38, "#ffffff", False, column_width)
 
     output = io.BytesIO()
     image.save(output, format="PNG", optimize=True)
