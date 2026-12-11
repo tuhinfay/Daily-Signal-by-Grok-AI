@@ -300,14 +300,14 @@ def publish_text(platform: str, text: str) -> Dict[str, Any]:
 
 
 BINANCE_TRADE_CARD_TEMPLATES = {
-    "binance_1": "IMG_20261211_102452.jpg",
-    "binance_2": "IMG_20261211_102511.jpg",
-    "binance_3": "IMG_20261211_102518.jpg",
-    "binance_4": "IMG_20261211_102524.jpg",
-    "binance_5": "IMG_20261211_102530.jpg",
-    "binance_6": "IMG_20261211_102536.jpg",
-    "binance_7": "IMG_20261211_102545.jpg",
-    "binance_8": "IMG_20261211_102554.jpg",
+    "binance_1": {"file": "IMG_20261211_102452.jpg", "pnl": "both"},
+    "binance_2": {"file": "IMG_20261211_102511.jpg", "pnl": "amount"},
+    "binance_3": {"file": "IMG_20261211_102518.jpg", "pnl": "amount"},
+    "binance_4": {"file": "IMG_20261211_102524.jpg", "pnl": "percent"},
+    "binance_5": {"file": "IMG_20261211_102530.jpg", "pnl": "percent"},
+    "binance_6": {"file": "IMG_20261211_102536.jpg", "pnl": "both"},
+    "binance_7": {"file": "IMG_20261211_102545.jpg", "pnl": "percent"},
+    "binance_8": {"file": "IMG_20261211_102554.jpg", "pnl": "both"},
 }
 
 
@@ -317,7 +317,9 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
     import io
 
     template_id = str(payload.get("share_template_id") or "binance_1")
-    filename = BINANCE_TRADE_CARD_TEMPLATES.get(template_id, BINANCE_TRADE_CARD_TEMPLATES["binance_1"])
+    template_meta = BINANCE_TRADE_CARD_TEMPLATES.get(template_id, BINANCE_TRADE_CARD_TEMPLATES["binance_1"])
+    filename = template_meta["file"]
+    pnl_mode = template_meta["pnl"]
     template = _ROOT / "share_assets" / filename
     if not template.is_file():
         raise RuntimeError(f"Binance share-card template is missing: {filename}")
@@ -420,8 +422,12 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
     put("Long" if side == "LONG" else "Short", 60, 520, 34, green if side == "LONG" else red)
     put("|", 164, 520, 34, "#555555")
     put((f"{leverage:g}x" if leverage else "—"), 190, 520, 34, "#dddddd")
-    put(("+" if pnl >= 0 else "-") + f"{abs(pnl):,.2f} {quote}", 60, 655, 72, green if pnl >= 0 else red, True, 820)
-    put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 745, 48, green if pnl >= 0 else red, True, 420)
+    if pnl_mode in {"amount", "both"}:
+        put(("+" if pnl >= 0 else "-") + f"{abs(pnl):,.2f} {quote}", 60, 655, 72, green if pnl >= 0 else red, True, 820)
+    if pnl_mode == "percent":
+        put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 690, 70, green if pnl >= 0 else red, True, 820)
+    elif pnl_mode == "both":
+        put(("+" if pct >= 0 else "") + f"{pct:.2f}%", 60, 745, 48, green if pnl >= 0 else red, True, 420)
     put("Entry Price", 60, 845, 27, "#999999")
     put("Average Close Price" if closed else "Mark Price", 490, 845, 27, "#999999", False, 390)
     put(price(entry), 60, 900, 38, "#ffffff", False, 380)
