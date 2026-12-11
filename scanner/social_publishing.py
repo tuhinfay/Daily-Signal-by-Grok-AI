@@ -432,11 +432,11 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
     pct = pnl / margin * 100 if margin > 0 else 0
     green, red = "#27c997", "#f6465d"
     side = str(payload.get("side") or "LONG").upper()
-    stamp_value = payload.get("closed_at") if closed else (payload.get("opened_at") or payload.get("created_at"))
-    try:
-        stamp = datetime.fromisoformat(str(stamp_value).replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M:%S")
-    except Exception:
-        stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    # Binance share cards are snapshots: stamp the exact render/share moment,
+    # not the trade's open/close event time. Always use Bangladesh local time.
+    stamp = datetime.now(timezone.utc).astimezone(
+        __import__("zoneinfo").ZoneInfo("Asia/Dhaka")
+    ).strftime("%Y-%m-%d %H:%M:%S")
 
     raw_symbol = str(payload.get("symbol") or "—")
     symbol = raw_symbol.replace("/", "").replace(":USDT", "").replace(":USDC", "").replace(":", "")
