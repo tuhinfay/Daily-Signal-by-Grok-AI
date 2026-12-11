@@ -5700,14 +5700,8 @@ function tradeIndicatorHTML(t){
  const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':'var(--gd)'):'var(--mut)';
  const rsiColor=Number.isFinite(rsi)?((rsi>=70||rsi<=30)?'var(--rd)':((rsi>=45&&rsi<=55)?'var(--gd)':'var(--gn)')):'var(--mut)';
  const entryTf=t.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h'}[String(t.trade_style||'day').toLowerCase()]||'15m');
- const indicatorAge=Date.now()-new Date(t.indicator_updated_at||0).getTime();
- const indicatorSource=String(t.indicator_source||'').toUpperCase();
- const liveBadge=!t.closed_indicator_snapshot&&String(t.indicator_exchange||'BINANCE_FUTURES').toUpperCase()==='BINANCE_FUTURES'?
-  (indicatorSource==='WEBSOCKET'&&Number.isFinite(indicatorAge)&&indicatorAge>=0&&indicatorAge<30000?' <span class="tag" title="Live Binance Futures WebSocket data">BINANCE LIVE</span>':
-   indicatorSource==='WEBSOCKET'?' <span class="tag" title="Binance Futures WebSocket has not refreshed recently">BINANCE STALE</span>':
-   indicatorSource==='REST_CANDLE_CLOSE'?' <span class="tag" title="Binance Futures completed-candle fallback">BINANCE CLOSE</span>':''):'';
 
- const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'—')+'</b> · -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'—')+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> · ATR(14) <b>'+(Number.isFinite(atr)?fmt(atr):'—')+'</b>'+liveBadge+'</div>';
+ const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'—')+'</b> · -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'—')+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> · ATR(14) <b>'+(Number.isFinite(atr)?fmt(atr):'—')+'</b>'+'</div>';
  return summary+timeframeHTML({timeframe_trends:trends,bias_1d:snap.bias_1d||t.bias_1d,bias_4h:snap.bias_4h||t.bias_4h,entry_timeframe:entryTf});
 }
 
