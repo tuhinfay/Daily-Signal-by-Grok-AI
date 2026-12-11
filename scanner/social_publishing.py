@@ -537,7 +537,7 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
         "classic": [
             f'{ctx["symbol"]} {d} SIGNAL · {ctx["style"]}',
             f'🎯 Entry: {ctx["entry"]} (Follow {tf} Candle)',
-            f'🛡️ Stop Loss: {ctx["sl"]}', f'🥇 TP1: {ctx["tp1"]}', f'🥈 TP2: {ctx["tp2"]}',
+            f'🛡️ SL: {ctx["sl"]}', f'🥇 TP1: {ctx["tp1"]}', f'🥈 TP2: {ctx["tp2"]}',
             f'⚖️ Risk/Reward: {ctx["rr"]}',
         ],
         "hook_market": [
@@ -552,7 +552,7 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
         "minimal_clean": [
             f'{ctx["symbol"]} | {ctx["side"]} | {ctx["style"]}',
             f'Entry: {ctx["entry"]} · {tf} candle',
-            f'Stop: {ctx["sl"]}',
+            f'SL: {ctx["sl"]}',
             f'TP1: {ctx["tp1"]} · TP2: {ctx["tp2"]}',
             f'Risk/Reward: {ctx["rr"]}',
         ],
@@ -560,7 +560,7 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
             f'{ctx["symbol"]} {d} · {ctx["style"]}',
             f'Why this setup: {ctx["summary"]}',
             f'Entry: {ctx["entry"]} (confirm {tf} candle)',
-            f'Stop Loss: {ctx["sl"]}',
+            f'SL: {ctx["sl"]}',
             f'Targets: TP1 {ctx["tp1"]} · TP2 {ctx["tp2"]}',
             f'Risk/Reward: {ctx["rr"]}',
         ],
@@ -790,7 +790,7 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                 result_label = "PROFIT" if pnl > 0 else "LOSS" if pnl < 0 else "BREAKEVEN"
                 text = (f"{symbol} · {side} TRADE CLOSED\n"
                         f"{result_label} RESULT · {pnl:+.2f} USDT\n"
-                        f"Entry: {payload.get('entry', '—')} · Average Exit: {exit_price}\n"
+                        f"Entry: {payload.get('entry', '—')} · Average Close Price: {exit_price}\n"
                         f"Trade outcome recorded from the closed position. Manage risk; past results do not guarantee future performance.")
             else:
                 pnl = float(payload.get("unrealized_pnl") or 0)
