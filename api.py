@@ -1595,9 +1595,62 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             position["indicator_updated_at"] = stamp
         db.save_trade(position)
 
+    # Signal cards need candle-close fallback even when no trade is open.
+    for signal in list(_cache.get("signals") or []):
+        if _market_symbol_key(signal.get("symbol")) != key:
+            continue
+        style = str(signal.get("trade_style") or signal.get("style") or
+                    ((signal.get("styles") or ["day"])[0])).lower()
+        adx_tf = "1h" if style == "scalp" else "4h"
+        rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
+        entry_tf = str(signal.get("entry_timeframe") or
+                       {"scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"}.get(style, "15m")).lower()
+        rest_updated = False
+
+        def _signal_rest_new(tf):
+            frame = frames.get(tf)
+            if frame is None or len(frame) < 52:
+                return False
+            try:
+                candle_at = frame.index[-1]
+                cache_key = (key, tf, "signal", style)
+                ws_key = (key, tf)
+                binance_fresh = (time_mod.monotonic() - _trade_indicator_binance_last_at.get(ws_key, 0.0)) < 15.0
+                if binance_fresh or _trade_indicator_rest_candle_at.get(cache_key) == candle_at:
+                    return False
+                _trade_indicator_rest_candle_at[cache_key] = candle_at
+                return True
+            except (TypeError, ValueError, IndexError):
+                return False
+
+        if _signal_rest_new(adx_tf):
+            frame = frames.get(adx_tf)
+            for field, column in (("adx", "adx"), ("di_plus", "di_plus"), ("di_minus", "di_minus")):
+                value = _indicator_value(frame, column)
+                if value is not None:
+                    signal[field] = value
+            signal["adx_direction"] = _direction(frame, "adx")
+            rest_updated = True
+        if _signal_rest_new(rsi_tf):
+            frame = frames.get(rsi_tf)
+            value = _indicator_value(frame, "rsi")
+            if value is not None:
+                signal["rsi"] = value
+            signal["rsi_direction"] = _direction(frame, "rsi")
+            rest_updated = True
+        if _signal_rest_new(entry_tf):
+            value = _indicator_value(frames.get(entry_tf), "atr")
+            if value is not None:
+                signal["atr"] = value
+            rest_updated = True
+        if rest_updated:
+            signal["indicator_source"] = "REST_CANDLE_CLOSE"
+            signal["indicator_exchange"] = "BINANCE_FUTURES"
+            signal["indicator_updated_at"] = stamp
+
 
 def trade_indicator_loop():
-    """Refresh all open-position indicators independently of scanner signal rotation."""
+    """Warm and refresh indicator history for active signals and open trades."""
     client = None
     cursor = 0
     while _monitor_running:
@@ -1607,13 +1660,16 @@ def trade_indicator_loop():
                 if position.get("status") == "OPEN" and position.get("symbol"):
                     key = _market_symbol_key(position["symbol"])
                     grouped.setdefault(key, []).append(position)
-            symbols = sorted(grouped)
+            symbols = _active_trade_indicator_symbols()
             if symbols:
                 if client is None:
                     client = BinanceClient(futures=True)
-                symbol = symbols[cursor % len(symbols)]
-                cursor += 1
-                _refresh_open_trade_indicators(client, symbol, grouped[symbol])
+                batch = [symbols[(cursor + offset) % len(symbols)] for offset in range(min(5, len(symbols)))]
+                cursor = (cursor + len(batch)) % len(symbols)
+                for symbol in batch:
+                    _refresh_open_trade_indicators(client, symbol, grouped.get(symbol, []))
+                    if client.rate_limited:
+                        break
             time_mod.sleep(6)
         except Exception as exc:
             print(f"[trade-indicators] background refresh failed: {exc}")
@@ -1718,7 +1774,8 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
                 if value is not None:
                     position["signal_atr"] = round(value, 8)
             if indicator_updated:
-                _trade_indicator_ws_last_at[(key, timeframe)] = time_mod.monotonic()
+                if source == "BINANCE":
+                    _trade_indicator_ws_last_at[(key, timeframe)] = time_mod.monotonic()
                 position["indicator_source"] = "WEBSOCKET" if source == "BINANCE" else "WEBSOCKET_BACKUP"
                 position["indicator_exchange"] = "BINANCE_FUTURES" if source == "BINANCE" else "BYBIT_LINEAR"
                 position["indicator_live_timeframe"] = timeframe
@@ -2854,6 +2911,10 @@ def run_scan(top_n: int = 12):
     if not _scan_lock.acquire(blocking=False):
         return
     _cache["scanning"] = True
+    scan_started_monotonic = time_mod.monotonic()
+    _cache["scan_started_at"] = time_mod.time()
+    samples = _scan_duration_samples[-5:]
+    _cache["scan_estimate_seconds"] = round(sum(samples) / len(samples), 1) if samples else None
     _cache["error"] = None
     try:
         client = BinanceClient(futures=True)
@@ -2902,6 +2963,10 @@ def run_scan(top_n: int = 12):
                 _cache["error"] = "Binance Futures rate limit active; remaining pairs paused and will retry after cooldown."
                 _pause_scans_for_rate_limit(client)
                 break
+            if data:
+                _trade_indicator_frames[_market_symbol_key(symbol)] = {
+                    tf: frame.copy() for tf, frame in data.items()
+                }
             if len(data) < 4:
                 continue
             try:
@@ -3159,6 +3224,12 @@ def run_scan(top_n: int = 12):
         _cache["error"] = str(e)
         traceback.print_exc()
     finally:
+        elapsed = max(0.0, time_mod.monotonic() - scan_started_monotonic)
+        _cache["scan_last_duration_seconds"] = round(elapsed, 1)
+        _scan_duration_samples.append(elapsed)
+        del _scan_duration_samples[:-5]
+        _cache["scan_estimate_seconds"] = round(sum(_scan_duration_samples) / len(_scan_duration_samples), 1)
+        _cache["scan_started_at"] = None
         _cache["scanning"] = False
         _scan_lock.release()
 
