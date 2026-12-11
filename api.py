@@ -1722,7 +1722,11 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
                 value = _finite_value(row, "di_minus")
                 if value is not None:
                     public_signal["di_minus"] = round(value, 1)
-                public_signal["adx_direction"] = position.get("signal_adx_direction", "FLAT") if position.get("status") == "OPEN" else "FLAT"
+                current_adx = _finite_value(row, "adx")
+                previous_adx = _finite_value(previous, "adx")
+                if current_adx is not None and previous_adx is not None:
+                    delta = current_adx - previous_adx
+                    public_signal["adx_direction"] = "UP" if delta > 0.10 else "DOWN" if delta < -0.10 else "FLAT"
             if timeframe == rsi_tf:
                 value = _finite_value(row, "rsi")
                 if value is not None:
