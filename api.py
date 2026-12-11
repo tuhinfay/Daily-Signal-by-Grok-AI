@@ -29,14 +29,27 @@ import config
 
 app = FastAPI(title="Daily Signal by Tuhinfay", version="4.0.0")
 
+BINANCE_SHARE_CARD_ASSETS = {
+    'binance_1': 'IMG_20261211_102452.jpg',
+    'binance_2': 'IMG_20261211_102511.jpg',
+    'binance_3': 'IMG_20261211_102518.jpg',
+    'binance_4': 'IMG_20261211_102524.jpg',
+    'binance_5': 'IMG_20261211_102530.jpg',
+    'binance_6': 'IMG_20261211_102536.jpg',
+    'binance_7': 'IMG_20261211_102545.jpg',
+    'binance_8': 'IMG_20261211_102554.jpg',
+}
+
 @app.get('/share_assets/{filename}')
 async def share_asset(filename: str):
-    if filename not in {'binance_template.webp', 'bybit_template.webp'}:
+    allowed = set(BINANCE_SHARE_CARD_ASSETS.values()) | {'binance_template.webp', 'bybit_template.webp'}
+    if filename not in allowed:
         return JSONResponse({'error': 'Not found'}, status_code=404)
     path = os.path.join(os.path.dirname(__file__), 'share_assets', filename)
     if not os.path.isfile(path):
         return JSONResponse({'error': 'Not found'}, status_code=404)
-    return FileResponse(path, media_type='image/webp', headers={'Cache-Control': 'public, max-age=86400'})
+    media_type = 'image/jpeg' if filename.lower().endswith(('.jpg', '.jpeg')) else 'image/webp'
+    return FileResponse(path, media_type=media_type, headers={'Cache-Control': 'public, max-age=86400'})
 
 # Conservative price-move buffer for a post-TP1 stop; actual costs vary by venue and account tier.
 TP1_PROFIT_LOCK_BUFFER_PCT = 0.25
@@ -5458,7 +5471,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 </section>
 
 <div id="toast"></div>
-<div class="share-bg" id="shareBg" onclick="if(event.target===this)closeShare()"><div class="share-modal"><h3>Share Trade</h3><label class="hint" for="shareTemplate">Share card design</label><select id="shareTemplate" onchange="changeShareTemplate()"><option value="daily">Daily Signal</option><option value="binance">Binance Futures</option><option value="bybit">Bybit</option></select><div class="share-preview"><canvas id="shareCanvas" width="900" height="1080"></canvas></div><div class="actions"><button class="btn dim" onclick="closeShare()">Close</button><button class="btn good" onclick="saveShareCard()">Save Image</button></div><p class="hint">Save the trade card image to your device.</p></div></div>
+<div class="share-bg" id="shareBg" onclick="if(event.target===this)closeShare()"><div class="share-modal"><h3>Share Trade</h3><label class="hint" for="shareTemplate">Share card design</label><select id="shareTemplate" onchange="changeShareTemplate()"><option value="daily">Daily Signal</option><option value="binance">Binance Futures</option><option value="bybit">Bybit</option></select><div id="binanceDesignPicker" style="display:none"><label class="hint" for="shareBinanceDesign">Binance design · 8 original templates</label><select id="shareBinanceDesign" onchange="changeShareTemplate()"><option value="binance_1">01 · Default — Binance Classic</option><option value="binance_2">02 · Captain Background · PNL Amount</option><option value="binance_3">03 · Emoji Background · PNL Amount</option><option value="binance_4">04 · Binance Classic · PNL Percentage</option><option value="binance_5">05 · Emoji Background · PNL Percentage</option><option value="binance_6">06 · Emoji Background · Amount + Percentage</option><option value="binance_7">07 · Captain Background · PNL Percentage</option><option value="binance_8">08 · Captain Background · Amount + Percentage</option></select></div><div class="share-preview"><canvas id="shareCanvas" width="900" height="1080"></canvas></div><div class="actions"><button class="btn dim" onclick="closeShare()">Close</button><button class="btn good" onclick="saveShareCard()">Save Image</button></div><p class="hint">Save the trade card image to your device.</p></div></div>
 <div class="modal-bg" id="modalBg">
   <div class="modal">
     <h3 id="mTitle">Open Trade</h3>
@@ -6277,15 +6290,32 @@ function addDcaTrade(id){
   m_order_type.value='MARKET';toggleOrderType();syncSizeMode();
   updateOrderPreview();
 }
-function shareTrade(id){const t=window._tradeCache&&window._tradeCache[String(id)];if(!t){toast('Trade details unavailable');return;}window._sharingTrade=t;shareTemplate.value='binance';shareBg.style.display='flex';drawShareCard(t);}
-function changeShareTemplate(){localStorage.setItem('dailySignalShareTemplate',shareTemplate.value);if(window._sharingTrade)drawShareCard(window._sharingTrade);}
+const BINANCE_SHARE_DESIGNS={
+ binance_1:'IMG_20261211_102452.jpg',
+ binance_2:'IMG_20261211_102511.jpg',
+ binance_3:'IMG_20261211_102518.jpg',
+ binance_4:'IMG_20261211_102524.jpg',
+ binance_5:'IMG_20261211_102530.jpg',
+ binance_6:'IMG_20261211_102536.jpg',
+ binance_7:'IMG_20261211_102545.jpg',
+ binance_8:'IMG_20261211_102554.jpg'
+};
+function selectedBinanceDesign(){const id=localStorage.getItem('dailySignalBinanceDesign')||'binance_1';return BINANCE_SHARE_DESIGNS[id]?id:'binance_1';}
+function shareTrade(id){const t=window._tradeCache&&window._tradeCache[String(id)];if(!t){toast('Trade details unavailable');return;}window._sharingTrade=t;shareTemplate.value='binance';shareBinanceDesign.value=selectedBinanceDesign();shareBg.style.display='flex';changeShareTemplate();}
+function changeShareTemplate(){
+ localStorage.setItem('dailySignalShareTemplate',shareTemplate.value);
+ const picker=document.getElementById('binanceDesignPicker');
+ if(picker)picker.style.display=shareTemplate.value==='binance'?'block':'none';
+ if(shareTemplate.value==='binance'){const id=BINANCE_SHARE_DESIGNS[shareBinanceDesign.value]?shareBinanceDesign.value:'binance_1';shareBinanceDesign.value=id;localStorage.setItem('dailySignalBinanceDesign',id);}
+ if(window._sharingTrade)drawShareCard(window._sharingTrade);
+}
 function closeShare(){shareBg.style.display='none';}
 function drawShareCard(t){
  if(shareTemplate.value==='binance'){drawBinanceShareCard(t);return;}
  if(shareTemplate.value==='bybit'){drawBybitShareCard(t);return;}
  const c=shareCanvas,ctx=c.getContext('2d');c.width=1800;c.height=2400;ctx.scale(2,2);const w=900,h=1200;
  const closed=t.status==='CLOSED',pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0));
- const exit=closed?(Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);
+ const exit=closed?(Number(t.average_close_price)||Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);
  const positive=pnl>=0,green='#21d6a0',red='#ff5d70',gold='#d7b56d',lev=Number(t.leverage)||1;
  const qty=Number(t.qty)||0,notional=Number(t.notional)||(Number(t.entry)||0)*qty,margin=Number(t.margin)||(notional/lev),pnlPct=margin>0?pnl/margin*100:0;
  const bg=ctx.createLinearGradient(0,0,w,h);bg.addColorStop(0,'#101a2b');bg.addColorStop(.52,'#0a1220');bg.addColorStop(1,'#070b13');ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
@@ -6308,9 +6338,9 @@ function drawShareCard(t){
  txt((t.hit||(closed?'CLOSED':'RUNNING'))+' · '+(t.margin_mode||'CROSS'),90,827,16,'#c5d0df','700');
  const stamp=t.created_at?shareCardTimestamp(t.created_at):'—';txt('Opened '+stamp+(closed&&t.closed_at?' · Closed '+shareCardTimestamp(t.closed_at):''),90,854,14,'#8799b2','500');
  rr(64,888,772,250,20,'#111d2d','#33445a');txt('JOIN OUR EXCHANGE COMMUNITY',450,922,16,'#f2f5fa','700','center');
- const bybitQr='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAIAAAC2BqGFAAAEEUlEQVR42u2dUW/jMAyD28P9/7/cexgwDIVLkFR6i5vPb21TL9UoipJl5/54PG6M948/mABDY2gGhsbQGJqBoTE0A0OfdfzVH9/v93TGr1Tz+4tPL3+++f3+U3a6vFjfyXIGPa15/+kPB9HnRrTzv9J4caDxCu9LeE7QKnzuHb8dRBMML04d2keWzqU9PQpEjqfPi716fv+Hg+itEF0DZKL2ltc4kVP/lYmEhaMJhlDHm+Z98uhX5PD1Uvvyq6lSWf1/KAJEb4XoQkVpeefouQjgx0bgA+UjiD4Togt2M+XdEp66uOGUPopax6tbOorZQTTB8LPG/U0tYWYRcskDUSASXzHXCnSwBdGfhWiNOAEcHbscFWVWKsT9a3mn/WbpkaZeBNEEQ6gjimw+22h+cKSr9vRIXB/Fh1DHhrUOR0tFasyJKtpFli+LezDFX+3oIJpgeCnq8LWnjgxODIzcX5OPU1l99RVnlb3IHkH0ORBd1xk6cSai66RcqZ3Md6BJVQREEwwJhksfLxpcbnK5Wnt60T460drzCUH0KTNDX2CZAPEX6PQMTq2jC6eO18LRBMPrjWaFJfpKJL1rSbvkIrOhQF/s8xWIvkZm+ATSAgtzAadj49f7UXEGjv5QeecnLHpzXITHeUtu1ExStJyBaOQd1OHrpKj/atKONVklWM7gNJfO28ZA9DkSliWinVA2l2VRS1iEuHrruVmxAdEEQ6ijKD5EvuzXUuZ7tc1Cqx/SIwIB0bvVOsxUyil9TLo+RPWu2+9W7ygA0QRDMkO9LdCRz+YuPl9HF0c4TdYMfTuA6K0yQxEoovKFo7QmZcxI7UUNmN2VIJpgeM3MMKoBOXvYozpUtIbt536TNRQ2C20u7zR8Jqmgk4jqRcLlGvbTNcWxnfNUEETvI+9Snd+xW9Q4Gwm7Sf5SlF9ANPLustRRaJ2oDjAPyA45mGzjT0VmuKG88+sMZttrUZoo2r30DAee5OJ7LYgmGF6KOvyDJKNTk953HmtxfJJDL/PGMBB9pmDonKujs6bD8ejsGehW14YJLYgmGEIdEQ84HS1Rmjc5D9BZa4/oUf98ikr7IFpHP6d3OHKRoldRtHtFT8OaPOsLjiYYQh2OvzvnaHUbI4QXR8dUFPLfyRsnKQKIPlNmWFQbuk+djbTz3DLailvsyAPRBEOoo87uIk8szhuMyMdJJid7eMkMd0N0lLlp+NRLcGZ3s3NNcRiR1qwEw20RPcT+LVlGihr0nR0u5jnGRcICopF3UMevjKhbxX+OZNTi77S/dtEVRJ8Y0f66b9RRGD2vY6kXJ88kiQ7qo9ZBMGT41DF55uzSyxzHjx4Cq8+PrlPBgjNB9C+Pdz0KlQGiMTSGZmBoDM3A0BgaQzMw9C7jH237qCalKPU7AAAAAElFTkSuQmCC',binanceQr='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcCAIAAAAF2lUaAAADXklEQVR42u3dwQ6jMAyE4WW17//K3WsvSFj2BEK//1hRoBnZUyfBHJ/P5w/exV9DQFQQFUQFUUFUooKoICqICqL+Ov+uHHQcx/iFz+acO9e6Mo99dv7q/XSulRg3kSr9gqjYw1OrOb3qMR3fql73+5xT93N2/vS4iVTpF0TF3p5azfVVLznzvERdeOVa359P1Z2JcROp0i+Iir09NcGUb1Xr0SvHJ2pokQqiEhU8dZL0fOwVH63eW3q+WqSCqETFb3nqSv/oXKtTsyZ+b3rcRKr0C6JiD09N7GXt7CG64n9Xzp/4PD1uIlX6BVGxn6c+YT6zusaZOL46PneNm0iVfkFUPNdTq2uQnfNcWaesrmueHT/lhZ09TYn9UCJV+gVR8VxP7XhJ1RsS66adZ2Om9jp1xk2kgqhExfs9tVOTfR9zZQ42/Xzq1O+qfndq/lmkSr8gKm7nWNljr+MfVd9dec+J63a8X6RKvyAqnlunTu1x7XjSVH+GqbXhld+t3rNIlX5BVDy3Tu3k/U5/wU5/3WrNnX4GZmo+gKdKvyAq3umpiXe8pD2v4+udWjkxHyBSpV8QFY9i7F1vU+uOiZ77K/stTI1Jx19FqvQLouK5njpVI1Y9b6rerV7rrl4NU9cVqdIviIq969SVdVu1Bq0+qzpV+071uBCpICpR8f46dcpHr3jMVO/AznkS+5ZFKohKVPyWp1b9ZmoOdmp9NL33uPpfRB8lEBVEfSXH1D7YqpdM7XGd6ruUrh1XvudcpEq/ICr2rlMTvXw773RL++hKjxSpICpR8Vuemu7Jl9jL06mhp/YcJdZfRar0C6JiP09N+MrU2mdiTrjz7vTOuIlUEJWo2IJWD/1Ev730muvKPUor/5eIVOkXRMUedWq6X3zHR9N9BKt+3PmfoU4FUYmK93tqeq00XadO1YjlSYCb3oEjUqVfEBXP9dSpmvVpe2XT9zM1N67fL4hKVLzTU3fxyJU17tkeq6lzqlNBVKLi/Z56V+04VS8m+iVN9Y1Sp4KoRAVPvdN3O+uy1edQO55Xra1FKohKVLzfU1fO607Vc9V+TJ0at/NfwXtpQFSi4v2empibTXhYZ2013a84XfuKVOkXRMUtHHf1pIVIBVGJCqKCqCAqiAqiEhVEBVER4z9+nLlnh7jOBAAAAABJRU5ErkJggg==';
+ const bybitQr='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAIAAAC2BqGFAAAEEUlEQVR42u2dUW/jMAyD28P9/7/cexgwDIVLkFR6i5vPb21TL9UoipJl5/54PG6M948/mABDY2gGhsbQGJqBoTE0A0OfdfzVH9/v93TGr1Tz+4tPL3+++f3+U3a6vFjfyXIGPa15/+kPB9HnRrTzv9J4caDxCu9LeE7QKnzuHb8dRBMML04d2keWzqU9PQpEjqfPi716fv+Hg+itEF0DZKL2ltc4kVP/lYmEhaMJhlDHm+Z98uhX5PD1Uvvyq6lSWf1/KAJEb4XoQkVpeefouQjgx0bgA+UjiD4Togt2M+XdEp66uOGUPopax6tbOorZQTTB8LPG/U0tYWYRcskDUSASXzHXCnSwBdGfhWiNOAEcHbscFWVWKsT9a3mn/WbpkaZeBNEEQ6gjimw+22h+cKSr9vRIXB/Fh1DHhrUOR0tFasyJKtpFli+LezDFX+3oIJpgeCnq8LWnjgxODIzcX5OPU1l99RVnlb3IHkH0ORBd1xk6cSai66RcqZ3Md6BJVQREEwwJhksfLxpcbnK5Wnt60T460drzCUH0KTNDX2CZAPEX6PQMTq2jC6eO18LRBMPrjWaFJfpKJL1rSbvkIrOhQF/s8xWIvkZm+ATSAgtzAadj49f7UXEGjv5QeecnLHpzXITHeUtu1ExStJyBaOQd1OHrpKj/atKONVklWM7gNJfO28ZA9DkSliWinVA2l2VRS1iEuHrruVmxAdEEQ6ijKD5EvuzXUuZ7tc1Cqx/SIwIB0bvVOsxUyil9TLo+RPWu2+9W7ygA0QRDMkO9LdCRz+YuPl9HF0c4TdYMfTuA6K0yQxEoovKFo7QmZcxI7UUNmN2VIJpgeM3MMKoBOXvYozpUtIbt536TNRQ2C20u7zR8Jqmgk4jqRcLlGvbTNcWxnfNUEETvI+9Snd+xW9Q4Gwm7Sf5SlF9ANPLustRRaJ2oDjAPyA45mGzjT0VmuKG88+sMZttrUZoo2r30DAee5OJ7LYgmGF6KOvyDJKNTk953HmtxfJJDL/PGMBB9pmDonKujs6bD8ejsGehW14YJLYgmGEIdEQ84HS1Rmjc5D9BZa4/oUf98ikr7IFpHP6d3OHKRoldRtHtFT8OaPOsLjiYYQh2OvzvnaHUbI4QXR8dUFPLfyRsnKQKIPlNmWFQbuk+djbTz3DLailvsyAPRBEOoo87uIk8szhuMyMdJJid7eMkMd0N0lLlp+NRLcGZ3s3NNcRiR1qwEw20RPcT+LVlGihr0nR0u5jnGRcICopF3UMevjKhbxX+OZNTi77S/dtEVRJ8Y0f66b9RRGD2vY6kXJ88kiQ7qo9ZBMGT41DF55uzSyxzHjx4Cq8+PrlPBgjNB9C+Pdz0KlQGiMTSGZmBoDM3A0BgaQzMw9C7jH237qCalKPU7AAAAAElFTkSuQmCC',binanceQr='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcCAIAAAAF2lUaAAADXklEQVR42u3dwQ6jMAyE4WW17//K3WsvSFj2BEK//1hRoBnZUyfBHJ/P5w/exV9DQFQQFUQFUUFUooKoICqICqICqL+Ov+uHHQcx/iFz+acO9e6Mo99dv7q/XSulRg3kSr9gqjYw1OrOb3qMR3fql73+5xT93N2/vS4iVTpF0TF3p5azfVVLznzvERdeOVa359P1Z2JcROp0i+Iir09NcGUb1Xr0SvHJ2pokQqiEhU8dZL0fOwVH63eW3q+WqSCqETFb3nqSv/oXKtTsyZ+b3rcRKr0C6JiD09N7GXt7CG64n9Xzp/4PD1uIlX6BVGxn6c+YT6zusaZOL46PneNm0iVfkFUPNdTq2uQnfNcWaesrmueHT/lhZ09TYn9UCJV+gVR8VxP7XhJ1RsS66adZ2Om9jp1xk2kgqhExfs9tVOTfR9zZQ42/Xzq1O+qfndq/lmkSr8gKm7nWNljr+MfVd9dec+J63a8X6RKvyAqnlunTu1x7XjSVH+GqbXhld+t3rNIlX5BVDy3Tu3k/U5/wU5/3WrNnX4GZmo+gKdKvyAq3umpiXe8pD2v4+udWjkxHyBSpV8QFY9i7F1vU+uOiZ77K/stTI1Jx19FqvQLouK5njpVI1Y9b6rerV7rrl4NU9cVqdIviIq969SVdVu1Bq0+qzpV+071uBCpICpR8f46dcpHr3jMVO/AznkS+5ZFKohKVPyWp1b9ZmoOdmp9NL33uPpfRB8lEBVEfSXH1D7YqpdM7XGd6ruUrh1XvudcpEq/ICr2rlMTvXw773RL++hKjxSpICpR8Vuemu7Jl9jL06mhp/YcJdZfRar0C6JiP09N+MrU2mdiTrjz7vTOuIlUEJWo2IJWD/1Ev730muvKPUor/5eIVOkXRMUedWq6X3zHR9N9BKt+3PmfoU4FUYmK93tqeq00XadO1YjlSYCb3oEjUqVfEBXP9dSpmvVpe2XT9zM1N67fL4hKVLzTU3fxyJU17tkeq6lzqlNBVKLi/Z56V+04VS8m+iVN9Y1Sp4KoRAVPvdN3O+uy1edQO55Xra1FKohKVLzfU1fO607Vc9V+TJ0at/NfwXtpQFSi4v2empibTXhYZ2013a84XfuKVOkXRMUtHHf1pIVIBVGJCqKCqCAqiAqiEhVEBVER4z9+nLlnh7jOBAAAAElFTkSuQmCC';
  function addQr(data,cx,label,ref,color){return new Promise(resolve=>{const img=new Image();img.onload=()=>{rr(cx-65,940,130,130,9,'#fff');ctx.drawImage(img,cx-58,947,116,116);txt(label,cx,1090,14,color,'800','center');txt('Referral: '+ref,cx,1117,13,'#e8edf5','600','center');resolve();};img.onerror=resolve;img.src=data;});}
- window._shareCardReady=Promise.all([addQr(binanceQr,260,'BINANCE FUTURES','1010539895','#f0b90b'),addQr(bybitQr,640,'BYBIT','AJR5EMO','#f5f7fb')]);
+ window._shareCardReady=Promise.all([addQr(bybitQr,260,'BYBIT','AJR5EMO','#f5f7fb'),addQr(binanceQr,640,'BINANCE FUTURES','1010539895','#f0b90b')]);
 }
 function shareCardTimestamp(value){
  const d=value?new Date(value):new Date();
@@ -6337,34 +6367,37 @@ function drawBinanceShareCard(t){
  const pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0));
  const exit=closed?(Number(t.average_close_price)||Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);
  const positive=pnl>=0,green='#27c997',red='#f6465d',lev=shareVenueLeverage(t,'binance');
+ const design=shareBinanceDesign.value||selectedBinanceDesign(),filename=BINANCE_SHARE_DESIGNS[design]||BINANCE_SHARE_DESIGNS.binance_1;
  const bg=new Image();
  window._shareCardReady=new Promise(resolve=>{
   bg.onload=()=>{
-   c.width=2242;c.height=3072;ctx.scale(2,2);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.clearRect(0,0,1121,1536);ctx.drawImage(bg,0,0,1121,1536);
-   const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(18,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
-   const name='Win Ratio 100% VIP Trader';
-   // Keep the original Binance template image untouched; align the one-line trader name
-   // in the existing profile-header text slot beside the profile picture.
-   tx(name,202,140,43,'#fff','700',850);
-   tx(shareCardTimestamp(closed?(t.closed_at||t.created_at):(t.created_at||Date.now())),202,274,29,'#e8e8e8','400');
-   const sym=String(t.symbol||'BTCUSDT').replace('/','').replace(':USDT','').replace(':','');
-   tx(sym+' Perpetual',68,510,61,'#fff','700',980);
+   const w=936,h=1280;c.width=w*2;c.height=h*2;ctx.setTransform(2,0,0,2,0,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(bg,0,0,w,h);
+   // The uploaded JPGs are finished sample cards. Soften only the old variable-data
+   // zones, preserving each original background, profile, Binance footer and QR artwork.
+   const clear=(x,y,ww,hh)=>{ctx.save();ctx.filter='blur(16px)';ctx.drawImage(bg,x,y,ww,hh,x,y,ww,hh);ctx.filter='none';ctx.fillStyle='rgba(0,0,0,.68)';ctx.fillRect(x,y,ww,hh);ctx.restore();};
+   [[170,65,760,150],[170,205,700,65],[45,390,850,92],[45,465,360,85],[45,565,520,205],[45,770,850,165]].forEach(r=>clear(...r));
+   const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(14,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
+   const stamp=shareCardTimestamp(closed?(t.closed_at||t.created_at):(t.created_at||Date.now()));
+   tx('Win Ratio 100% VIP Trader',180,125,39,'#fff','700',720);
+   tx(stamp,180,250,27,'#e8e8e8','400',680);
+   const sym=String(t.symbol||'—').replace('/','').replace(':USDT','').replace(':USDC','').replace(':','');
+   const quote=/USDC/i.test(String(t.symbol||''))?'USDC':'USDT';
+   tx(sym+' Perpetual',60,455,48,'#fff','700',820);
    const side=String(t.side||'LONG').toUpperCase();
-   tx(side==='LONG'?'Long':'Short',68,585,41,side==='LONG'?green:red,'500');
-   tx('|',184,585,41,'#555','400');
-   tx((lev||'—')+'x',230,585,41,'#ddd','500');
-   tx((pnl>=0?'+':'-')+fmt(Math.abs(pnl))+' USDT',68,760,88,positive?green:red,'700',900);
+   tx(side==='LONG'?'Long':'Short',60,520,34,side==='LONG'?green:red,'500');
+   tx('|',164,520,34,'#555','400');
+   tx((lev?String(lev).replace(/\.0$/,''):'—')+'x',190,520,34,'#ddd','500');
+   tx((pnl>=0?'+':'-')+fmt(Math.abs(pnl))+' '+quote,60,655,72,positive?green:red,'700',820);
    const qty=Number(t.qty)||0,notional=Number(t.notional)||Number(t.entry||0)*qty,margin=Number(t.margin)||(lev>0?notional/lev:0),pct=margin>0?pnl/margin*100:0;
-   tx((pct>=0?'+':'')+fmt(pct)+'%',68,865,55,positive?green:red,'700');
-   tx('Entry Price',68,1002,34,'#999','400');
-   tx(closed?'Average Close Price':'Mark Price',550,1002,34,'#999','400');
-    // Clean the template's erased sample-price residue without touching the price text.
-   tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),68,1070,47,'#fff','500');
-   tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),550,1070,47,'#fff','500');
+   tx((pct>=0?'+':'')+fmt(pct)+'%',60,745,48,positive?green:red,'700',420);
+   tx('Entry Price',60,845,27,'#999','400');
+   tx(closed?'Average Close Price':'Mark Price',490,845,27,'#999','400',390);
+   tx(fmtSymbolPrice(t.symbol,t.entry,t.price_precision),60,900,38,'#fff','500',380);
+   tx(fmtSymbolPrice(t.symbol,exit,t.price_precision),490,900,38,'#fff','500',390);
    resolve();
   };
-  bg.onerror=()=>{ctx.fillStyle='#000';ctx.fillRect(0,0,1121,1536);resolve();};
-  bg.src='/share_assets/binance_template.webp';
+  bg.onerror=()=>{ctx.fillStyle='#000';ctx.fillRect(0,0,c.width,c.height);resolve();};
+  bg.src='/share_assets/'+filename;
  });
 }
 function drawBybitShareCard(t){
@@ -6395,7 +6428,7 @@ function drawBybitShareCard(t){
   bg.src='/share_assets/bybit_template.webp';
  });
 }
-function shareFileName(){const t=window._sharingTrade||{};return (t.symbol||'trade')+'-'+(t.status||'trade').toLowerCase()+'.png';}
+function shareFileName(){const t=window._sharingTrade||{};const design=shareTemplate.value==='binance'?'-'+(shareBinanceDesign.value||'binance_1'):'';return (t.symbol||'trade')+design+'-'+(t.status||'trade').toLowerCase()+'.png';}
 function shareSummary(){const t=window._sharingTrade||{},closed=t.status==='CLOSED',pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0)),exit=closed?(Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);return (t.symbol||'Trade')+' '+(t.side||'')+' · '+(closed?'Closed':'Running')+' · Entry '+fmtPrice(t.entry)+' · '+(closed?'Close ':'Mark ')+fmtPrice(exit)+' · PnL '+(pnl>=0?'+':'-')+'$'+fmt(Math.abs(pnl))+(t.exchange_executions?' · Exchange estimate':' · Paper trade');}
 function shareCardBlob(){return new Promise(resolve=>shareCanvas.toBlob(resolve,'image/png'));}
 async function saveShareCard(){await (window._shareCardReady||Promise.resolve());const blob=await shareCardBlob();if(!blob){toast('Could not create image');return;}const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=shareFileName();a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
