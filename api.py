@@ -1573,51 +1573,7 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             position["indicator_source"] = "REST_CANDLE_CLOSE"
             position["indicator_exchange"] = "BINANCE_FUTURES"
             position["indicator_updated_at"] = stamp
-        # Signals also need a REST candle-close fallback when the live socket is unavailable.
-    # Keep per-style/timeframe candle stamps so a fresh 5m candle cannot mask stale 1h/4h data.
-    for public_signal in _cache.get("signals", []):
-        if _market_symbol_key(public_signal.get("symbol")) != key:
-            continue
-        style = str(public_signal.get("trade_style") or public_signal.get("style") or
-                    ((public_signal.get("styles") or ["day"])[0])).lower()
-        adx_tf = "1h" if style == "scalp" else "4h"
-        rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
-        entry_tf = str(public_signal.get("entry_timeframe") or
-                       {"scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"}.get(style, "15m")).lower()
-        signal_updated = False
-        for tf in {adx_tf, rsi_tf, entry_tf}:
-            frame = frames.get(tf)
-            if frame is None or len(frame) < 52:
-                continue
-            rest_key = (key, "signal", style, tf)
-            candle_at = frame.index[-1]
-            if _trade_indicator_rest_candle_at.get(rest_key) == candle_at:
-                continue
-            _trade_indicator_rest_candle_at[rest_key] = candle_at
-            if tf == adx_tf:
-                for field, column in (("adx", "adx"), ("di_plus", "di_plus"), ("di_minus", "di_minus")):
-                    value = _indicator_value(frame, column)
-                    if value is not None:
-                        public_signal[field] = value
-                public_signal["adx_direction"] = _direction(frame, "adx")
-                signal_updated = True
-            if tf == rsi_tf:
-                value = _indicator_value(frame, "rsi")
-                if value is not None:
-                    public_signal["rsi"] = value
-                public_signal["rsi_direction"] = _direction(frame, "rsi")
-                signal_updated = True
-            if tf == entry_tf:
-                value = _indicator_value(frame, "atr")
-                if value is not None:
-                    public_signal["atr"] = value
-                signal_updated = True
-        if signal_updated:
-            public_signal["indicator_source"] = "REST_CANDLE_CLOSE"
-            public_signal["indicator_exchange"] = "BINANCE_FUTURES"
-            public_signal["indicator_updated_at"] = stamp
-
-    management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
+            management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
         management_frame = frames.get(management_tf)
         if management_frame is not None and len(management_frame) >= 50:
             try:
