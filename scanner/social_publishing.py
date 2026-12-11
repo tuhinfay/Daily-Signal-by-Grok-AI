@@ -13,6 +13,7 @@ import random
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from functools import lru_cache
 from typing import Any, Dict
 
 import httpx
@@ -310,6 +311,36 @@ BINANCE_TRADE_CARD_TEMPLATES = {
     "binance_8": {"file": "IMG_20261211_102554.jpg", "pnl": "both"},
 }
 
+@lru_cache(maxsize=8)
+def get_clean_binance_template_bytes(template_id: str) -> bytes:
+    """Build each blank dynamic-field template once per process; preserve profile/name and branding."""
+    import io
+    from PIL import Image, ImageFilter
+
+    meta = BINANCE_TRADE_CARD_TEMPLATES.get(str(template_id or "binance_1"),
+                                             BINANCE_TRADE_CARD_TEMPLATES["binance_1"])
+    source = _ROOT / "share_assets" / meta["file"]
+    if not source.is_file():
+        raise RuntimeError(f"Binance share-card template is missing: {meta['file']}")
+    image = Image.open(source).convert("RGB").resize((1872, 2560), Image.Resampling.LANCZOS)
+    # The trader name/profile row (y=88..136) is deliberately untouched.
+    for x, y, width, height in (
+        (180, 218, 680, 38),
+        (55, 410, 830, 55),
+        (55, 485, 330, 45),
+        (55, 600, 500, 62),
+        (55, 700, 450, 55),
+        (55, 865, 830, 55),
+    ):
+        box = (x * 2, y * 2, (x + width) * 2, (y + height) * 2)
+        patch = image.crop(box).filter(ImageFilter.GaussianBlur(radius=8))
+        image.paste(patch, box)
+        overlay = Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), (0, 0, 0, 38))
+        image.paste(overlay, (box[0], box[1]), overlay)
+    output = io.BytesIO()
+    image.save(output, format="JPEG", quality=95, optimize=True)
+    return output.getvalue()
+
 
 def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
     """Render a trade on one of the eight uploaded original Binance card designs."""
@@ -324,7 +355,7 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
     if not template.is_file():
         raise RuntimeError(f"Binance share-card template is missing: {filename}")
 
-    image = Image.open(template).convert("RGB").resize((1872, 2560), Image.Resampling.LANCZOS)
+    image = Image.open(io.BytesIO(get_clean_binance_template_bytes(template_id))).convert("RGB")
     draw = ImageDraw.Draw(image)
     font_paths = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -345,27 +376,7 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
                 continue
         return ImageFont.load_default()
 
-    def clear_sample(x: int, y: int, width: int, height: int) -> None:
-        # The uploaded JPGs are sample cards with old trade values baked in.
-        # Blur/darken only the variable-data slots; preserve each original
-        # background, profile, Binance footer and its own QR/referral artwork.
-        box = (x * 2, y * 2, (x + width) * 2, (y + height) * 2)
-        patch = image.crop(box).filter(ImageFilter.GaussianBlur(radius=8))
-        image.paste(patch, box)
-        overlay = Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), (0, 0, 0, 38))
-        image.paste(overlay, (box[0], box[1]), overlay)
-
-    # Clear only the baked-in dynamic text rows; keep original labels and artwork.
-    for region in (
-        (180, 218, 680, 38),
-        (55, 410, 830, 55),
-        (55, 485, 330, 45),
-        (55, 600, 500, 62),
-        (55, 700, 450, 55),
-        (55, 865, 830, 55),
-    ):
-        clear_sample(*region)
-
+    # Dynamic sample fields were cleared once in the cached template above.
     draw = ImageDraw.Draw(image)
 
     def put(value: Any, x: int, y: int, size: int, color: str, bold: bool = False, max_width: int = 0):
