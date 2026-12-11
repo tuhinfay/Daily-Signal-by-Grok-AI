@@ -335,8 +335,12 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
                 f = font(size, bold)
         draw.text((x * 2, y * 2), text_value, font=f, fill=color, anchor="ls")
     closed = str(payload.get("status") or "").upper() == "CLOSED"
-    pnl = float(payload.get("realized_pnl") or 0) if closed else (
-        float(payload.get("realized_pnl") or 0) + float(payload.get("unrealized_pnl") or 0))
+    if closed:
+        if payload.get("realized_pnl") is None:
+            raise ValueError("Closed-trade card requires a confirmed realized PnL value")
+        pnl = float(payload["realized_pnl"])
+    else:
+        pnl = float(payload.get("realized_pnl") or 0) + float(payload.get("unrealized_pnl") or 0)
     entry = float(payload.get("entry") or 0)
     exit_price = float((payload.get("average_close_price") or payload.get("close_price") or payload.get("current_price") or entry) if closed else (payload.get("current_price") or entry))
     leverage = float(payload.get("leverage") or 0)
@@ -374,7 +378,7 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
 
 SIGNAL_POST_TEMPLATES = [
     {"id": "classic", "name": "Classic Signal", "description": "Current approved layout · balanced icons and levels", "hashtags": "light", "follow": True},
-    {"id": "hook_market", "name": "Hook First · Market Story", "description": "Strong opening hook, market context, then trade levels", "hashtags": "light", "follow": True},
+    {"id": "hook_market", "name": "Hook First · Market Story", "description": "Specific coin hook, evidence-based context, then trade levels", "hashtags": "light", "follow": True},
     {"id": "minimal_clean", "name": "Minimal Clean", "description": "Short, no clutter, no emoji-heavy formatting", "hashtags": "none", "follow": False},
     {"id": "analysis_brief", "name": "Analysis Summary", "description": "Compact reason summary before Entry and targets", "hashtags": "standard", "follow": True},
     {"id": "analysis_deep", "name": "Detailed Analysis", "description": "More context and indicator evidence when data exists", "hashtags": "standard", "follow": False},
@@ -440,7 +444,7 @@ def _signal_template_context(payload: Dict[str, Any]) -> Dict[str, str]:
         momentum.append("ADX " + str(adx))
     momentum_text = " · ".join(momentum)
     if not summary:
-        summary = trend or ("Current " + tf + " setup is aligned with the signal direction; wait for candle confirmation.")
+        summary = trend or ("Wait for the " + tf + " candle close; enter only if price confirms the " + side + " direction.)
     if not details:
         facts = [x for x in (reasons_text, trend, momentum_text) if x]
         details = " | ".join(facts) if facts else summary
@@ -517,7 +521,7 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
             f'Thesis: {ctx["summary"]}',
         ],
         "community_question": [
-            f'Would you take this {ctx["side"]} setup on {ctx["base"]}?',
+            f'{ctx["base"]}: Is this {ctx["side"]} setup confirmed on the {tf} candle?',
             f'{ctx["symbol"]} · {ctx["style"]} · {tf}',
             f'Market view: {ctx["summary"]}',
             f'Entry: {ctx["entry"]} · SL: {ctx["sl"]}',
@@ -553,16 +557,13 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
         "none": [],
         "light": [f"#{b}"],
         "standard": [f"#{b}", "#CryptoTrading", f"#{ctx['style'].title().replace(' ', '')}"],
-        "extended": [f"#{b}", "#Crypto", "#CryptoTrading", f"#{ctx['style'].title().replace(' ', '')}", "#MarketAnalysis"],
+        "extended": [f"#{b}", "#CryptoTrading", f"#{ctx['style'].title().replace(' ', '')}"],
     }
     selected_hashtags = hashtag_mode if hashtag_mode in tags else meta["hashtags"]
     tag_lines = tags[selected_hashtags]
     include_follow = meta["follow"] if follow_mode == "template" else follow_mode == "always"
     if include_follow:
-        if template_id == "classic":
-            lines.append("📣 Follow me for daily market analysis, crypto insights and trading signals.")
-        else:
-            lines.append("Follow for clear market analysis and disciplined trade setups.")
+        lines.append("Follow for daily trade setups, live position updates and honest closed-trade results.")
     if template_id == "classic":
         # Keep the previously approved default layout and its CTA placement unchanged.
         lines.extend([""] if tag_lines else [])
@@ -627,9 +628,16 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
         if event_type == "signal" and not cfg.get("signals_enabled"):
             continue
         if event_type == "closed":
-            if not cfg.get("results_enabled") or settings.get("manual_approval", True):
+            if not cfg.get("results_enabled"):
                 continue
-            pnl = float(payload.get("realized_pnl") or 0)
+            if str(payload.get("status") or "").upper() != "CLOSED" or payload.get("realized_pnl") is None:
+                results[platform] = "SKIPPED: final realized PnL is not available"
+                continue
+            try:
+                pnl = float(payload["realized_pnl"])
+            except (TypeError, ValueError):
+                results[platform] = "SKIPPED: invalid final realized PnL"
+                continue
             mode = cfg.get("result_filter", "all")
             if (mode == "profit" and pnl <= 0) or (mode == "loss" and pnl >= 0):
                 continue
@@ -709,9 +717,20 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                     follow_mode=str(settings.get("follow_mode") or "template"),
                 )
             elif event_type == "closed":
-                text = f"TRADE CLOSED · {symbol} {side}\nEntry: {payload.get('entry', '—')} · Exit: {payload.get('close_price', '—')}\nRealized PnL: {float(payload.get('realized_pnl') or 0):+.2f} USDT\nResult: {payload.get('hit', 'Closed')}\nHistorical result, not a promise of future performance."
+                pnl = float(payload["realized_pnl"])
+                exit_price = payload.get("average_close_price") or payload.get("close_price") or "—"
+                result_label = "PROFIT" if pnl > 0 else "LOSS" if pnl < 0 else "BREAKEVEN"
+                text = (f"{symbol} · {side} TRADE CLOSED\n"
+                        f"{result_label} RESULT · {pnl:+.2f} USDT\n"
+                        f"Entry: {payload.get('entry', '—')} · Average Exit: {exit_price}\n"
+                        f"Trade outcome recorded from the closed position. Manage risk; past results do not guarantee future performance.")
             else:
-                text = f"LIVE PnL UPDATE · {symbol} {side}\nEntry: {payload.get('entry', '—')} · Mark: {payload.get('current_price', '—')}\nUnrealized PnL: {float(payload.get('unrealized_pnl') or 0):+.2f} USDT\nOpen trade · PnL is not realized."
+                pnl = float(payload.get("unrealized_pnl") or 0)
+                result_label = "IN PROFIT" if pnl > 0 else "IN LOSS" if pnl < 0 else "NEAR ENTRY"
+                text = (f"{symbol} · {side} RUNNING TRADE UPDATE\n"
+                        f"{result_label} · {pnl:+.2f} USDT unrealized\n"
+                        f"Entry: {payload.get('entry', '—')} · Mark: {payload.get('current_price', '—')}\n"
+                        f"Open position update; this is not a realized result.")
             image_bytes = render_binance_trade_card(payload) if event_type in ("running", "closed") else None
             result = publish_post(platform, text, image_bytes, f"{symbol}-{event_type}.png", "image/png")
             state[event_key] = now.isoformat()
