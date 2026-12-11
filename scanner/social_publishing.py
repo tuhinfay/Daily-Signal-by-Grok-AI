@@ -357,7 +357,6 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
 
     # Clear only the baked-in dynamic text rows; keep original labels and artwork.
     for region in (
-        (180, 88, 730, 48),
         (180, 218, 680, 38),
         (55, 410, 830, 55),
         (55, 485, 330, 45),
@@ -418,7 +417,7 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
                 pass
         return f"{value:,.8f}".rstrip("0").rstrip(".")
 
-    put("Win Ratio 100% VIP Trader", 180, 125, 39, "#ffffff", True, 720)
+    # Keep the trader/profile name exactly as printed in the original share_assets image.
     put(stamp, 180, 250, 27, "#e8e8e8")
     put(symbol + " Perpetual", 60, 455, 48, "#ffffff", True, 820)
     put("Long" if side == "LONG" else "Short", 60, 520, 34, green if side == "LONG" else red)
