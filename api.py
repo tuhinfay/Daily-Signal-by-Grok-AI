@@ -6383,13 +6383,13 @@ function drawBinanceShareCard(t){
  window._shareCardReady=new Promise(resolve=>{
   bg.onload=()=>{
    const w=936,h=1280;c.width=w*2;c.height=h*2;ctx.setTransform(2,0,0,2,0,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(bg,0,0,w,h);
-   // The uploaded JPGs are finished sample cards. Soften only the old variable-data
-   // zones, preserving each original background, profile, Binance footer and QR artwork.
+   // Keep the trader/profile name exactly as printed in the uploaded share_assets image.
+   // Only the trade-specific sample-value slots are refreshed below.
    const clear=(x,y,ww,hh)=>{ctx.save();ctx.filter='blur(6px)';ctx.drawImage(bg,x,y,ww,hh,x,y,ww,hh);ctx.filter='none';ctx.fillStyle='rgba(0,0,0,.16)';ctx.fillRect(x,y,ww,hh);ctx.restore();};
-   [[180,88,730,48],[180,218,680,38],[55,410,830,55],[55,485,330,45],[55,600,500,62],[55,700,450,55],[55,865,830,55]].forEach(r=>clear(...r));
+   [[180,218,680,38],[55,410,830,55],[55,485,330,45],[55,600,500,62],[55,700,450,55],[55,865,830,55]].forEach(r=>clear(...r));
    const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(14,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
    const stamp=shareCardTimestamp(closed?(t.closed_at||t.created_at):(t.created_at||Date.now()));
-   tx('Win Ratio 100% VIP Trader',180,125,39,'#fff','700',720);
+   // Trader name is part of the original template; never redraw/replace it.
    tx(stamp,180,250,27,'#e8e8e8','400',680);
    const sym=String(t.symbol||'—').replace('/','').replace(':USDT','').replace(':USDC','').replace(':','');
    const quote=/USDC/i.test(String(t.symbol||''))?'USDC':'USDT';
