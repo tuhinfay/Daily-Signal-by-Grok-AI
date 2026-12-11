@@ -42,7 +42,7 @@ BINANCE_SHARE_CARD_ASSETS = {
 
 @app.get('/share_assets/{filename}')
 async def share_asset(filename: str):
-    allowed = set(BINANCE_SHARE_CARD_ASSETS.values()) | {'binance_template.webp', 'bybit_template.webp'}
+    allowed = set(BINANCE_SHARE_CARD_ASSETS.values()) | {'bybit_template.webp'}
     if filename not in allowed:
         return JSONResponse({'error': 'Not found'}, status_code=404)
     path = os.path.join(os.path.dirname(__file__), 'share_assets', filename)
