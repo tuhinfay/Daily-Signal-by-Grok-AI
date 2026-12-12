@@ -5323,7 +5323,9 @@ def reconcile_closed_trade_protection(tid: str):
     failures = {}
     mode = trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]
     for exchange_id, row in (trade.get("exchange_executions") or {}).items():
-        if not row.get("stop_order_id") and not row.get("take_profit_order_id") and not row.get("stale_protection_order_ids"):
+        if not any((row.get("stop_order_id"), row.get("take_profit_order_id"),
+                    row.get("native_trailing_order_id"), row.get("take_profit_order_ids"),
+                    row.get("stale_protection_order_ids"))):
             continue
         try:
             row.update(execution_manager.cancel_protection_orders(
@@ -6411,18 +6413,19 @@ async function analyzeManual(){
   speak(`${d.signal.side} ${d.signal.symbol.replace('USDT','')}`);
 }
 async function refreshSignalMarketStructures(signals){
-  for(const s of (signals||[]).slice(0,3)){
+  const jobs=(signals||[]).slice(0,3).map(async s=>{
     const strategy=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();
     const cid='ch_'+s.symbol+'_'+strategy;
     const target=document.getElementById('ms_'+cid);
-    if(!target)continue;
+    if(!target)return;
     try{
       const response=await fetch('/api/market-structure/'+encodeURIComponent(s.symbol));
-      if(!response.ok)continue;
+      if(!response.ok)return;
       const data=await response.json();
-      if(data.ok&&data.market_structure)target.innerHTML=marketStructureHTML(data.market_structure,s.price_precision);
+      if(data.ok&&data.market_structure&&target.isConnected)target.innerHTML=marketStructureHTML(data.market_structure,s.price_precision);
     }catch(e){}
-  }
+  });
+  await Promise.all(jobs);
 }
 function openSignalTrade(symbol,side){
   const signal=window._signalCache&&window._signalCache[String(symbol)+'|'+String(side)];
