@@ -556,6 +556,16 @@ def _execute_exchange_reduce_unlocked(trade, fraction=1.0):
             if result.get("estimated_realized_pnl") is not None:
                 row["estimated_realized_pnl"] = round(previous_estimate + float(result["estimated_realized_pnl"]), 8)
             if result.get("status") == "CLOSED":
+                try:
+                    cleanup = execution_manager.cancel_protection_orders(
+                        execution=row, exchange_id=exchange_id, mode=mode)
+                    row.update(cleanup)
+                    row["protection_reconcile_pending"] = bool(row.get("stale_protection_order_ids"))
+                    row["protection_cleanup_checked_at"] = datetime.now(timezone.utc).isoformat()
+                    row.pop("protection_cleanup_error", None)
+                except Exception as cleanup_exc:
+                    row["protection_reconcile_pending"] = True
+                    row["protection_cleanup_error"] = str(cleanup_exc)[:220]
                 row["status"] = "CLOSED"
                 row.update({
                     "actual_close_price": result.get("average_price"),
@@ -778,6 +788,17 @@ def _sync_exchange_execution_state():
                             row["status"] = "CLOSED"
                             row["close_reason"] = "EXCHANGE_POSITION_CLOSED"
                             row.setdefault("closed_at", datetime.now(timezone.utc).isoformat())
+                            if row.get("protection_reconcile_pending") or not row.get("protection_cleanup_checked_at"):
+                                try:
+                                    cleanup = execution_manager.cancel_protection_orders(
+                                        execution=row, exchange_id=exchange_id, mode=mode)
+                                    row.update(cleanup)
+                                    row["protection_reconcile_pending"] = bool(row.get("stale_protection_order_ids"))
+                                    row["protection_cleanup_checked_at"] = datetime.now(timezone.utc).isoformat()
+                                    row.pop("protection_cleanup_error", None)
+                                except Exception as cleanup_exc:
+                                    row["protection_reconcile_pending"] = True
+                                    row["protection_cleanup_error"] = str(cleanup_exc)[:220]
                             if should_retry_history:
                                 try:
                                     close_summary = execution_manager.fetch_position_close_summary(
@@ -932,6 +953,8 @@ def _sync_exchange_execution_state():
                     trade["pnl_sync_pending"] = True
                     trade["pnl_source"] = "exchange_close_history_pending"
                 trade["hit"] = trade.get("hit") or "EXCHANGE_POSITION_CLOSED"
+                if trade["hit"] == "EXCHANGE_POSITION_CLOSED":
+                    trade["hit"] = _infer_exchange_close_reason(trade, float(trade.get("close_price") or 0))
                 trade["unrealized_pnl"] = 0.0
         if trade_changed:
             changed += 1
@@ -3276,6 +3299,38 @@ def _classify_trailing_exit_hit(trigger: Optional[str], side: str, entry: float,
     return ("TP_TRAILING" if profitable_stop else "SL_TRAILING"), True
 
 
+def _infer_exchange_close_reason(trade: Dict[str, Any], close_price: float) -> str:
+    """Infer an exchange-side exit from the confirmed fill price and saved levels."""
+    try:
+        price = float(close_price or 0)
+        entry = float(trade.get("entry") or 0)
+        side = str(trade.get("side") or "").upper()
+        if price <= 0 or entry <= 0 or side not in ("LONG", "SHORT"):
+            return "EXCHANGE_POSITION_CLOSED"
+        atr = float(trade.get("management_atr") or trade.get("signal_atr") or 0)
+        tolerance = max(0.0015, min(0.005, (atr / price) * 0.25 if atr > 0 else 0.0015))
+        tp2 = float(trade.get("tp2") or 0)
+        tp1 = float(trade.get("tp1") or 0)
+        stop = float(trade.get("stop_loss") or 0)
+        if side == "LONG":
+            if tp2 > 0 and price >= tp2 * (1 - tolerance): return "TP2"
+            if tp1 > 0 and price >= tp1 * (1 - tolerance): return "TP1"
+            stop_touched = stop > 0 and price <= stop * (1 + tolerance)
+        else:
+            if tp2 > 0 and price <= tp2 * (1 + tolerance): return "TP2"
+            if tp1 > 0 and price <= tp1 * (1 + tolerance): return "TP1"
+            stop_touched = stop > 0 and price >= stop * (1 - tolerance)
+        if stop_touched:
+            label, _ = _classify_trailing_exit_hit(
+                "SL", side, entry, float(trade.get("initial_stop_loss") or stop), stop,
+                bool(trade.get("trailing_active")), bool(trade.get("smart_trailing_last_stop")),
+                bool(trade.get("tp1_filled")))
+            return label or "SL"
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return "EXCHANGE_POSITION_CLOSED"
+
+
 def _apply_trade_price(symbol: str, price: float) -> bool:
     changed = False
     symbol = str(symbol).upper().replace("/", "").split(":")[0]
@@ -4023,9 +4078,9 @@ def api_signals(style: str = Query("all")):
         s2 = dict(s)
         s2["already_added"] = (s["symbol"], s["side"]) in open_keys
         s2["market_structure"] = dict(_market_structure_cache.get(_market_symbol_key(s2.get("symbol"))) or s2.get("market_structure") or {})
-        s2["market_structure"]["liquidations"] = get_liquidation_summary(s2.get("symbol"))
-        pressure = s2["market_structure"].setdefault("market_pressure", {})
-        pressure["multi_exchange"] = get_multi_exchange_context(s2.get("symbol"))
+        # Keep the initial signal response local and lightweight. Market structure,
+        # liquidation and cross-venue context are refreshed asynchronously by their
+        # dedicated endpoints after the signal cards are already visible.
         s2["price_precision"] = _symbol_price_precision.get(str(s2.get("symbol") or ""))
         if s2["symbol"] in _cache.get("prices", {}):
             s2["market_price"] = _cache["prices"][s2["symbol"]]
@@ -6169,7 +6224,7 @@ async function loadSocialPublishingSettings(){
   if(checks)checks.innerHTML=templateRows.map(([id,name,desc])=>'<label style="display:flex;align-items:flex-start;gap:8px;padding:7px;border:1px solid rgba(125,153,184,.14);border-radius:8px"><input type="checkbox" value="'+id+'" '+((c.enabled_post_templates||['classic']).includes(id)?'checked':'')+' style="margin-top:2px"><span><b>'+name+'</b><small style="display:block;color:#8fa5bb">'+desc+'</small></span></label>').join('');
   socialField('social_signal_time_enabled').checked=!!c.signal_time_filter_enabled;
   socialField('social_signal_time_mode').value=c.signal_time_mode||'ranges';
-  socialField('social_signal_time_ranges').value=(c.signal_time_ranges||[]).map(x=>x.from+'-'+x.to).join('\\n');
+  socialField('social_signal_time_ranges').value=(c.signal_time_ranges||[]).map(x=>x.from+'-'+x.to).join('\n');
   socialField('social_coin_daily_limit').value=c.coin_daily_limit??1;
   const hourBox=socialField('social_signal_hours');if(hourBox){hourBox.innerHTML=Array.from({length:24},(_,h)=>'<label style="display:flex;align-items:center;gap:5px"><input type="checkbox" value="'+h+'" '+((c.signal_time_hours||[]).includes(h)?'checked':'')+'> '+String(h).padStart(2,'0')+':00</label>').join('');}
   toggleSocialSignalTimeMode();
@@ -6218,8 +6273,9 @@ async function saveSocialPublishingSettings(){
    running_post_mode:get('running_post_mode').value,daily_limit:Number(get('daily_limit').value||20),min_gap_minutes:Number(get('gap').value||5)};
  }
  const rangeText=socialField('social_signal_time_ranges').value;
- const ranges=rangeText.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean).map(line=>{const m=line.match(/^(\\d{2}:\\d{2})\\s*-\\s*(\\d{2}:\\d{2})$/);return m?{from:m[1],to:m[2]}:null;});
- if(ranges.length!==rangeText.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean).length){status.textContent='Invalid time range. Use HH:MM-HH:MM.';return;}
+ const rangeLines=rangeText.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const ranges=rangeLines.map(line=>{const m=line.match(/^([01]\d|2[0-3]):[0-5]\d\s*-\s*([01]\d|2[0-3]):[0-5]\d$/);return m?{from:line.slice(0,5),to:line.slice(-5)}:null;});
+ if(ranges.some(x=>!x)){status.textContent='Invalid time range. Use HH:MM-HH:MM.';return;}
  const body={platforms,referral_code:socialField('social_referral_code').value,result_delay_minutes:Number(socialField('social_result_delay').value||2),manual_approval:false,
   signal_time_filter_enabled:socialField('social_signal_time_enabled').checked,signal_time_mode:socialField('social_signal_time_mode').value,
   signal_time_ranges:ranges,signal_time_hours:[...socialField('social_signal_hours').querySelectorAll('input:checked')].map(x=>Number(x.value)),
@@ -6331,8 +6387,14 @@ async function loadSignals(){
     const h=d.signals.map(s=>s.symbol+s.side+s.score).join('|');
     if(lastSig&&h!==lastSig){beep(2);const neu=d.signals.filter(s=>!lastSig.includes(s.symbol+s.side));if(neu.length)speak(neu.slice(0,3).map(s=>`${s.side} ${s.symbol.replace('USDT','')}`).join(', '));}
     lastSig=h;
-    list.innerHTML=d.signals.map(cardHTML).join('');
-    refreshSignalMarketStructures(d.signals);
+    window._signalCache=window._signalCache||Object.create(null);
+    for(const s of d.signals)window._signalCache[String(s.symbol)+'|'+String(s.side)]=s;
+    const renderKey=d.signals.map(s=>[s.symbol,s.side,s.score,s.entry,s.stop_loss,s.tp1,s.tp2,s.styles?.join(',')||''].join(':')).join('|');
+    if(window._lastSignalRenderKey!==renderKey){
+      list.innerHTML=d.signals.map(cardHTML).join('');
+      window._lastSignalRenderKey=renderKey;
+      refreshSignalMarketStructures(d.signals);
+    }
   }catch(e){status.textContent='Load failed';}
 }
 function runScan(){pinManual=false;toast('Scan started');fetch('/scan?top=26').then(()=>setTimeout(loadSignals,3000));}
