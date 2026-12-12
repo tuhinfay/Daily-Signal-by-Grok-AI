@@ -1714,11 +1714,18 @@ def trade_indicator_loop():
             if symbols:
                 if client is None:
                     client = BinanceClient(futures=True)
-                batch = [symbols[(cursor + offset) % len(symbols)] for offset in range(min(20, len(symbols)))]
+                batch = [symbols[(cursor + offset) % len(symbols)] for offset in range(min(10, len(symbols)))]
                 cursor = (cursor + len(batch)) % len(symbols)
                 for symbol in batch:
                     _refresh_open_trade_indicators(client, symbol, grouped.get(symbol, []))
                     if client.rate_limited:
+                        # A rate-limited CCXT client stays marked as limited. Recreate
+                        # it on the next pass so REST candle fallback can recover.
+                        try:
+                            client.exchange.close()
+                        except Exception:
+                            pass
+                        client = None
                         break
             time_mod.sleep(3)
         except Exception as exc:
