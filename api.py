@@ -1714,13 +1714,13 @@ def trade_indicator_loop():
             if symbols:
                 if client is None:
                     client = BinanceClient(futures=True)
-                batch = [symbols[(cursor + offset) % len(symbols)] for offset in range(min(10, len(symbols)))]
+                batch = [symbols[(cursor + offset) % len(symbols)] for offset in range(min(20, len(symbols)))]
                 cursor = (cursor + len(batch)) % len(symbols)
                 for symbol in batch:
                     _refresh_open_trade_indicators(client, symbol, grouped.get(symbol, []))
                     if client.rate_limited:
                         break
-            time_mod.sleep(6)
+            time_mod.sleep(3)
         except Exception as exc:
             print(f"[trade-indicators] background refresh failed: {exc}")
             time_mod.sleep(12)
@@ -6407,8 +6407,9 @@ function signalIndicatorHTML(s){
   const entryTf=s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[style]||'15m');
   return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b>'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr))+'</b>';
 }
-async function refreshLiveSignalIndicators(){
-  if(document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
+async async function refreshLiveSignalIndicators(){
+  if(window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
+  window._signalIndicatorsLoading=true;
   try{
     const response=await fetch('/api/signals/indicators',{cache:'no-store'});
     if(!response.ok)return;
@@ -6418,7 +6419,7 @@ async function refreshLiveSignalIndicators(){
       const host=document.getElementById('ind_'+signal.symbol+'_'+style);
       if(host)host.innerHTML=signalIndicatorHTML(signal);
     }
-  }catch(e){}
+  }catch(e){}finally{window._signalIndicatorsLoading=false;}
 }
 function renderScanStatus(){
   const state=window._scanStatus;if(!state)return;
@@ -6435,19 +6436,36 @@ function renderScanStatus(){
   }
 }
 async function loadSignals(){
+  if(window._loadingSignals)return;
+  window._loadingSignals=true;
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),10000);
   try{
-    const d=await(await fetch('/api/signals?style='+style)).json();
+    const response=await fetch('/api/signals?style='+style,{cache:'no-store',signal:controller.signal});
+    if(!response.ok)throw new Error('Signal list HTTP '+response.status);
+    const d=await response.json();
     setAcc(d.account); renderStats(d.stats, tradeStats); renderStats(d.stats, accStats);
     sOpen.textContent=(d.stats&&d.stats.open)||0;
     autoScan=!!d.auto_scan; autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';
     window._scanStatus={scanning:!!d.scanning,startedAt:d.scan_started_at,estimateSeconds:d.scan_estimate_seconds,error:d.error,count:d.count,scannedCount:d.scanned_count,lastUpdated:d.last_updated,autoScan};
     renderScanStatus();
-    window._movers={gainers:d.gainers||[],losers:d.losers||[]};if(document.getElementById('tab-movers')?.style.display!=='none')loadMovers();
-    if(pinManual) return; // keep manual analysis visible
+    window._movers={gainers:d.gainers||[],losers:d.losers||[]};
+    if(document.getElementById('tab-movers')?.style.display!=='none')loadMovers();
+    if(pinManual)return;
     const list=document.getElementById('signalList');
-    if(!d.signals||!d.signals.length){if(d.scanning&&list.querySelector(".card"))return;if(d.scanning){list.innerHTML='';return;}list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';return;}
+    if(!d.signals||!d.signals.length){
+      if(d.scanning&&list.querySelector(".card"))return;
+      if(d.scanning){list.innerHTML='';return;}
+      list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';
+      window._lastSignalRenderKey='';
+      return;
+    }
     const h=d.signals.map(s=>s.symbol+s.side+s.score).join('|');
-    if(lastSig&&h!==lastSig){beep(2);const neu=d.signals.filter(s=>!lastSig.includes(s.symbol+s.side));if(neu.length)speak(neu.slice(0,3).map(s=>`${s.side} ${s.symbol.replace('USDT','')}`).join(', '));}
+    if(lastSig&&h!==lastSig){
+      beep(2);
+      const neu=d.signals.filter(s=>!lastSig.includes(s.symbol+s.side));
+      if(neu.length)speak(neu.slice(0,3).map(s=>`${s.side} ${s.symbol.replace('USDT','')}`).join(', '));
+    }
     lastSig=h;
     window._signalCache=window._signalCache||Object.create(null);
     for(const s of d.signals)window._signalCache[String(s.symbol)+'|'+String(s.side)]=s;
@@ -6457,7 +6475,8 @@ async function loadSignals(){
       window._lastSignalRenderKey=renderKey;
       refreshSignalMarketStructures(d.signals);
     }
-  }catch(e){status.textContent='Load failed';}
+  }catch(e){status.textContent=e.name==='AbortError'?'Signal request timed out':'Load failed';}
+  finally{clearTimeout(timeout);window._loadingSignals=false;}
 }
 function runScan(){pinManual=false;toast('Scan started');fetch('/scan?top=26').then(()=>setTimeout(loadSignals,3000));}
 async function analyzeManual(){
