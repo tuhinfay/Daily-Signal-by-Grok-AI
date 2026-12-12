@@ -297,6 +297,10 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
             result = asyncio.run(api.close_trade(trade["id"]))
             self.assertTrue(result["closing"])
             self.assertTrue(execution_done.wait(timeout=2))
+            import time
+            deadline = time.time() + 2
+            while trade.get("status") != "CLOSED" and time.time() < deadline:
+                time.sleep(0.01)
         finally:
             api._execute_exchange_reduce = original_reduce
         self.assertTrue(result["ok"])
