@@ -81,6 +81,11 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         }
         dca = asyncio.run(api.dca_trade(trade["id"], api.DcaBody(amount_usd=50, price=100)))
         self.assertTrue(dca["ok"])
+        self.assertTrue(dca["exchange_placing"])
+        import time
+        deadline = time.time() + 3
+        while len(trade["exchange_executions"]["binance"].get("add_orders") or []) < 1 and time.time() < deadline:
+            time.sleep(0.01)
         self.assertEqual(len(trade["exchange_executions"]["binance"]["add_orders"]), 1)
 
         api.execution_manager.execute_reduce = lambda **kwargs: {
