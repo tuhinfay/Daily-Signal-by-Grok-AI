@@ -1187,7 +1187,8 @@ def cancel_protection_orders(*, execution: dict, exchange_id: str, mode: str, cl
                     order_side = str(order.get("side") or "").lower()
                     order_type = str(order.get("type") or info.get("type") or "").lower()
                     reduce_only = bool(order.get("reduceOnly") or info.get("reduceOnly") or
-                                       info.get("reduce_only") or info.get("closePosition"))
+                                       info.get("reduce_only") or info.get("closePosition") or
+                                       info.get("closeOnTrigger"))
                     conditional = any(token in order_type for token in ("stop", "take", "trail")) or any(
                         info.get(key) not in (None, "", 0, "0", False)
                         for key in ("stopPrice", "triggerPrice", "stopLoss", "takeProfit",
@@ -1195,6 +1196,7 @@ def cancel_protection_orders(*, execution: dict, exchange_id: str, mode: str, cl
                     position_side = str(info.get("positionSide") or info.get("positionIdx") or "").upper()
                     if position_side == "1": position_side = "LONG"
                     elif position_side == "2": position_side = "SHORT"
+                    elif position_side in ("0", "BOTH"): position_side = ""
                     if (not order_id or order_side != close_side or not reduce_only or not conditional
                             or (position_side and position_side != wanted_side)):
                         continue
