@@ -681,7 +681,7 @@ def _sync_exchange_execution_state():
     """Reconcile pending orders and open positions from each selected venue."""
     changed = 0
     for trade in list(_trades.values()):
-        if trade.get("exchange_action_in_progress") == "CLOSE":
+        if trade.get("exchange_action_in_progress") in ("CLOSE", "DCA"):
             continue
         executions = trade.get("exchange_executions") or {}
         if not executions or trade.get("status") not in ("OPEN", "PENDING", "CLOSED"):
@@ -5039,86 +5039,137 @@ async def cancel_pending_trade(tid: str):
     return {"ok": True, "trade": t}
 
 
+def _finish_exchange_dca(tid: str, add_notional: float, price: float, old_qty: float) -> None:
+    """Submit a manual exchange DCA in the background and sync confirmed fills."""
+    trade = _trades.get(tid)
+    if not trade or trade.get("status") != "OPEN" or trade.get("exchange_action_in_progress") != "DCA":
+        return
+    try:
+        execution_result = _execute_exchange_add(trade, add_notional, price)
+    except Exception as exc:
+        trade.pop("exchange_action_in_progress", None)
+        trade["exchange_dca_error"] = str(exc)[:220]
+        db.save_trade(trade)
+        return
+    trade.pop("exchange_action_in_progress", None)
+    if not execution_result.get("ok"):
+        trade["exchange_dca_error"] = str(execution_result.get("error") or "Exchange DCA failed")[:220]
+        db.save_trade(trade)
+        return
+    actual_rows = [
+        row for row in (trade.get("exchange_executions") or {}).values()
+        if row.get("status") == "OPEN" and row.get("actual_position_amount") and row.get("actual_entry_price")
+    ]
+    actual_qty = sum(float(row.get("actual_position_amount") or 0) for row in actual_rows)
+    actual_cost = sum(
+        float(row.get("actual_position_amount") or 0) * float(row.get("actual_entry_price") or 0)
+        for row in actual_rows
+    )
+    if actual_qty <= old_qty + 1e-12:
+        trade["exchange_dca_pending"] = True
+        trade["exchange_dca_pending_at"] = datetime.now(timezone.utc).isoformat()
+        db.save_trade(trade)
+        return
+    add_qty = actual_qty - old_qty
+    filled_orders = [
+        row for row in (execution_result.get("results") or {}).values()
+        if row.get("status") == "OPEN" and float(row.get("filled_amount") or 0) > 0
+    ]
+    fill_qty = sum(float(row.get("filled_amount") or 0) for row in filled_orders)
+    fill_notional = sum(float(row.get("filled_notional") or 0) for row in filled_orders)
+    fill_price = fill_notional / fill_qty if fill_qty > 0 and fill_notional > 0 else float(price)
+    average_entry = actual_cost / actual_qty if actual_qty > 0 else float(price)
+    trade["entry"] = round(average_entry, 12)
+    trade["qty"] = round(actual_qty, 12)
+    trade["notional"] = round(actual_cost, 8)
+    trade["margin"] = round(trade["notional"] / max(1, float(trade.get("leverage") or 1)), 8)
+    trade["dca_count"] = int(trade.get("dca_count") or 0) + 1
+    trade["previous_dca_fill"] = round(float(fill_price), 12)
+    trade["dca_last_filled_at"] = datetime.now(timezone.utc).isoformat()
+    trade["dca_zone_rearmed"] = True
+    trade["dca_next_step"] = max(1, int(trade.get("dca_next_step") or 1) + 1)
+    trade.setdefault("dca_history", []).append({
+        "price": round(float(fill_price), 12), "qty": round(add_qty, 8),
+        "notional": round(float(fill_notional or fill_price * add_qty), 8),
+        "margin": round(float(fill_notional or fill_price * add_qty) / max(1, float(trade.get("leverage") or 1)), 8),
+        "created_at": datetime.now(timezone.utc).isoformat(), "manual": True, "exchange": True,
+    })
+    trade["current_price"] = float(trade.get("current_price") or price)
+    trade.pop("exchange_dca_pending", None)
+    trade.pop("exchange_dca_error", None)
+    _sync_initial_entry_reference(trade, trade["entry"], actual_qty, actual_cost)
+    _update_trade_liquidation_fields(trade)
+    db.save_trade(trade)
+    _calc_equity()
+
+
 @app.post("/api/trades/{tid}/dca")
 async def dca_trade(tid: str, body: DcaBody):
     if tid not in _trades or _trades[tid].get("status") != "OPEN":
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
-    t = _trades[tid]
-    price = body.price or t.get("current_price") or t["entry"]
-    lev = t.get("leverage") or 1
+    trade = _trades[tid]
+    price = body.price or trade.get("current_price") or trade["entry"]
+    leverage = trade.get("leverage") or 1
     if body.quantity and body.quantity > 0:
         add_qty = float(body.quantity)
     elif body.amount_usd and body.amount_usd > 0:
         add_qty = float(body.amount_usd) / price
     elif body.margin_usd and body.margin_usd > 0:
-        add_qty = (float(body.margin_usd) * lev) / price
+        add_qty = (float(body.margin_usd) * leverage) / price
     else:
         return JSONResponse({"ok": False, "error": "need amount/margin/qty"}, status_code=400)
 
-    old_qty = float(t.get("qty") or 0)
+    old_qty = float(trade.get("qty") or 0)
     fill_price = float(price)
     fill_notional = float(price) * float(add_qty)
-    if t.get("exchange_executions"):
-        if t.get("exchange_action_in_progress"):
+    if trade.get("exchange_executions"):
+        if trade.get("exchange_action_in_progress"):
             return JSONResponse({"ok": False, "error": "Another exchange action is already running for this trade"}, status_code=409)
-        # Reserve the trade before yielding so simultaneous Add/Close requests
-        # cannot submit overlapping orders for the same exchange position.
-        t["exchange_action_in_progress"] = "DCA"
+        trade["exchange_action_in_progress"] = "DCA"
+        trade["exchange_dca_requested_at"] = datetime.now(timezone.utc).isoformat()
+        trade.pop("exchange_dca_error", None)
         add_notional = add_qty * float(price)
+        db.save_trade(trade)
+        worker = threading.Thread(
+            target=_finish_exchange_dca, args=(tid, add_notional, price, old_qty),
+            name=f"exchange-dca-{tid}", daemon=True,
+        )
         try:
-            execution_result = await asyncio.to_thread(_execute_exchange_add, t, add_notional, price)
-        finally:
-            t.pop("exchange_action_in_progress", None)
-        db.save_trade(t)
-        if not execution_result.get("ok"):
-            return JSONResponse({"ok": False, "error": execution_result.get("error"),
-                                 "exchange_results": execution_result.get("results", {})}, status_code=409)
-        actual_rows = [x for x in (t.get("exchange_executions") or {}).values()
-                       if x.get("status") == "OPEN" and x.get("actual_position_amount") and x.get("actual_entry_price")]
-        actual_qty = sum(float(x.get("actual_position_amount") or 0) for x in actual_rows)
-        actual_cost = sum(float(x.get("actual_position_amount") or 0) * float(x.get("actual_entry_price") or 0) for x in actual_rows)
-        if actual_qty <= old_qty + 1e-12:
-            _calc_equity()
-            db.save_trade(t)
-            return {"ok": True, "pending": True, "message": "DCA order submitted; waiting for exchange fill confirmation",
-                    "exchange_results": execution_result.get("results", {}), "trade": t, "account": _account}
-        add_qty = actual_qty - old_qty
-        new_qty = actual_qty
-        filled_orders = [row for row in (execution_result.get("results") or {}).values()
-                         if row.get("status") == "OPEN" and float(row.get("filled_amount") or 0) > 0]
-        fill_qty = sum(float(row.get("filled_amount") or 0) for row in filled_orders)
-        fill_notional = sum(float(row.get("filled_notional") or 0) for row in filled_orders)
-        fill_price = fill_notional / fill_qty if fill_qty > 0 and fill_notional > 0 else float(price)
-        average_entry = actual_cost / actual_qty
-        t["entry"] = round(average_entry, 12)
-        t["qty"] = round(new_qty, 12)
-        t["notional"] = round(actual_cost, 8)
-    else:
-        new_qty = old_qty + add_qty
-        # weighted average entry for paper trades
-        t["entry"] = round(((t["entry"] * old_qty) + (price * add_qty)) / new_qty, 6)
-        t["qty"] = round(new_qty, 6)
-        t["notional"] = round(new_qty * t["entry"], 2)
-    t["margin"] = round(t["notional"] / lev, 2)
-    t["dca_count"] = (t.get("dca_count") or 0) + 1
-    t["previous_dca_fill"] = round(float(fill_price), 12)
-    t["dca_last_filled_at"] = datetime.now(timezone.utc).isoformat()
-    t["dca_zone_rearmed"] = True
-    t["dca_next_step"] = max(1, int(t.get("dca_next_step") or 1) + 1)
-    t.setdefault("dca_history", []).append({
+            worker.start()
+        except Exception as exc:
+            trade.pop("exchange_action_in_progress", None)
+            trade["exchange_dca_error"] = str(exc)[:220]
+            db.save_trade(trade)
+            return JSONResponse({"ok": False, "error": "Could not queue exchange DCA"}, status_code=503)
+        return {"ok": True, "pending": True, "exchange_placing": True,
+                "message": "DCA submitted in background; waiting for exchange fill confirmation",
+                "trade": trade, "account": _account}
+
+    new_qty = old_qty + add_qty
+    trade["entry"] = round(((trade["entry"] * old_qty) + (price * add_qty)) / new_qty, 6)
+    trade["qty"] = round(new_qty, 6)
+    trade["notional"] = round(new_qty * trade["entry"], 2)
+    trade["margin"] = round(trade["notional"] / leverage, 2)
+    trade["dca_count"] = (trade.get("dca_count") or 0) + 1
+    trade["previous_dca_fill"] = round(float(fill_price), 12)
+    trade["dca_last_filled_at"] = datetime.now(timezone.utc).isoformat()
+    trade["dca_zone_rearmed"] = True
+    trade["dca_next_step"] = max(1, int(trade.get("dca_next_step") or 1) + 1)
+    trade.setdefault("dca_history", []).append({
         "price": round(float(fill_price), 12), "qty": round(add_qty, 8),
         "notional": round(float(fill_notional or fill_price * add_qty), 8),
-        "margin": round(float(fill_notional or fill_price * add_qty) / lev, 8),
+        "margin": round(float(fill_notional or fill_price * add_qty) / leverage, 8),
         "created_at": datetime.now(timezone.utc).isoformat(), "manual": True,
-        "exchange": bool(t.get("exchange_executions")),
+        "exchange": False,
     })
-    t["current_price"] = float(t.get("current_price") or price)
-    _update_trade_liquidation_fields(t)
+    trade["current_price"] = float(trade.get("current_price") or price)
+    _update_trade_liquidation_fields(trade)
     for position in _trades.values():
-        if position.get("status") == "OPEN": _update_trade_liquidation_fields(position)
-    db.save_trade(t)
+        if position.get("status") == "OPEN":
+            _update_trade_liquidation_fields(position)
+    db.save_trade(trade)
     _calc_equity()
-    return {"ok": True, "trade": t, "account": _account}
+    return {"ok": True, "trade": trade, "account": _account}
 
 
 @app.patch("/api/trades/{tid}")
@@ -6703,7 +6754,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
       ${marketStructureHTML(t.market_structure,t.price_precision)}
       ${dcaReferenceHTML(t)}
       <div class="actions">
-        <button class="btn good" onclick="addDcaTrade('${t.id}')">Add Trade / DCA</button>
+        <button class="btn good" ${t.exchange_action_in_progress==='DCA'?'disabled':''} onclick="addDcaTrade('${t.id}')">${t.exchange_action_in_progress==='DCA'?'Adding…':'Add Trade / DCA'}</button>
         <button class="btn bad" ${t.exchange_action_in_progress==='CLOSE'?'disabled':''} onclick="closeTrade('${t.id}')">${t.exchange_action_in_progress==='CLOSE'?'Closing…':'Close'}</button>
         ${exchangeHasPendingOrders(t)?`<button class="btn dim" onclick="cancelPending('${t.id}')">Cancel Pending Remainder</button>`:''}
         ${'<button class="btn dim" onclick="trailPrompt(\''+t.id+'\','+(t.callback_rate||t.trailing_pct||0)+','+(t.trailing_activation_price||0)+')">Trailing Stop</button>'}
