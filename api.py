@@ -681,6 +681,8 @@ def _sync_exchange_execution_state():
     """Reconcile pending orders and open positions from each selected venue."""
     changed = 0
     for trade in list(_trades.values()):
+        if trade.get("exchange_action_in_progress") == "CLOSE":
+            continue
         executions = trade.get("exchange_executions") or {}
         if not executions or trade.get("status") not in ("OPEN", "PENDING", "CLOSED"):
             continue
@@ -5247,72 +5249,106 @@ async def update_trade(tid: str, body: TradeUpdate):
     return {"ok": True, "trade": t}
 
 
+def _finish_exchange_trade_close(tid: str) -> None:
+    """Run the venue close off the request thread and finalize only after confirmation."""
+    trade = _trades.get(tid)
+    if not trade or trade.get("status") != "OPEN" or trade.get("exchange_action_in_progress") != "CLOSE":
+        return
+    try:
+        execution_result = _execute_exchange_reduce(trade, 1.0)
+    except Exception as exc:
+        trade.pop("exchange_action_in_progress", None)
+        trade["exchange_close_error"] = str(exc)[:220]
+        db.save_trade(trade)
+        return
+    trade.pop("exchange_action_in_progress", None)
+    if not execution_result.get("ok"):
+        trade["exchange_close_error"] = (
+            execution_result.get("failures") or execution_result.get("error") or
+            "Exchange close was not confirmed; position remains open"
+        )
+        db.save_trade(trade)
+        return
+    _freeze_trade_market_context(trade)
+    close_rows = [x for x in (trade.get("exchange_executions") or {}).values() if x.get("status") == "CLOSED"]
+    net_rows = [x.get("net_realized_pnl") for x in close_rows]
+    close_prices = [
+        (float(x.get("actual_closed_amount") or 0), float(x.get("actual_close_price") or 0))
+        for x in close_rows
+        if float(x.get("actual_closed_amount") or 0) > 0 and float(x.get("actual_close_price") or 0) > 0
+    ]
+    close_qty = sum(q for q, _ in close_prices)
+    close_price = round(sum(q * p for q, p in close_prices) / close_qty, 12) if close_qty > 0 else None
+    pnl_ready = bool(close_rows) and all(value is not None for value in net_rows)
+    trade.update({
+        "status": "CLOSED", "needs_alert": False,
+        "closed_at": datetime.now(timezone.utc).isoformat(),
+        "close_price": close_price,
+        "hit": trade.get("hit") or "MANUAL",
+        "realized_pnl": round(sum(float(value) for value in net_rows), 8) if pnl_ready else None,
+        "pnl_sync_pending": not pnl_ready,
+        "pnl_source": "exchange_fills_fees_funding" if pnl_ready else "exchange_close_history_pending",
+        "unrealized_pnl": 0.0, "exchange_close_confirmed": True,
+    })
+    trade.pop("exchange_close_error", None)
+    db.save_trade(trade)
+    _calc_equity()
+    try:
+        social_publishing.enqueue_auto_event("closed", trade)
+    except Exception as social_exc:
+        print("[social-publishing] close post skipped:", str(social_exc)[:180])
+
+
 @app.post("/api/trades/{tid}/close")
 async def close_trade(tid: str):
     if tid not in _trades:
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
-    t = _trades[tid]
-    if t.get("status") != "OPEN":
-        return {"ok": True, "trade": t}
-    if t.get("exchange_executions"):
-        if t.get("exchange_action_in_progress"):
+    trade = _trades[tid]
+    if trade.get("status") != "OPEN":
+        return {"ok": True, "trade": trade}
+    if trade.get("exchange_executions"):
+        if trade.get("exchange_action_in_progress"):
             return JSONResponse({"ok": False, "error": "Another exchange action is already running for this trade"}, status_code=409)
-        # Reserve before the first await. Duplicate taps/retries must not send
-        # a second market-close order while the first exchange request is pending.
-        t["exchange_action_in_progress"] = "CLOSE"
-        try:
-            execution_result = await asyncio.to_thread(_execute_exchange_reduce, t, 1.0)
-        except Exception as exc:
-            t.pop("exchange_action_in_progress", None)
-            db.save_trade(t)
-            return JSONResponse({"ok": False, "error": f"Exchange close failed: {str(exc)[:180]}",
-                                 "trade": t}, status_code=502)
-        t.pop("exchange_action_in_progress", None)
-        db.save_trade(t)
-        if not execution_result.get("ok"):
-            return JSONResponse({"ok": False, "error": "One or more exchange positions could not be closed; trade remains partially open",
-                                 "exchange_failures": execution_result.get("failures"), "trade": t}, status_code=409)
-        _freeze_trade_market_context(t)
-        close_rows = [x for x in (t.get("exchange_executions") or {}).values() if x.get("status") == "CLOSED"]
-        net_rows = [x.get("net_realized_pnl") for x in close_rows]
-        close_prices = [(float(x.get("actual_closed_amount") or 0), float(x.get("actual_close_price") or 0)) for x in close_rows if float(x.get("actual_closed_amount") or 0) > 0 and float(x.get("actual_close_price") or 0) > 0]
-        close_qty = sum(q for q, _ in close_prices)
-        close_price = round(sum(q * p for q, p in close_prices) / close_qty, 12) if close_qty > 0 else None
-        pnl_ready = bool(close_rows) and all(value is not None for value in net_rows)
-        t.update({"status": "CLOSED", "needs_alert": False,
-                  "closed_at": datetime.now(timezone.utc).isoformat(),
-                  "close_price": close_price,
-                  "hit": t.get("hit") or "MANUAL",
-                  "realized_pnl": round(sum(float(value) for value in net_rows), 8) if pnl_ready else None,
-                  "pnl_sync_pending": not pnl_ready,
-                  "pnl_source": "exchange_fills_fees_funding" if pnl_ready else "exchange_close_history_pending",
-                  "unrealized_pnl": 0.0, "exchange_close_confirmed": True})
-        db.save_trade(t)
-        _calc_equity()
-        try: social_publishing.enqueue_auto_event("closed", t)
-        except Exception as social_exc: print("[social-publishing] close post skipped:", str(social_exc)[:180])
-        return {"ok": True, "trade": t, "account": _account, "stats": _stats()}
-    symbol_key = str(t.get("symbol") or "").upper().replace("/", "").replace(":USDT", "")
+        # Acknowledge immediately; the actual market-close and protection cleanup
+        # continue in a worker so the browser is not held open by venue latency.
+        trade["exchange_action_in_progress"] = "CLOSE"
+        trade["close_requested_at"] = datetime.now(timezone.utc).isoformat()
+        trade.pop("exchange_close_error", None)
+        db.save_trade(trade)
+        worker = threading.Thread(
+            target=_finish_exchange_trade_close, args=(tid,),
+            name=f"exchange-close-{tid}", daemon=True,
+        )
+        worker.start()
+        return {"ok": True, "closing": True, "trade": trade,
+                "message": "Exchange close submitted; waiting for venue confirmation"}
+    symbol_key = str(trade.get("symbol") or "").upper().replace("/", "").replace(":USDT", "")
     daily_snapshot = _daily_open_cache.get(symbol_key) or {}
     if daily_snapshot.get("change") is not None:
-        t["daily_change_pct"] = daily_snapshot["change"]
-    pnl = t.get("unrealized_pnl") or 0.0
+        trade["daily_change_pct"] = daily_snapshot["change"]
+    pnl = trade.get("unrealized_pnl") or 0.0
     _account["balance"] = round(_account["balance"] + pnl, 2)
     _account["realized_pnl"] = round(_account["realized_pnl"] + pnl, 2)
-    total_realized = round(float(t.get("realized_pnl") or 0) + pnl, 2)
-    _freeze_trade_market_context(t)
-    t.update({"status": "CLOSED", "needs_alert": False,
-              "closed_at": datetime.now(timezone.utc).isoformat(),
-              "close_price": float(t.get("current_price") or t.get("entry") or 0),
-              "hit": t.get("hit") or "MANUAL", "realized_pnl": total_realized, "unrealized_pnl": 0.0})
+    total_realized = round(float(trade.get("realized_pnl") or 0) + pnl, 2)
+    _freeze_trade_market_context(trade)
+    trade.update({
+        "status": "CLOSED", "needs_alert": False,
+        "closed_at": datetime.now(timezone.utc).isoformat(),
+        "close_price": float(trade.get("current_price") or trade.get("entry") or 0),
+        "hit": trade.get("hit") or "MANUAL",
+        "realized_pnl": total_realized, "unrealized_pnl": 0.0,
+    })
     for position in _trades.values():
-        if position.get("status") == "OPEN": _update_trade_liquidation_fields(position)
-    db.save_trade(t)
+        if position.get("status") == "OPEN":
+            _update_trade_liquidation_fields(position)
+    db.save_trade(trade)
     _calc_equity()
     db.save_account(_account)
-    try: social_publishing.publish_auto_event("closed", t)
-    except Exception as social_exc: print("[social-publishing] close post skipped:", str(social_exc)[:180])
-    return {"ok": True, "trade": t, "account": _account, "stats": _stats()}
+    try:
+        social_publishing.publish_auto_event("closed", trade)
+    except Exception as social_exc:
+        print("[social-publishing] close post skipped:", str(social_exc)[:180])
+    return {"ok": True, "trade": trade, "account": _account, "stats": _stats()}
 
 
 @app.post("/api/trades/{tid}/reconcile-protection")
@@ -6849,7 +6885,7 @@ async function saveShareCard(){await (window._shareCardReady||Promise.resolve())
 async function cancelPending(id){if(!confirm('Cancel pending limit order?'))return;const d=await(await fetch('/api/trades/'+id,{method:'DELETE'})).json();if(d.ok){toast('Limit order canceled');loadTrades();}else toast(d.error||'Cancel failed');}
 async function reconcileProtection(id){if(!confirm('Reconcile/cancel tracked protection orders on the closed exchange position?'))return;const r=await fetch('/api/trades/'+id+'/reconcile-protection',{method:'POST'});const d=await r.json();toast(d.ok?'Protection orders reconciled':(d.error||'Reconciliation failed'));loadTrades();}
 async function cancelAllPending(event){if(event){event.preventDefault();event.stopPropagation();}if(!confirm('Cancel ALL pending orders? Running positions will not be affected.'))return;try{const r=await fetch('/api/trades/pending',{method:'DELETE'}),d=await r.json();if(r.ok&&d.ok){toast(d.canceled+' pending orders canceled');loadTrades();}else toast(d.error||'Bulk cancel failed');}catch(e){toast('Bulk cancel failed: '+(e.message||'network error'));}}
-async function closeTrade(id){const t=(window._tradeCache||{})[String(id)]||{},linked=Object.values(t.exchange_executions||{}).some(x=>{const rows=(Array.isArray(x.entry_orders)?x.entry_orders:[x]).concat(x.add_orders||[]);return rows.some(r=>r&&r.order_id&&['OPEN','PENDING'].includes(r.status));});const promptText=linked?'This trade is linked to an exchange order. Close will send a reduce-only close to the linked exchange position even if its API toggle is OFF. Paper trade history will close only after the venue confirms. Continue?':'Close this paper trade?';if(!confirm(promptText))return;try{const response=await fetch('/api/trades/'+id+'/close',{method:'POST'}),d=await response.json();if(d.ok){toast('Closed');speak('Trade closed');setAcc(d.account);alertBar.style.display='none';loadTrades();loadSignals();}else toast(d.error||'Exchange close failed');}catch(e){toast('Close request failed: '+(e.message||'network error'),6000);}}
+async function closeTrade(id){const t=(window._tradeCache||{})[String(id)]||{},linked=Object.values(t.exchange_executions||{}).some(x=>{const rows=(Array.isArray(x.entry_orders)?x.entry_orders:[x]).concat(x.add_orders||[]);return rows.some(r=>r&&r.order_id&&['OPEN','PENDING'].includes(r.status));});const promptText=linked?'This trade is linked to an exchange order. Close will send a reduce-only close to the linked exchange position even if its API toggle is OFF. Paper trade history will close only after the venue confirms. Continue?':'Close this paper trade?';if(!confirm(promptText))return;try{const response=await fetch('/api/trades/'+id+'/close',{method:'POST'}),d=await response.json();if(d.ok){toast(d.closing?'Exchange close submitted · syncing':'Closed');if(!d.closing)speak('Trade closed');if(d.account)setAcc(d.account);alertBar.style.display='none';loadTrades();loadSignals();}else toast(d.error||'Exchange close failed');}catch(e){toast('Close request failed: '+(e.message||'network error'),6000);}}
 async function applySuggestedTrail(id,activationPct,callbackPct){const t=(window._tradeCache||{})[String(id)]||{};const entry=Number(t.entry)||0;if(!(entry>0))return;const act=entry*(String(t.side).toUpperCase()==='LONG'?1+activationPct/100:1-activationPct/100);try{const r=await fetch('/api/trades/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({callback_rate:callbackPct,trailing_activation_price:act,profit_lock_enabled:true,profit_activation_pct:activationPct,profit_callback_pct:callbackPct})}),d=await r.json();if(r.ok&&d.ok){toast('Suggested trailing protection applied');loadTrades();}else toast(d.error||'Could not apply trailing');}catch(e){toast('Could not apply trailing');}}
 function suggestedCallbackRate(t){
  const existing=Number(t&&(t.callback_rate||t.trailing_pct));
