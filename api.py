@@ -4184,7 +4184,7 @@ def api_movers_advanced(
                 "coverage": len(data), "requested": len(symbols), "ready": ready,
                 "total": total, "offset": offset, "limit": limit, "data": response_data}
     try:
-        worker_symbols = stale[:5]
+        worker_symbols = stale[:20]
         worker = threading.Thread(target=_movers_advanced_worker, args=(worker_symbols,),
                                   name="movers-advanced-refresh", daemon=True)
         worker.start()
@@ -6956,7 +6956,7 @@ async function requestMoversAdvanced(){
    else status.textContent=(all?'All Movers':'Top 20 Gainers + Top 20 Losers')+' · '+(d.ready||0)+' / '+(d.requested||0)+' ready · '+(d.coverage||0)+' cached'+(d.loading?' · processing in small batches':' · complete');
   }
   if(advancedDataChanged)loadMovers();
-  if(d.loading)setTimeout(pollMoversAdvanced,5000);
+  if(d.loading)setTimeout(pollMoversAdvanced,2000);
   else if(d.rate_limited)setTimeout(pollMoversAdvanced,Math.max(15000,(d.retry_after_seconds||60)*1000));
   else window._moversAdvancedRunning=false;
  }catch(e){
