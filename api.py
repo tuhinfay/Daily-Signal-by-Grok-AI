@@ -6734,6 +6734,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
       ${marketSummaryHTML(t)}
       ${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}
       ${t.exchange_close_error?'<div class="hint" style="color:var(--rd)">Close failed: '+String(t.exchange_close_error).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))+'</div>':''}
+      ${t.exchange_dca_error?'<div class="hint" style="color:var(--rd)">DCA failed: '+String(t.exchange_dca_error).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))+'</div>':''}
       <div class="vals">
         <div><em>Average Entry</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div>
         <div><em>Mark Price</em><strong>${t.current_price==null?'—':fmtSymbolPrice(t.symbol,t.current_price,t.price_precision)}</strong></div>
