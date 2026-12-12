@@ -84,9 +84,11 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertTrue(dca["exchange_placing"])
         import time
         deadline = time.time() + 3
-        while len(trade["exchange_executions"]["binance"].get("add_orders") or []) < 1 and time.time() < deadline:
+        while (len(trade["exchange_executions"]["binance"].get("add_orders") or []) < 1
+               or trade.get("exchange_action_in_progress") == "DCA") and time.time() < deadline:
             time.sleep(0.01)
         self.assertEqual(len(trade["exchange_executions"]["binance"]["add_orders"]), 1)
+        self.assertNotEqual(trade.get("exchange_action_in_progress"), "DCA")
 
         api.execution_manager.execute_reduce = lambda **kwargs: {
             "status": "CLOSED", "close_order_id": "bg-close",
