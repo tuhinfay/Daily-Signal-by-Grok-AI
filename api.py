@@ -6407,7 +6407,7 @@ function signalIndicatorHTML(s){
   const entryTf=s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[style]||'15m');
   return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b>'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr))+'</b>';
 }
-async async function refreshLiveSignalIndicators(){
+async function refreshLiveSignalIndicators(){
   if(window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
   window._signalIndicatorsLoading=true;
   try{
