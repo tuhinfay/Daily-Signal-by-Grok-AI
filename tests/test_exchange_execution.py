@@ -1,4 +1,4 @@
-﻿from scanner.execution_manager import execute_entry, execute_add, execute_reduce, cancel_entry_order, fetch_entry_status, fetch_position_state, fetch_position_close_summary
+﻿from scanner.execution_manager import execute_entry, execute_add, execute_reduce, cancel_entry_order, fetch_entry_status, fetch_position_state, fetch_position_close_summary, cancel_protection_orders
 
 
 class FakeExchange:
@@ -727,3 +727,44 @@ def test_exchange_tp1_tp2_orders_are_independent_partial_reduce_only_triggers():
     assert client.created[0][5]["reduceOnly"] is True
     assert client.created[1][5]["reduceOnly"] is True
     assert client.cancelled == []
+
+def test_binance_closed_trade_cancels_algo_protection_only_for_its_hedge_side():
+    class FakeBinanceAlgo(FakeExchange):
+        def __init__(self):
+            super().__init__()
+            self.algo_orders = [
+                {"algoId": 101, "symbol": "BTCUSDT", "side": "SELL",
+                 "positionSide": "LONG", "orderType": "STOP_MARKET", "algoStatus": "NEW"},
+                {"algoId": 103, "symbol": "BTCUSDT", "side": "SELL",
+                 "positionSide": "LONG", "orderType": "TRAILING_STOP_MARKET", "algoStatus": "NEW"},
+                {"algoId": 104, "symbol": "BTCUSDT", "side": "SELL",
+                 "positionSide": "LONG", "orderType": "TAKE_PROFIT_MARKET", "algoStatus": "NEW"},
+                {"algoId": 202, "symbol": "BTCUSDT", "side": "BUY",
+                 "positionSide": "SHORT", "orderType": "STOP_MARKET", "algoStatus": "NEW"},
+            ]
+            self.algo_cancelled = []
+
+        def fapiPrivateGetOpenAlgoOrders(self, params):
+            return list(self.algo_orders)
+
+        def fapiPrivateDeleteAlgoOrder(self, params):
+            algo_id = str(params["algoId"])
+            self.algo_cancelled.append(algo_id)
+            self.algo_orders = [row for row in self.algo_orders if str(row["algoId"]) != algo_id]
+            return {"algoId": algo_id, "code": "200"}
+
+    client = FakeBinanceAlgo()
+    result = cancel_protection_orders(
+        execution={
+            "symbol": "BTC/USDT:USDT", "side": "LONG",
+            "stop_order_id": "101", "take_profit_order_id": "102",
+            "native_trailing_order_id": "103",
+        },
+        exchange_id="binance", mode="demo",
+        client_factory=lambda exchange, mode: client,
+    )
+    assert result["stale_protection_order_ids"] == []
+    assert set(client.algo_cancelled) == {"101", "103", "104"}
+    assert "202" not in client.algo_cancelled
+    assert "102" in client.cancelled
+
