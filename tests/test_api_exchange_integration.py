@@ -16,6 +16,10 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.original_entry = api.execution_manager.execute_entry
         self.original_add = api.execution_manager.execute_add
         self.original_reduce = api.execution_manager.execute_reduce
+        self.original_cleanup = api.execution_manager.cancel_protection_orders
+        api.execution_manager.cancel_protection_orders = lambda **kwargs: {
+            "stale_protection_order_ids": [], "updated_at": "test"
+        }
 
         exchange_ids = list(api.exchange_manager.EXCHANGES)
         api._get_exchange_ui_state = lambda: {
@@ -40,6 +44,7 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         api.execution_manager.execute_entry = self.original_entry
         api.execution_manager.execute_add = self.original_add
         api.execution_manager.execute_reduce = self.original_reduce
+        api.execution_manager.cancel_protection_orders = self.original_cleanup
 
     def test_partial_rejection_dca_and_close_are_exchange_routed(self):
         api.execution_manager.execute_entry = lambda **kwargs: {
@@ -289,6 +294,55 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertEqual(len(execution_threads), 1)
         self.assertNotEqual(execution_threads[0], caller_thread)
 
+
+    def test_exchange_close_cleans_tracked_protection_and_infers_exit_reason(self):
+        original_pending = api._cancel_exchange_pending
+        original_reduce = api.execution_manager.execute_reduce
+        original_cleanup = api.execution_manager.cancel_protection_orders
+        cleanup_calls = []
+        api._cancel_exchange_pending = lambda trade: {"ok": True}
+        api.execution_manager.execute_reduce = lambda **kwargs: {
+            "status": "CLOSED", "close_order_id": "close-1",
+            "closed_amount": 1.0, "remaining_amount": 0.0,
+            "stale_protection_orders": ["sl-1", "tp-1", "trail-1"],
+        }
+        def cleanup(**kwargs):
+            cleanup_calls.append(kwargs["execution"])
+            return {"stale_protection_order_ids": [], "updated_at": "test"}
+        api.execution_manager.cancel_protection_orders = cleanup
+        trade = {
+            "id": "protection-cleanup-test", "symbol": "BTCUSDT", "side": "LONG",
+            "exchange_mode": "demo",
+            "exchange_executions": {"binance": {
+                "status": "OPEN", "symbol": "BTC/USDT:USDT",
+                "stop_order_id": "sl-1", "take_profit_order_id": "tp-1",
+                "native_trailing_order_id": "trail-1",
+            }},
+        }
+        try:
+            result = api._execute_exchange_reduce(trade, fraction=1.0)
+        finally:
+            api._cancel_exchange_pending = original_pending
+            api.execution_manager.execute_reduce = original_reduce
+            api.execution_manager.cancel_protection_orders = original_cleanup
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(len(cleanup_calls), 1)
+        self.assertEqual(cleanup_calls[0]["side"], "LONG")
+        row = trade["exchange_executions"]["binance"]
+        self.assertFalse(row["protection_reconcile_pending"])
+        self.assertEqual(row["stale_protection_order_ids"], [])
+
+    def test_exchange_close_reason_uses_tp_sl_and_trailing_levels(self):
+        base = {
+            "side": "LONG", "entry": 100.0, "initial_stop_loss": 95.0,
+            "stop_loss": 108.0, "tp1": 110.0, "tp2": 120.0,
+            "trailing_active": True,
+        }
+        self.assertEqual(api._infer_exchange_close_reason(base, 108.0), "TP_TRAILING")
+        self.assertEqual(api._infer_exchange_close_reason(base, 111.0), "TP1")
+        base["stop_loss"] = 95.0
+        self.assertEqual(api._infer_exchange_close_reason(base, 94.9), "SL")
+        self.assertEqual(api._infer_exchange_close_reason({**base, "tp2": 120.0}, 120.1), "TP2")
 
     def test_overlapping_exchange_actions_for_one_trade_are_rejected(self):
         import threading
