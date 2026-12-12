@@ -558,7 +558,7 @@ def _execute_exchange_reduce_unlocked(trade, fraction=1.0):
             if result.get("status") == "CLOSED":
                 try:
                     cleanup = execution_manager.cancel_protection_orders(
-                        execution=row, exchange_id=exchange_id, mode=mode)
+                        execution={**row, "side": trade["side"]}, exchange_id=exchange_id, mode=mode)
                     row.update(cleanup)
                     row["protection_reconcile_pending"] = bool(row.get("stale_protection_order_ids"))
                     row["protection_cleanup_checked_at"] = datetime.now(timezone.utc).isoformat()
@@ -791,7 +791,7 @@ def _sync_exchange_execution_state():
                             if row.get("protection_reconcile_pending") or not row.get("protection_cleanup_checked_at"):
                                 try:
                                     cleanup = execution_manager.cancel_protection_orders(
-                                        execution=row, exchange_id=exchange_id, mode=mode)
+                                        execution={**row, "side": trade["side"]}, exchange_id=exchange_id, mode=mode)
                                     row.update(cleanup)
                                     row["protection_reconcile_pending"] = bool(row.get("stale_protection_order_ids"))
                                     row["protection_cleanup_checked_at"] = datetime.now(timezone.utc).isoformat()
@@ -5329,7 +5329,7 @@ def reconcile_closed_trade_protection(tid: str):
             continue
         try:
             row.update(execution_manager.cancel_protection_orders(
-                execution=row, exchange_id=exchange_id, mode=mode))
+                execution={**row, "side": trade["side"]}, exchange_id=exchange_id, mode=mode))
             row["protection_reconcile_pending"] = bool(row.get("stale_protection_order_ids"))
         except Exception as exc:
             failures[exchange_id] = str(exc)[:200]
