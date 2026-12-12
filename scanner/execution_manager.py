@@ -1237,6 +1237,24 @@ def cancel_protection_orders(*, execution: dict, exchange_id: str, mode: str, cl
                     handled.add(algo_id)
                     if not _cancel_algo(algo_id):
                         stale.append(algo_id)
+            # Verify that the same hedge-side Algo protections are no longer open.
+            if callable(fetch_algo) and close_side and wanted_side in ("LONG", "SHORT"):
+                try:
+                    remaining_rows = fetch_algo({"symbol": market.get("id")}) or []
+                    if isinstance(remaining_rows, dict):
+                        remaining_rows = remaining_rows.get("orders") or remaining_rows.get("data") or []
+                    for row in remaining_rows:
+                        if not isinstance(row, dict):
+                            continue
+                        algo_id = str(row.get("algoId") or row.get("id") or "")
+                        row_side = str(row.get("side") or "").upper()
+                        position_side = str(row.get("positionSide") or "").upper()
+                        order_type = str(row.get("orderType") or row.get("type") or "").upper()
+                        if (algo_id and row_side == close_side and position_side == wanted_side
+                                and order_type in conditional_types):
+                            stale.append(algo_id)
+                except Exception:
+                    pass
         else:
             for order_id in dict.fromkeys(str(value) for value in ids if value):
                 handled.add(order_id)
