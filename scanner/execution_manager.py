@@ -1169,7 +1169,41 @@ def cancel_protection_orders(*, execution: dict, exchange_id: str, mode: str, cl
         for order_id in dict.fromkeys(str(x) for x in ids if x):
             if not _cancel_order_if_open(client, order_id, market_symbol):
                 stale.append(order_id)
-        return {"stale_protection_order_ids": stale, "updated_at": _now()}
+
+        # Also reconcile visible conditional close orders for this exact hedge side.
+        # This catches orders whose IDs were lost during a restart or TP replacement.
+        wanted_side = str(execution.get("side") or "").upper()
+        close_side = "sell" if wanted_side == "LONG" else ("buy" if wanted_side == "SHORT" else "")
+        fetch_open_orders = getattr(client, "fetch_open_orders", None)
+        if close_side and callable(fetch_open_orders):
+            try:
+                try:
+                    open_orders = fetch_open_orders(market_symbol) or []
+                except TypeError:
+                    open_orders = fetch_open_orders() or []
+                for order in open_orders:
+                    info = order.get("info") if isinstance(order.get("info"), dict) else {}
+                    order_id = str(order.get("id") or "")
+                    order_side = str(order.get("side") or "").lower()
+                    order_type = str(order.get("type") or info.get("type") or "").lower()
+                    reduce_only = bool(order.get("reduceOnly") or info.get("reduceOnly") or
+                                       info.get("reduce_only") or info.get("closePosition"))
+                    conditional = any(token in order_type for token in ("stop", "take", "trail")) or any(
+                        info.get(key) not in (None, "", 0, "0", False)
+                        for key in ("stopPrice", "triggerPrice", "stopLoss", "takeProfit",
+                                    "trailingStop", "activatePrice", "callbackRate"))
+                    position_side = str(info.get("positionSide") or info.get("positionIdx") or "").upper()
+                    if position_side == "1": position_side = "LONG"
+                    elif position_side == "2": position_side = "SHORT"
+                    if (not order_id or order_side != close_side or not reduce_only or not conditional
+                            or (position_side and position_side != wanted_side)):
+                        continue
+                    if not _cancel_order_if_open(client, order_id, market_symbol):
+                        stale.append(order_id)
+            except Exception:
+                # Keep tracked-order results; the next reconciliation pass retries.
+                pass
+        return {"stale_protection_order_ids": list(dict.fromkeys(stale)), "updated_at": _now()}
     finally:
         try: client.close()
         except Exception: pass
