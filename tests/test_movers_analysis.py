@@ -37,12 +37,12 @@ def test_mover_batch_selects_requested_page_from_both_sides_and_deduplicates():
     gainers = [{"symbol": f"G{i}USDT"} for i in range(30)]
     losers = [{"symbol": f"L{i}USDT"} for i in range(30)]
     losers[0] = {"symbol": "G20USDT"}
-    assert select_mover_batch(gainers, losers, offset=0, limit=20) == (
-        [f"G{i}USDT" for i in range(20)] + [f"L{i}USDT" for i in range(1, 20)]
-    )
-    assert select_mover_batch(gainers, losers, offset=20, limit=20) == (
-        [f"G{i}USDT" for i in range(20, 30)] + [f"L{i}USDT" for i in range(20, 30)]
-    )
+    assert select_mover_batch(gainers, losers, offset=0, limit=20) == [
+        symbol for i in range(20) for symbol in (f"G{i}USDT", f"L{i}USDT") if symbol != "G20USDT"
+    ] + ["G20USDT"]
+    assert select_mover_batch(gainers, losers, offset=20, limit=20) == [
+        symbol for i in range(10) for symbol in (f"G{i + 20}USDT", f"L{i + 20}USDT")
+    ]
 
 
 def test_mover_batch_limits_large_requests_and_handles_missing_symbols():
