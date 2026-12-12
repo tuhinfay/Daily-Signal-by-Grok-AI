@@ -1173,9 +1173,16 @@ def cancel_protection_orders(*, execution: dict, exchange_id: str, mode: str, cl
 
         if str(exchange_id).lower() == "binance":
             # USD-M Futures moved STOP/TP/TRAILING conditional orders to Algo Service.
+            request = getattr(client, "request", None)
             fetch_algo = getattr(client, "fapiPrivateGetOpenAlgoOrders", None)
             cancel_algo = getattr(client, "fapiPrivateDeleteAlgoOrder", None)
             query_algo = getattr(client, "fapiPrivateGetAlgoOrder", None)
+            if not callable(fetch_algo) and callable(request):
+                fetch_algo = lambda params: request("openAlgoOrders", "fapiPrivate", "GET", params)
+            if not callable(cancel_algo) and callable(request):
+                cancel_algo = lambda params: request("algoOrder", "fapiPrivate", "DELETE", params)
+            if not callable(query_algo) and callable(request):
+                query_algo = lambda params: request("algoOrder", "fapiPrivate", "GET", params)
             algo_rows = None
             if callable(fetch_algo):
                 try:
