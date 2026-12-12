@@ -169,7 +169,14 @@ def select_mover_batch(gainers: Iterable[Dict[str, Any]], losers: Iterable[Dict[
     """Select a stable, bounded page from both Movers lists without duplicate symbols."""
     start = max(0, int(offset))
     size = max(1, min(1000, int(limit)))
-    selected = list(gainers or [])[start:start + size] + list(losers or [])[start:start + size]
+    gain_page = list(gainers or [])[start:start + size]
+    loss_page = list(losers or [])[start:start + size]
+    # Interleave both sides so each background batch can populate gainers and
+    # losers together instead of leaving one entire side waiting behind the other.
+    selected = []
+    for index in range(max(len(gain_page), len(loss_page))):
+        if index < len(gain_page): selected.append(gain_page[index])
+        if index < len(loss_page): selected.append(loss_page[index])
     symbols = []
     seen = set()
     for row in selected:
