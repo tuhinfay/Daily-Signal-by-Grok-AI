@@ -89,7 +89,12 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         }
         closed = asyncio.run(api.close_trade(trade["id"]))
         self.assertTrue(closed["ok"])
-        self.assertEqual(closed["trade"]["status"], "CLOSED")
+        self.assertTrue(closed.get("closing"))
+        import time
+        deadline = time.time() + 3
+        while trade.get("status") != "CLOSED" and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(trade["status"], "CLOSED")
 
 
     def test_auto_dca_isolates_one_exchange_failure(self):
@@ -275,6 +280,7 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         api._trades = {trade["id"]: trade}
         caller_thread = threading.get_ident()
         execution_threads = []
+        execution_done = threading.Event()
         original_reduce = api._execute_exchange_reduce
 
         def reduce(target, fraction=1.0):
@@ -283,15 +289,19 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
                 "status": "CLOSED", "net_realized_pnl": 1.0,
                 "actual_closed_amount": 1.0, "actual_close_price": 101.0,
             })
+            execution_done.set()
             return {"ok": True, "failures": {}, "remaining": 0}
 
         api._execute_exchange_reduce = reduce
         try:
             result = asyncio.run(api.close_trade(trade["id"]))
+            self.assertTrue(result["closing"])
+            self.assertTrue(execution_done.wait(timeout=2))
         finally:
             api._execute_exchange_reduce = original_reduce
         self.assertTrue(result["ok"])
         self.assertEqual(len(execution_threads), 1)
+        self.assertEqual(trade["status"], "CLOSED")
         self.assertNotEqual(execution_threads[0], caller_thread)
 
 
