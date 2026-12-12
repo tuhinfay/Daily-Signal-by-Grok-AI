@@ -825,7 +825,31 @@ def _sync_exchange_execution_state():
                                     row["close_history_pending"] = True
                                     row["close_history_error"] = str(history_exc)[:180]
                     trade_changed = True
-                elif row.get("status") == "CLOSED" and row.get("close_history_pending"):
+                elif row.get("status") == "CLOSED" and (
+                    row.get("close_history_pending") or row.get("protection_reconcile_pending")
+                ):
+                    if row.get("protection_reconcile_pending"):
+                        last_cleanup = row.get("protection_cleanup_checked_at")
+                        retry_cleanup = True
+                        if last_cleanup:
+                            try:
+                                retry_cleanup = (datetime.now(timezone.utc) - datetime.fromisoformat(
+                                    last_cleanup.replace("Z", "+00:00"))).total_seconds() >= 10
+                            except Exception:
+                                retry_cleanup = True
+                        if retry_cleanup:
+                            try:
+                                cleanup = execution_manager.cancel_protection_orders(
+                                    execution={**row, "side": trade["side"]},
+                                    exchange_id=exchange_id, mode=mode)
+                                row.update(cleanup)
+                                row["protection_reconcile_pending"] = bool(row.get("stale_protection_order_ids"))
+                                row["protection_cleanup_checked_at"] = datetime.now(timezone.utc).isoformat()
+                                row.pop("protection_cleanup_error", None)
+                            except Exception as cleanup_exc:
+                                row["protection_reconcile_pending"] = True
+                                row["protection_cleanup_error"] = str(cleanup_exc)[:220]
+                            trade_changed = True
                     last_checked = row.get("close_history_checked_at")
                     retry_history = True
                     if last_checked:
