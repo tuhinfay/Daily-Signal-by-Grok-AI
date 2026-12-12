@@ -1154,57 +1154,131 @@ def preflight_entry(
             "ready_count": sum(1 for x in results.values() if x["status"] == "READY")}
 
 def cancel_protection_orders(*, execution: dict, exchange_id: str, mode: str, client_factory=None) -> dict:
-    """Cancel tracked conditional protection orders for an already-closed position."""
+    """Cancel tracked and untracked conditional protection for a closed hedge-side position."""
     if client_factory is None:
         from scanner.exchange_manager import create_exchange
         client_factory = create_exchange
     client = client_factory(exchange_id, mode)
     try:
         _load_markets_cached(client, exchange_id, mode)
-        market_symbol, _ = _symbol_for_market(client, execution.get("symbol") or "")
-        ids = [execution.get("stop_order_id"), execution.get("take_profit_order_id"), execution.get("native_trailing_order_id")]
+        market_symbol, market = _symbol_for_market(client, execution.get("symbol") or "")
+        wanted_side = str(execution.get("side") or "").upper()
+        close_side = "SELL" if wanted_side == "LONG" else ("BUY" if wanted_side == "SHORT" else "")
+        ids = [execution.get("stop_order_id"), execution.get("take_profit_order_id"),
+               execution.get("native_trailing_order_id")]
         ids.extend((execution.get("take_profit_order_ids") or {}).values())
         ids.extend(execution.get("stale_protection_order_ids") or [])
         stale = []
-        for order_id in dict.fromkeys(str(x) for x in ids if x):
-            if not _cancel_order_if_open(client, order_id, market_symbol):
-                stale.append(order_id)
+        handled = set()
 
-        # Also reconcile visible conditional close orders for this exact hedge side.
-        # This catches orders whose IDs were lost during a restart or TP replacement.
-        wanted_side = str(execution.get("side") or "").upper()
-        close_side = "sell" if wanted_side == "LONG" else ("buy" if wanted_side == "SHORT" else "")
-        fetch_open_orders = getattr(client, "fetch_open_orders", None)
-        if close_side and callable(fetch_open_orders):
-            try:
+        if str(exchange_id).lower() == "binance":
+            # USD-M Futures moved STOP/TP/TRAILING conditional orders to Algo Service.
+            fetch_algo = getattr(client, "fapiPrivateGetOpenAlgoOrders", None)
+            cancel_algo = getattr(client, "fapiPrivateDeleteAlgoOrder", None)
+            query_algo = getattr(client, "fapiPrivateGetAlgoOrder", None)
+            algo_rows = None
+            if callable(fetch_algo):
                 try:
-                    open_orders = fetch_open_orders(market_symbol) or []
-                except TypeError:
-                    open_orders = fetch_open_orders() or []
-                for order in open_orders:
-                    info = order.get("info") if isinstance(order.get("info"), dict) else {}
-                    order_id = str(order.get("id") or "")
-                    order_side = str(order.get("side") or "").lower()
-                    order_type = str(order.get("type") or info.get("type") or "").lower()
-                    reduce_only = bool(order.get("reduceOnly") or info.get("reduceOnly") or
-                                       info.get("reduce_only") or info.get("closePosition") or
-                                       info.get("closeOnTrigger"))
-                    conditional = any(token in order_type for token in ("stop", "take", "trail")) or any(
-                        info.get(key) not in (None, "", 0, "0", False)
-                        for key in ("stopPrice", "triggerPrice", "stopLoss", "takeProfit",
-                                    "trailingStop", "activatePrice", "callbackRate"))
-                    position_side = str(info.get("positionSide") or info.get("positionIdx") or "").upper()
-                    if position_side == "1": position_side = "LONG"
-                    elif position_side == "2": position_side = "SHORT"
-                    elif position_side in ("0", "BOTH"): position_side = ""
-                    if (not order_id or order_side != close_side or not reduce_only or not conditional
-                            or (position_side and position_side != wanted_side)):
-                        continue
-                    if not _cancel_order_if_open(client, order_id, market_symbol):
+                    algo_rows = fetch_algo({"symbol": market.get("id")}) or []
+                    if isinstance(algo_rows, dict):
+                        algo_rows = algo_rows.get("orders") or algo_rows.get("data") or []
+                except Exception:
+                    algo_rows = None
+
+            def _cancel_algo(algo_id: str) -> bool:
+                if callable(cancel_algo):
+                    try:
+                        cancel_algo({"algoId": algo_id})
+                        return True
+                    except Exception:
+                        if callable(query_algo):
+                            try:
+                                state = query_algo({"algoId": algo_id}) or {}
+                                status = str(state.get("algoStatus") or state.get("status") or "").upper()
+                                if status in ("CANCELED", "CANCELLED", "EXPIRED", "FINISHED", "TRIGGERED", "REJECTED"):
+                                    return True
+                            except Exception:
+                                pass
+                return _cancel_order_if_open(client, algo_id, market_symbol)
+
+            algo_ids = {
+                str(row.get("algoId") or row.get("id") or "")
+                for row in (algo_rows or []) if isinstance(row, dict)
+            } if algo_rows is not None else set()
+            for order_id in dict.fromkeys(str(value) for value in ids if value):
+                handled.add(order_id)
+                if order_id in algo_ids:
+                    if not _cancel_algo(order_id):
                         stale.append(order_id)
-            except Exception:
-                # Keep tracked-order results; the next reconciliation pass retries.
-                pass
+                elif not _cancel_order_if_open(client, order_id, market_symbol):
+                    if callable(query_algo) or callable(cancel_algo):
+                        if not _cancel_algo(order_id):
+                            stale.append(order_id)
+                    else:
+                        stale.append(order_id)
+
+            # Catch active Algo protection whose IDs were lost during a restart or TP update.
+            conditional_types = {
+                "STOP", "STOP_MARKET", "TAKE_PROFIT", "TAKE_PROFIT_MARKET",
+                "TRAILING_STOP_MARKET",
+            }
+            if algo_rows is not None and close_side and wanted_side in ("LONG", "SHORT"):
+                for row in algo_rows:
+                    if not isinstance(row, dict):
+                        continue
+                    algo_id = str(row.get("algoId") or row.get("id") or "")
+                    if not algo_id or algo_id in handled:
+                        continue
+                    row_side = str(row.get("side") or "").upper()
+                    position_side = str(row.get("positionSide") or "").upper()
+                    order_type = str(row.get("orderType") or row.get("type") or "").upper()
+                    if row_side != close_side or position_side != wanted_side or order_type not in conditional_types:
+                        continue
+                    handled.add(algo_id)
+                    if not _cancel_algo(algo_id):
+                        stale.append(algo_id)
+        else:
+            for order_id in dict.fromkeys(str(value) for value in ids if value):
+                handled.add(order_id)
+                if not _cancel_order_if_open(client, order_id, market_symbol):
+                    stale.append(order_id)
+
+            # Bybit exposes visible reduce-only triggers through CCXT open orders.
+            fetch_open_orders = getattr(client, "fetch_open_orders", None)
+            if close_side and wanted_side in ("LONG", "SHORT") and callable(fetch_open_orders):
+                try:
+                    try:
+                        open_orders = fetch_open_orders(market_symbol) or []
+                    except TypeError:
+                        open_orders = fetch_open_orders() or []
+                    for order in open_orders:
+                        info = order.get("info") if isinstance(order.get("info"), dict) else {}
+                        order_id = str(order.get("id") or "")
+                        order_side = str(order.get("side") or "").upper()
+                        order_type = str(order.get("type") or info.get("type") or "").lower()
+                        reduce_flags = (order.get("reduceOnly"), info.get("reduceOnly"),
+                                        info.get("reduce_only"), info.get("closePosition"),
+                                        info.get("closeOnTrigger"))
+                        reduce_only = any(value is True or str(value).lower() in ("true", "1", "yes")
+                                          for value in reduce_flags)
+                        conditional = any(token in order_type for token in ("stop", "take", "trail")) or any(
+                            info.get(key) not in (None, "", 0, "0", False)
+                            for key in ("stopPrice", "triggerPrice", "stopLoss", "takeProfit",
+                                        "trailingStop", "activatePrice", "callbackRate"))
+                        position_side = str(info.get("positionSide") or info.get("positionIdx") or "").upper()
+                        if position_side == "1": position_side = "LONG"
+                        elif position_side == "2": position_side = "SHORT"
+                        elif position_side in ("0", "BOTH"): position_side = ""
+                        if (not order_id or order_id in handled or order_side != close_side
+                                or not reduce_only or not conditional
+                                or (position_side and position_side != wanted_side)):
+                            continue
+                        handled.add(order_id)
+                        if not _cancel_order_if_open(client, order_id, market_symbol):
+                            stale.append(order_id)
+                except Exception:
+                    pass
+
         return {"stale_protection_order_ids": list(dict.fromkeys(stale)), "updated_at": _now()}
     finally:
         try: client.close()
