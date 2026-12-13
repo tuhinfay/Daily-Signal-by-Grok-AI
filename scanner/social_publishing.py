@@ -62,6 +62,60 @@ def _remove_outbox_event(event_id):
         _write_outbox(rows)
 
 
+def _schedule_outbox_row(row, delay_seconds: float = 0) -> None:
+    """Schedule a durable event without blocking the publishing worker."""
+    payload = dict(row.get("payload") or {})
+    payload["_social_outbox_id"] = row["id"]
+    payload["_social_attempts"] = int(row.get("attempts") or 0)
+    timer = threading.Timer(max(0.0, float(delay_seconds or 0)),
+                            _EVENT_QUEUE.put,
+                            args=((str(row["event_type"]), payload),))
+    timer.daemon = True
+    timer.start()
+
+
+def _defer_outbox_event(event_id: str, payload: Dict[str, Any], delay_seconds: int = 30) -> None:
+    """Keep an event durable while waiting for final exchange accounting or rate limits."""
+    with _LOCK:
+        rows = _read_outbox()
+        for row in rows:
+            if row.get("id") == event_id:
+                row["payload"] = dict(payload)
+                delay = max(5, int(delay_seconds))
+                row["not_before"] = datetime.now(timezone.utc).timestamp() + delay
+                _write_outbox(rows)
+                _schedule_outbox_row(row, delay)
+                return
+
+
+def _latest_closed_trade(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Refresh a closed-trade event from durable trade storage before publishing."""
+    trade_id = str(payload.get("id") or "")
+    if not trade_id:
+        return dict(payload)
+    try:
+        latest = db.load_trades().get(trade_id)
+    except Exception:
+        latest = None
+    return dict(latest) if isinstance(latest, dict) else dict(payload)
+
+
+def _closed_trade_pnl_ready(payload: Dict[str, Any]) -> bool:
+    if str(payload.get("status") or "").upper() != "CLOSED":
+        return False
+    if payload.get("realized_pnl") is None or payload.get("pnl_sync_pending"):
+        return False
+    executions = payload.get("exchange_executions") or {}
+    if executions:
+        if not payload.get("exchange_close_confirmed"):
+            return False
+        closed_rows = [row for row in executions.values()
+                       if isinstance(row, dict) and str(row.get("status") or "").upper() == "CLOSED"]
+        if not closed_rows or any(row.get("net_realized_pnl") is None for row in closed_rows):
+            return False
+    return True
+
+
 def _fernet() -> Fernet:
     raw = (os.getenv("SOCIAL_CREDENTIALS_KEY") or "").strip()
     if not raw:
@@ -779,11 +833,15 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
         except (TypeError, ValueError):
             daily_limit, min_gap_minutes = default_daily_limit, default_gap_minutes
         if int(daily.get("count") or 0) >= daily_limit:
+            if event_type == "closed":
+                results[platform] = "DEFERRED: platform daily post limit"
             continue
         if daily.get("last"):
             try:
                 elapsed = (now - datetime.fromisoformat(daily["last"])).total_seconds() / 60
                 if elapsed < min_gap_minutes:
+                    if event_type == "closed":
+                        results[platform] = "DEFERRED: platform minimum posting gap"
                     continue
             except Exception:
                 pass
@@ -871,12 +929,33 @@ def _event_worker() -> None:
         event_id = queued_payload.pop("_social_outbox_id", None)
         attempts = int(queued_payload.pop("_social_attempts", 0) or 0)
         retry = False
+        deferred = False
         try:
+            if event_type == "signal":
+                created = queued_payload.get("_social_event_created_at")
+                try:
+                    age = (datetime.now(timezone.utc) - datetime.fromisoformat(
+                        str(created).replace("Z", "+00:00"))).total_seconds() if created else 0
+                except Exception:
+                    age = 10**9
+                if age > 60:
+                    print(f"[social-publishing] stale signal {queued_payload.get('symbol') or 'unknown'} discarded")
+                    continue
+
+            if event_type == "closed":
+                queued_payload = _latest_closed_trade(queued_payload)
+                if not _closed_trade_pnl_ready(queued_payload):
+                    deferred = bool(event_id)
+                    if not event_id:
+                        print(f"[social-publishing] closed trade {queued_payload.get('id') or 'unknown'} is waiting for final PnL")
+                    continue
+
             results = publish_auto_event(event_type, queued_payload)
             symbol = str(queued_payload.get("symbol") or "unknown")
             failed = any(str(status).startswith("FAILED:") for status in (results or {}).values())
+            deferred = any(str(status).startswith("DEFERRED:") for status in (results or {}).values())
             if not results:
-                print(f"[social-publishing] auto {event_type} {symbol}: no post (check signal eligibility, platform toggles, time window, dedupe and limits)")
+                print(f"[social-publishing] auto {event_type} {symbol}: no post (check eligibility, platform toggles, time window, dedupe and limits)")
             else:
                 for platform, status in results.items():
                     if status == "POSTED":
@@ -886,18 +965,22 @@ def _event_worker() -> None:
             retry = failed
         except Exception as exc:
             print("[social-publishing] background event failed:", safe_error(exc))
-            retry = True
+            retry = bool(event_id and event_type != "signal")
         finally:
-            if retry and event_id and attempts < _OUTBOX_MAX_ATTEMPTS:
+            if deferred and event_id:
+                _defer_outbox_event(event_id, queued_payload, 30 if event_type == "closed" else 60)
+            elif retry and event_id and attempts < _OUTBOX_MAX_ATTEMPTS:
                 attempts += 1
-                _update_outbox_attempt(event_id, attempts)
-                # Network retries run only on this background worker, never on
-                # scanner or trade-price threads. The pending record survives restart.
-                time.sleep(min(5 * (2 ** (attempts - 1)), 60))
-                _EVENT_QUEUE.put((event_type, {
-                    **queued_payload, "_social_outbox_id": event_id,
-                    "_social_attempts": attempts,
-                }))
+                delay = min(5 * (2 ** (attempts - 1)), 60)
+                with _LOCK:
+                    rows = _read_outbox()
+                    row = next((item for item in rows if item.get("id") == event_id), None)
+                    if row:
+                        row["attempts"] = attempts
+                        row["not_before"] = datetime.now(timezone.utc).timestamp() + delay
+                        _write_outbox(rows)
+                if row:
+                    _schedule_outbox_row(row, delay)
             else:
                 if retry:
                     print(f"[social-publishing] outbox event {event_id or 'unknown'} exhausted retries")
@@ -906,38 +989,66 @@ def _event_worker() -> None:
 
 
 def start_worker() -> None:
-    """Restore persisted pending events and start the single publishing worker."""
+    """Restore durable running/closed events; old queued signals are intentionally discarded."""
     global _WORKER_STARTED
     with _LOCK:
         if _WORKER_STARTED:
             return
-        for row in _read_outbox():
-            payload = dict(row.get("payload") or {})
-            payload["_social_outbox_id"] = row["id"]
-            payload["_social_attempts"] = int(row.get("attempts") or 0)
-            _EVENT_QUEUE.put((str(row["event_type"]), payload))
+        rows = _read_outbox()
+        keep = []
+        for row in rows:
+            if str(row.get("event_type") or "").lower() == "signal":
+                continue
+            keep.append(row)
+            due_at = float(row.get("not_before") or 0)
+            delay = max(0.0, due_at - datetime.now(timezone.utc).timestamp())
+            _schedule_outbox_row(row, delay)
+        if len(keep) != len(rows):
+            _write_outbox(keep)
         worker = threading.Thread(target=_event_worker, name="social-publishing-worker", daemon=True)
         worker.start()
         _WORKER_STARTED = True
 
 
 def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
-    """Persist an auto post before queueing it, so VPS restarts cannot drop it."""
+    """Signals are transient; running/closed trade events survive restarts."""
+    event_type = str(event_type or "").lower()
+    if event_type not in ("signal", "closed", "running"):
+        return
     start_worker()
     queued_payload = dict(payload or {})
-    if str(event_type).lower() == "signal":
-        queued_payload.setdefault("_social_event_created_at", datetime.now(timezone.utc).isoformat())
+    if event_type == "signal":
+        queued_payload["_social_event_created_at"] = datetime.now(timezone.utc).isoformat()
+        # Do not persist or retry a signal: a later scan will produce a fresh one.
+        _EVENT_QUEUE.put((event_type, queued_payload))
+        return
+
     event_id = uuid.uuid4().hex
-    row = {"id": event_id, "event_type": str(event_type),
+    row = {"id": event_id, "event_type": event_type,
            "payload": queued_payload, "attempts": 0,
            "queued_at": datetime.now(timezone.utc).isoformat()}
+    if event_type == "closed":
+        try:
+            settings = json.loads(db.get_meta("social_publishing_settings", "{}") or "{}")
+            delay_minutes = max(0, min(60, int(settings.get("result_delay_minutes", 2))))
+        except Exception:
+            delay_minutes = 2
+        row["not_before"] = datetime.now(timezone.utc).timestamp() + delay_minutes * 60
+
+    identity = str(queued_payload.get("id") or "")
     with _LOCK:
         rows = _read_outbox()
+        existing = next((item for item in rows
+                         if item.get("event_type") == event_type
+                         and identity and str((item.get("payload") or {}).get("id") or "") == identity), None)
+        if existing:
+            existing["payload"] = queued_payload
+            _write_outbox(rows)
+            return
         if len(rows) >= _OUTBOX_MAX_ITEMS:
             print("[social-publishing] durable outbox is full; event was not queued")
             return
         rows.append(row)
         _write_outbox(rows)
-        _EVENT_QUEUE.put((str(event_type), {
-            **queued_payload, "_social_outbox_id": event_id, "_social_attempts": 0,
-        }))
+    delay = max(0.0, float(row.get("not_before") or 0) - datetime.now(timezone.utc).timestamp())
+    _schedule_outbox_row(row, delay)
