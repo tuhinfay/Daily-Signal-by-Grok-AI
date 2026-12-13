@@ -4323,6 +4323,7 @@ async def api_signal_indicators():
 
 
 
+@app.get("/api/signals")
 def api_signals(style: str = Query("all")):
     open_keys = {(t["symbol"], t["side"]) for t in _trades.values() if t.get("status") == "OPEN"}
     out = []
