@@ -1,0 +1,96 @@
+import json
+import queue
+from datetime import datetime, timezone
+
+import scanner.social_publishing as social
+
+
+def test_new_signal_is_transient_and_not_saved_to_outbox(monkeypatch):
+    pending = queue.Queue()
+    writes = []
+    monkeypatch.setattr(social, "start_worker", lambda: None)
+    monkeypatch.setattr(social, "_EVENT_QUEUE", pending)
+    monkeypatch.setattr(social, "_read_outbox", lambda: [])
+    monkeypatch.setattr(social, "_write_outbox", lambda rows: writes.append(rows))
+
+    social.enqueue_auto_event("signal", {"symbol": "BTCUSDT", "side": "LONG"})
+
+    event_type, payload = pending.get_nowait()
+    assert event_type == "signal"
+    assert payload["symbol"] == "BTCUSDT"
+    assert payload["_social_event_created_at"]
+    assert writes == []
+
+
+def test_closed_trade_is_persisted_with_configured_verification_delay(monkeypatch):
+    writes = []
+    scheduled = []
+    monkeypatch.setattr(social, "start_worker", lambda: None)
+    monkeypatch.setattr(social, "_read_outbox", lambda: writes[-1] if writes else [])
+    monkeypatch.setattr(social, "_write_outbox", lambda rows: writes.append([dict(row) for row in rows]))
+    monkeypatch.setattr(social, "_schedule_outbox_row", lambda row, delay: scheduled.append((row, delay)))
+    monkeypatch.setattr(
+        social.db,
+        "get_meta",
+        lambda key, default="{}": json.dumps({"result_delay_minutes": 2}) if key == "social_publishing_settings" else default,
+    )
+    before = datetime.now(timezone.utc).timestamp()
+
+    social.enqueue_auto_event("closed", {
+        "id": "trade-1", "symbol": "ETHUSDT", "side": "SHORT",
+        "status": "CLOSED", "realized_pnl": 4.25,
+    })
+
+    row = writes[-1][0]
+    assert row["event_type"] == "closed"
+    assert row["payload"]["id"] == "trade-1"
+    assert 119 <= row["not_before"] - before <= 121
+    assert scheduled and 119 <= scheduled[0][1] <= 121
+
+
+def test_repeated_closed_event_updates_existing_outbox_item(monkeypatch):
+    writes = []
+    scheduled = []
+    monkeypatch.setattr(social, "start_worker", lambda: None)
+    monkeypatch.setattr(social, "_read_outbox", lambda: writes[-1] if writes else [])
+    monkeypatch.setattr(social, "_write_outbox", lambda rows: writes.append([dict(row) for row in rows]))
+    monkeypatch.setattr(social, "_schedule_outbox_row", lambda row, delay: scheduled.append(row))
+    monkeypatch.setattr(social.db, "get_meta", lambda key, default="{}": "{}")
+
+    social.enqueue_auto_event("closed", {
+        "id": "trade-2", "status": "CLOSED", "realized_pnl": 1.0,
+    })
+    social.enqueue_auto_event("closed", {
+        "id": "trade-2", "status": "CLOSED", "realized_pnl": 2.0,
+    })
+
+    assert len(writes[-1]) == 1
+    assert writes[-1][0]["payload"]["realized_pnl"] == 2.0
+    assert len(scheduled) == 1
+
+
+def test_closed_trade_pnl_readiness_waits_for_exchange_fee_sync():
+    base = {
+        "id": "trade-3", "status": "CLOSED", "realized_pnl": 0.0,
+        "exchange_executions": {
+            "binance": {
+                "status": "CLOSED", "net_realized_pnl": None,
+            }
+        },
+    }
+    assert not social._closed_trade_pnl_ready(base)
+    base["exchange_executions"]["binance"]["net_realized_pnl"] = 0.0
+    assert social._closed_trade_pnl_ready(base)
+    base["pnl_sync_pending"] = True
+    assert not social._closed_trade_pnl_ready(base)
+
+
+def test_closed_trade_event_uses_latest_persisted_trade(monkeypatch):
+    latest = {
+        "id": "trade-4", "symbol": "SOLUSDT", "status": "CLOSED",
+        "realized_pnl": 3.75, "average_close_price": 151.2,
+    }
+    monkeypatch.setattr(social.db, "load_trades", lambda: {"trade-4": latest})
+    refreshed = social._latest_closed_trade({"id": "trade-4", "realized_pnl": None})
+    assert refreshed["realized_pnl"] == 3.75
+    assert refreshed["average_close_price"] == 151.2
