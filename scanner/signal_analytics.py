@@ -9,6 +9,7 @@ import json
 import threading
 import uuid
 from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 
 from scanner import db
 
@@ -167,8 +168,13 @@ def summary(period="today"):
     with _LOCK:
         state = _load()
         now = _now()
-        windows = {"today": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30), "all": None}
-        cutoff = now - windows.get(period, windows["today"]) if windows.get(period, windows["today"]) else None
+        if period == "today":
+            dhaka_now = now.astimezone(ZoneInfo("Asia/Dhaka"))
+            cutoff = dhaka_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+        else:
+            windows = {"7d": timedelta(days=7), "30d": timedelta(days=30), "all": None}
+            window = windows.get(period, windows["7d"])
+            cutoff = now - window if window else None
         rows = []
         for row in state.get("records") or []:
             created = _parse(row.get("created_at"))
