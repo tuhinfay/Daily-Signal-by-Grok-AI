@@ -343,6 +343,13 @@ class SignalEngine:
         if entry is None or atr is None or atr <= 0:
             return None
         entry_df = data.get("5m" if style == "scalp" else "1h" if style == "swing" else "15m")
+        vwap_val = None
+        if entry_df is not None and len(entry_df) >= 20:
+            try:
+                vwap_row = get_latest(add_indicators(entry_df))
+                vwap_val = self._safe(vwap_row, "vwap", None)
+            except (TypeError, ValueError, KeyError, IndexError):
+                vwap_val = None
         levels = calculate_levels(side, float(entry), float(atr), market_data=entry_df)
         if not levels:
             return None
@@ -415,6 +422,7 @@ class SignalEngine:
             "tp_basis": levels.get("tp_basis", "ATR"),
             "reasons": reasons[:6],
             "atr": round(float(atr), 6),
+            "vwap": round(float(vwap_val), 10) if vwap_val is not None and float(vwap_val) > 0 else None,
             "rsi": round(float(rsi_val), 1),
             "adx": round(float(adx_val), 1),
             "di_plus": round(di_plus_val, 1) if di_plus_val is not None else None,
