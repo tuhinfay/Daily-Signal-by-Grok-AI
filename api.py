@@ -6342,8 +6342,8 @@ function fundingInlineHTML(f){
  const seconds=Number(f.countdown_seconds),countdown=Number.isFinite(seconds)?String(Math.floor(seconds/3600)).padStart(2,'0')+':'+String(Math.floor((seconds%3600)/60)).padStart(2,'0'):'--:--';
  const previous=(f.previous_signs||[]).slice(0,3).map(v=>'<b style="color:'+(v==='+'?'var(--gn)':v==='-'?'var(--rd)':'var(--mut)')+'">'+(v==='-'?'−':v||'—')+'</b>').join(' ');
  return ' · F <b style="color:'+signColor+'">'+(sign==='-'?'−':sign)+'</b> '+countdown+' · Prev: '+(previous||'—');
-function trendBadge(value){
 }
+function trendBadge(value){
  const v=String(value||'N/A').toUpperCase(),map={UP:['↑ UP','var(--gn)'],DOWN:['↓ DOWN','var(--rd)'],SIDE:['→ SIDE','var(--gd)']};
  const item=map[v]||['— N/A','var(--mut)'];
  return '<b style="color:'+item[1]+'">'+item[0]+'</b>';
@@ -6713,7 +6713,7 @@ async function refreshLiveSignalIndicators(){
       const style=String(signal.trade_style||'day').toLowerCase();
       const host=document.getElementById('ind_'+signal.symbol+'_'+style);
       if(host)host.innerHTML=signalIndicatorHTML(signal);
-      const marketHost=document.getElementById('ms_'+signal.symbol+'_'+style);
+      const marketHost=document.getElementById('ms_ch_'+signal.symbol+'_'+style);
       if(marketHost&&signal.market_structure)marketHost.innerHTML=marketStructureHTML(signal.market_structure);
     }
   }catch(e){}finally{window._signalIndicatorsLoading=false;}
