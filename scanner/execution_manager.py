@@ -919,6 +919,7 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
         close_side = "sell" if wanted == "LONG" else "buy"
         contract_size = float(market.get("contractSize") or 1)
         matched, closing = [], []
+        close_order_ids, close_order_types = set(), set()
         fees = 0.0
         fee_known = True
         for fill in fills:
@@ -950,6 +951,14 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
             has_realized = any(info.get(k) not in (None, "") for k in ("realizedPnl", "closedPnl", "realisedPnl"))
             if fill_side == close_side and (reduce_only or has_realized or position_side == wanted or not position_side):
                 closing.append(fill)
+                order_value = fill.get("order") or info.get("orderId") or info.get("order_id")
+                if isinstance(order_value, dict):
+                    order_value = order_value.get("id")
+                if order_value not in (None, ""):
+                    close_order_ids.add(str(order_value))
+                order_type = fill.get("type") or info.get("origType") or info.get("orderType") or info.get("type")
+                if order_type not in (None, ""):
+                    close_order_types.add(str(order_type).upper())
         closed_amount = sum(float(x.get("amount") or 0) for x in closing)
         weighted = sum(float(x.get("amount") or 0) * float(x.get("price") or 0) for x in closing)
         close_price = weighted / closed_amount if closed_amount > 0 else None
@@ -987,6 +996,8 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
                 "trading_fees": fee_total, "funding_pnl": round(funding, 8) if funding is not None else None,
                 "net_realized_pnl": net, "fee_data_available": fee_total is not None,
                 "funding_data_available": funding is not None, "fill_count": len(closing),
+                "close_order_ids": sorted(close_order_ids),
+                "close_order_types": sorted(close_order_types),
                 "accounting_status": "COMPLETE" if net is not None and funding is not None else "PARTIAL"}
     finally:
         try: client.close()
