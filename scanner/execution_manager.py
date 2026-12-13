@@ -954,8 +954,11 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
         contract_size = float(market.get("contractSize") or 1)
         matched, closing = [], []
         close_order_ids, close_order_types = set(), set()
+        from scanner.exchange_manager import get_binance_main_fee_rates
+        fee_rates = get_binance_main_fee_rates(market.get("id") or market_symbol)
         fees = 0.0
         fee_known = True
+        fee_source = str(fee_rates.get("source") or "BINANCE_REGULAR_USER_FALLBACK")
         for fill in fills:
             if not isinstance(fill, dict):
                 continue
@@ -968,18 +971,21 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
             if position_side in ("LONG", "SHORT") and position_side != wanted:
                 continue
             matched.append(fill)
-            fee = fill.get("fee") or {}
-            fee_cost = fee.get("cost") if isinstance(fee, dict) else None
-            fee_currency = str((fee.get("currency") if isinstance(fee, dict) else None) or info.get("commissionAsset") or "").upper()
-            if fee_cost is None:
-                fee_cost = info.get("commission")
-            if fee_cost is None:
-                fee_cost = info.get("execFee")
-            if fee_cost is None or (fee_currency and fee_currency not in ("USDT", "USD")):
+            # Use the Binance Main-account rate for every app mode and venue.
+            # Liquidity is taken from the actual fill where CCXT exposes it;
+            # unknown fills conservatively use the taker rate.
+            liquidity = str(fill.get("takerOrMaker") or "").lower()
+            if liquidity not in ("maker", "taker"):
+                maker_flag = info.get("maker") if info.get("maker") is not None else info.get("isMaker")
+                if maker_flag is None and isinstance(info.get("m"), bool):
+                    maker_flag = info.get("m")
+                liquidity = "maker" if maker_flag is True else "taker"
+            rate = float(fee_rates.get(liquidity) or fee_rates.get("taker") or 0)
+            try:
+                fill_notional = abs(float(fill.get("amount") or 0) * float(fill.get("price") or 0) * contract_size)
+                fees += fill_notional * rate
+            except (TypeError, ValueError):
                 fee_known = False
-            else:
-                try: fees += abs(float(fee_cost))
-                except (TypeError, ValueError): fee_known = False
             fill_side = str(fill.get("side") or "").lower()
             reduce_only = bool(fill.get("reduceOnly") or info.get("reduceOnly") or info.get("reduce_only"))
             has_realized = any(info.get(k) not in (None, "") for k in ("realizedPnl", "closedPnl", "realisedPnl"))
@@ -1027,7 +1033,7 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
         return {"available": bool(closing), "closed_amount": round(closed_amount, 12),
                 "close_price": round(close_price, 12) if close_price is not None else None,
                 "gross_realized_pnl": round(gross, 8) if gross is not None else None,
-                "trading_fees": fee_total, "funding_pnl": round(funding, 8) if funding is not None else None,
+                "trading_fees": fee_total, "fee_rate_source": fee_source, "fee_rates_verified": bool(fee_rates.get("verified")), "funding_pnl": round(funding, 8) if funding is not None else None,
                 "net_realized_pnl": net, "fee_data_available": fee_total is not None,
                 "funding_data_available": funding is not None, "fill_count": len(closing),
                 "close_order_ids": sorted(close_order_ids),
