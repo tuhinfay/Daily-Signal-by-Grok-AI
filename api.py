@@ -5197,7 +5197,7 @@ def _finish_exchange_dca(tid: str, add_notional: float, price: float, old_qty: f
 
 
 @app.post("/api/trades/{tid}/dca")
-async def dca_trade(tid: str, body: DcaBody):
+def dca_trade(tid: str, body: DcaBody):
     if tid not in _trades or _trades[tid].get("status") != "OPEN":
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
     trade = _trades[tid]
@@ -5470,7 +5470,7 @@ def _finish_exchange_trade_close(tid: str) -> None:
 
 
 @app.post("/api/trades/{tid}/close")
-async def close_trade(tid: str):
+def close_trade(tid: str):
     if tid not in _trades:
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
     trade = _trades[tid]
@@ -5515,7 +5515,7 @@ async def close_trade(tid: str):
     _calc_equity()
     db.save_account(_account)
     try:
-        social_publishing.publish_auto_event("closed", trade)
+        social_publishing.enqueue_auto_event("closed", trade)
     except Exception as social_exc:
         print("[social-publishing] close post skipped:", str(social_exc)[:180])
     return {"ok": True, "trade": trade, "account": _account, "stats": _stats()}
