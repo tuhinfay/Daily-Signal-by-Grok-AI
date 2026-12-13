@@ -1,0 +1,47 @@
+import unittest
+import time
+
+from scanner import order_flow
+
+
+class OrderFlowTests(unittest.TestCase):
+    def setUp(self):
+        with order_flow._lock:
+            order_flow._events.clear()
+            order_flow._last_agg_id.clear()
+            order_flow._coverage_start.clear()
+            order_flow._funding_cache.clear()
+            order_flow._funding_refresh_at.clear()
+
+    def test_aggtrade_buyer_taker_is_positive_and_buyer_maker_negative(self):
+        now = int(time.time() * 1000)
+        self.assertTrue(order_flow._record_agg_trade({
+            "s": "BTCUSDT", "T": now - 360_000, "a": 1,
+            "p": "100", "q": "2", "m": False,
+        }))
+        self.assertTrue(order_flow._record_agg_trade({
+            "s": "BTCUSDT", "T": now - 60_000, "a": 2,
+            "p": "100", "q": "1", "m": True,
+        }))
+        snapshot = order_flow._cvd_snapshot("BTCUSDT", now)
+        self.assertEqual(snapshot["values_usdt"]["5m"], 100.0)
+        self.assertIsNone(snapshot["values_usdt"]["24h"])
+
+    def test_duplicate_or_out_of_order_aggregate_trade_ids_are_ignored(self):
+        now = int(time.time() * 1000)
+        event = {"s": "ETHUSDT", "T": now - 10_000, "a": 7,
+                 "p": "10", "q": "1", "m": False}
+        self.assertTrue(order_flow._record_agg_trade(event))
+        self.assertFalse(order_flow._record_agg_trade(event))
+        older = dict(event, a=6, T=now - 1_000)
+        self.assertFalse(order_flow._record_agg_trade(older))
+
+    def test_funding_signs_are_normalized(self):
+        self.assertEqual(order_flow._sign(0.0001), "+")
+        self.assertEqual(order_flow._sign(-0.0001), "-")
+        self.assertEqual(order_flow._sign(0), "0")
+        self.assertIsNone(order_flow._sign(None))
+
+
+if __name__ == "__main__":
+    unittest.main()
