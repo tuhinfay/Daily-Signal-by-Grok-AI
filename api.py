@@ -811,28 +811,29 @@ def _record_paper_trade_fee(trade: Dict[str, Any], notional: float,
         return 0.0
     if value <= 0:
         return 0.0
-    ledger = trade.setdefault("fee_ledger", [])
-    if any(str(row.get("event_id")) == str(event_id) for row in ledger):
-        return 0.0
     rates = _binance_main_fee_rates(trade.get("symbol") or "")
     kind = "maker" if str(liquidity).lower() == "maker" else "taker"
     rate = float(rates.get(kind) or rates.get("taker") or 0.0005)
     fee = round(value * rate, 8)
     if fee <= 0:
         return 0.0
-    ledger.append({
-        "event_id": str(event_id), "liquidity": kind, "notional_usdt": round(value, 8),
-        "rate": rate, "fee_usdt": fee, "source": rates.get("source"),
-        "verified": bool(rates.get("verified")),
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    })
-    trade["trading_fees_usdt"] = round(sum(float(x.get("fee_usdt") or 0) for x in ledger), 8)
-    trade["fee_rate_source"] = rates.get("source")
-    trade["fee_rates_verified"] = bool(rates.get("verified"))
-    trade["last_fee_at"] = ledger[-1]["created_at"]
-    _account["balance"] = round(float(_account.get("balance") or 0) - fee, 2)
-    _account["realized_pnl"] = round(float(_account.get("realized_pnl") or 0) - fee, 2)
-    trade["realized_pnl"] = round(float(trade.get("realized_pnl") or 0) - fee, 8)
+    with _exchange_fee_estimate_lock:
+        ledger = trade.setdefault("fee_ledger", [])
+        if any(str(row.get("event_id")) == str(event_id) for row in ledger):
+            return 0.0
+        ledger.append({
+            "event_id": str(event_id), "liquidity": kind, "notional_usdt": round(value, 8),
+            "rate": rate, "fee_usdt": fee, "source": rates.get("source"),
+            "verified": bool(rates.get("verified")),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+        trade["trading_fees_usdt"] = round(sum(float(x.get("fee_usdt") or 0) for x in ledger), 8)
+        trade["fee_rate_source"] = rates.get("source")
+        trade["fee_rates_verified"] = bool(rates.get("verified"))
+        trade["last_fee_at"] = ledger[-1]["created_at"]
+        _account["balance"] = round(float(_account.get("balance") or 0) - fee, 2)
+        _account["realized_pnl"] = round(float(_account.get("realized_pnl") or 0) - fee, 2)
+        trade["realized_pnl"] = round(float(trade.get("realized_pnl") or 0) - fee, 8)
     return fee
 
 
@@ -1191,6 +1192,22 @@ def _sync_exchange_execution_state():
                     trade.pop("auto_dca_pending_trigger_mode", None)
                     trade.pop("auto_dca_pending_zone_id", None)
                     trade_changed = True
+        if trade.get("status") in ("OPEN", "PENDING"):
+            filled_entry_notional = 0.0
+            for venue_row in executions.values():
+                order_rows = list(venue_row.get("entry_orders") or [venue_row]) if isinstance(venue_row.get("entry_orders"), list) else [venue_row]
+                order_rows.extend(venue_row.get("add_orders") or [])
+                for order_row in order_rows:
+                    filled_value = float(order_row.get("filled_notional") or 0)
+                    if filled_value <= 0:
+                        filled_value = float(order_row.get("filled_amount") or 0) * float(order_row.get("average_price") or 0)
+                    filled_entry_notional += max(0.0, filled_value)
+            if filled_entry_notional > 0:
+                rates = _binance_main_fee_rates(trade.get("symbol") or "")
+                entry_fee_estimate = filled_entry_notional * float(rates.get("taker") or 0.0005)
+                trade["trading_fees_usdt"] = round(max(float(trade.get("trading_fees_usdt") or 0), entry_fee_estimate), 8)
+                trade["fee_rate_source"] = rates.get("source")
+                trade["fee_rates_verified"] = bool(rates.get("verified"))
         states = [x.get("status") for x in executions.values()]
         if "OPEN" in states:
             trade["status"] = "OPEN"
