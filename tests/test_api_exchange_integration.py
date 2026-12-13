@@ -375,7 +375,7 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
     def test_exchange_close_reason_matches_native_trailing_and_tp_order_ids(self):
         trade = {
             "side": "LONG", "entry": 100.0, "initial_stop_loss": 95.0,
-            "stop_loss": 95.0, "trailing_active": True,
+            "stop_loss": 95.0, "tp2": 120.0, "trailing_active": True,
             "exchange_executions": {"binance": {
                 "status": "CLOSED", "native_trailing_order_id": "trail-123",
                 "take_profit_order_ids": {"tp1": "tp1-123", "tp2": "tp2-123"},
@@ -385,6 +385,21 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertEqual(api._infer_exchange_close_reason(trade, 101.0), "TP_TRAILING")
         trade["exchange_executions"]["binance"]["close_order_ids"] = ["tp2-123"]
         self.assertEqual(api._infer_exchange_close_reason(trade, 107.0), "TP2")
+
+        trade["exchange_executions"]["binance"].update({
+            "stop_order_id": "sl-123", "close_order_ids": ["sl-123"],
+        })
+        trade["stop_loss"] = 102.0
+        self.assertEqual(api._infer_exchange_close_reason(trade, 101.5), "TP_TRAILING")
+        trade["stop_loss"] = 95.0
+        trade["trailing_active"] = False
+        self.assertEqual(api._infer_exchange_close_reason(trade, 94.9), "SL")
+
+        trade["exchange_executions"]["binance"].update({
+            "stop_order_id": None, "close_order_ids": [],
+            "close_order_types": ["TAKE_PROFIT_MARKET"],
+        })
+        self.assertEqual(api._infer_exchange_close_reason(trade, 120.0), "TP2")
 
 
     def test_exchange_close_cleans_tracked_protection_and_infers_exit_reason(self):
