@@ -772,6 +772,54 @@ def _native_trailing_config_needs_update(row: Dict[str, Any], exchange_id: str,
     return False
 
 
+
+def _binance_main_fee_rates(symbol: str) -> Dict[str, Any]:
+    """One Binance Main USDⓈ-M fee schedule for every app trading mode."""
+    try:
+        from scanner.exchange_manager import get_binance_main_fee_rates
+        return get_binance_main_fee_rates(symbol)
+    except Exception as exc:
+        print("[fee] Binance Main rate lookup unavailable:", str(exc)[:160])
+        return {"maker": 0.0002, "taker": 0.0005,
+                "source": "BINANCE_REGULAR_USER_FALLBACK", "verified": False}
+
+
+def _record_paper_trade_fee(trade: Dict[str, Any], notional: float,
+                            liquidity: str, event_id: str) -> float:
+    """Debit a paper fill fee once; fees are notional-based, never margin-based."""
+    if trade.get("exchange_executions"):
+        return 0.0
+    try:
+        value = abs(float(notional or 0))
+    except (TypeError, ValueError):
+        return 0.0
+    if value <= 0:
+        return 0.0
+    ledger = trade.setdefault("fee_ledger", [])
+    if any(str(row.get("event_id")) == str(event_id) for row in ledger):
+        return 0.0
+    rates = _binance_main_fee_rates(trade.get("symbol") or "")
+    kind = "maker" if str(liquidity).lower() == "maker" else "taker"
+    rate = float(rates.get(kind) or rates.get("taker") or 0.0005)
+    fee = round(value * rate, 8)
+    if fee <= 0:
+        return 0.0
+    ledger.append({
+        "event_id": str(event_id), "liquidity": kind, "notional_usdt": round(value, 8),
+        "rate": rate, "fee_usdt": fee, "source": rates.get("source"),
+        "verified": bool(rates.get("verified")),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    trade["trading_fees_usdt"] = round(sum(float(x.get("fee_usdt") or 0) for x in ledger), 8)
+    trade["fee_rate_source"] = rates.get("source")
+    trade["fee_rates_verified"] = bool(rates.get("verified"))
+    trade["last_fee_at"] = ledger[-1]["created_at"]
+    _account["balance"] = round(float(_account.get("balance") or 0) - fee, 2)
+    _account["realized_pnl"] = round(float(_account.get("realized_pnl") or 0) - fee, 2)
+    trade["realized_pnl"] = round(float(trade.get("realized_pnl") or 0) - fee, 8)
+    return fee
+
+
 def _apply_exchange_realized_accounting(trade: Dict[str, Any]) -> float:
     """Apply cumulative confirmed exchange net PnL to the shared account exactly once."""
     known = [
