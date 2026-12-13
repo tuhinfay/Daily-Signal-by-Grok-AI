@@ -114,6 +114,38 @@ def _closed_trade_pnl_ready(payload: Dict[str, Any]) -> bool:
     return True
 
 
+def _closed_event_already_completed(payload: Dict[str, Any]) -> bool:
+    """Avoid recreating a finished closed-trade event on every market-price refresh."""
+    try:
+        settings = json.loads(db.get_meta("social_publishing_settings", "{}") or "{}")
+        state = json.loads(db.get_meta("social_publishing_state_v1", "{}") or "{}")
+    except Exception:
+        return False
+    identity = str(payload.get("id") or (
+        str(payload.get("symbol") or "unknown") + ":" + str(payload.get("side") or "")
+    ))
+    try:
+        pnl = float(payload.get("realized_pnl")) if payload.get("realized_pnl") is not None else None
+    except (TypeError, ValueError):
+        pnl = None
+    targets = []
+    for platform in sorted(_ALLOWED):
+        cfg = (settings.get("platforms") or {}).get(platform) or {}
+        if not cfg.get("enabled") or not cfg.get("results_enabled"):
+            continue
+        mode = cfg.get("result_filter", "all")
+        if pnl is not None and ((mode == "profit" and pnl <= 0) or (mode == "loss" and pnl >= 0)):
+            continue
+        if pnl is not None and pnl > 0 and pnl < float(cfg.get("min_profit_usdt") or 0):
+            continue
+        if pnl is not None and pnl < 0 and float(cfg.get("max_loss_usdt") or 0) > 0 and abs(pnl) > float(cfg.get("max_loss_usdt") or 0):
+            continue
+        targets.append(platform)
+    if not targets:
+        return True
+    return all(bool(state.get(f"{platform}:closed:{identity}")) for platform in targets)
+
+
 def _fernet() -> Fernet:
     raw = (os.getenv("SOCIAL_CREDENTIALS_KEY") or "").strip()
     if not raw:
@@ -1015,6 +1047,8 @@ def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
         return
     start_worker()
     queued_payload = dict(payload or {})
+    if event_type == "closed" and _closed_event_already_completed(queued_payload):
+        return
     if event_type == "signal":
         queued_payload["_social_event_created_at"] = datetime.now(timezone.utc).isoformat()
         # Do not persist or retry a signal: a later scan will produce a fresh one.
