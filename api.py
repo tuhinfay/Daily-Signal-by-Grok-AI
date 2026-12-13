@@ -80,15 +80,79 @@ def _exchange_action_lock(trade):
     with _exchange_action_locks_guard:
         return _exchange_action_locks.setdefault(key, threading.Lock())
 
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# Cross-origin access is disabled unless an operator explicitly allowlists trusted
+# dashboard origins. Same-origin browser requests do not require CORS.
+_ALLOWED_ORIGINS = [x.strip().rstrip("/") for x in os.environ.get("APP_ALLOWED_ORIGINS", "").split(",") if x.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
+    allow_credentials=True,
+    max_age=600,
+)
 
 # Backend-only password authentication with an HttpOnly session cookie.
-# Override APP_PASSWORD / APP_USERNAME in the hosting environment.
+# Keep the requested temporary default password; configure a strong APP_PASSWORD
+# before exposing this dashboard publicly.
 import hmac, hashlib
 _APP_PASSWORD = os.environ.get("APP_PASSWORD", "4980")
 _APP_USERNAME = os.environ.get("APP_USERNAME", "admin")
 _SESSION_COOKIE = "daily_signal_session"
 _SESSION_TTL = 12 * 60 * 60
+_session_secret = os.environ.get("APP_SESSION_SECRET", "").strip().encode("utf-8")
+# A process-random fallback prevents predictable session forgery when no secret is
+# configured. Sessions are intentionally invalidated on process restart in that case.
+_SESSION_SIGNING_KEY = hashlib.sha256(_session_secret).digest() if _session_secret else secrets.token_bytes(32)
+_LOGIN_FAILURE_LIMIT = 5
+_LOGIN_WINDOW_SECONDS = 15 * 60
+_LOGIN_LOCK_SECONDS = 15 * 60
+_LOGIN_ATTEMPTS = {}
+_LOGIN_ATTEMPTS_LOCK = threading.Lock()
+
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    return response
+
+def _login_client_key(request):
+    # Do not trust arbitrary X-Forwarded-For values supplied by clients.
+    return str(getattr(getattr(request, "client", None), "host", None) or "unknown")[:96]
+
+def _login_lock_remaining(client_key):
+    now = time_mod.monotonic()
+    with _LOGIN_ATTEMPTS_LOCK:
+        state = _LOGIN_ATTEMPTS.get(client_key)
+        if not state:
+            return 0
+        blocked_until = float(state.get("blocked_until") or 0)
+        if blocked_until > now:
+            return max(1, int(blocked_until - now + 0.999))
+        if now - float(state.get("window_started") or now) >= _LOGIN_WINDOW_SECONDS:
+            _LOGIN_ATTEMPTS.pop(client_key, None)
+        return 0
+
+def _record_login_failure(client_key):
+    now = time_mod.monotonic()
+    with _LOGIN_ATTEMPTS_LOCK:
+        if len(_LOGIN_ATTEMPTS) > 4096:
+            expired = [key for key, value in _LOGIN_ATTEMPTS.items()
+                       if now - float(value.get("window_started") or now) >= _LOGIN_WINDOW_SECONDS
+                       and float(value.get("blocked_until") or 0) <= now]
+            for key in expired:
+                _LOGIN_ATTEMPTS.pop(key, None)
+        state = _LOGIN_ATTEMPTS.get(client_key)
+        if not state or now - float(state.get("window_started") or now) >= _LOGIN_WINDOW_SECONDS:
+            state = {"window_started": now, "failures": 0, "blocked_until": 0}
+        state["failures"] = int(state.get("failures") or 0) + 1
+        if state["failures"] >= _LOGIN_FAILURE_LIMIT:
+            state["blocked_until"] = now + _LOGIN_LOCK_SECONDS
+        _LOGIN_ATTEMPTS[client_key] = state
+        return max(1, int(state["blocked_until"] - now + 0.999)) if state.get("blocked_until") else 0
 
 LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daily Signal · Login</title><style>\n*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#060a12;color:#eef3ff;font:15px system-ui,sans-serif}.panel{width:min(360px,calc(100% - 40px));padding:28px;border:1px solid #25334a;border-radius:16px;background:#0c1322;box-shadow:0 18px 60px #0008}h1{font-size:21px;margin:0 0 8px}p{color:#93a4bf;margin:0 0 22px}.field{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #34435d;border-radius:9px;background:#060a12;color:#fff;font-size:16px}.btn{width:100%;padding:13px;border:0;border-radius:9px;background:#0891b2;color:white;font-weight:800;font-size:15px}.err{color:#fb7185;min-height:20px;margin-top:12px}\n
 /* Premium Social & Public Publishing workspace */
@@ -136,7 +200,7 @@ LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta
 
 def _make_session_token():
     expires = str(int(time_mod.time()) + _SESSION_TTL)
-    sig = hmac.new(_APP_PASSWORD.encode(), expires.encode(), hashlib.sha256).hexdigest()
+    sig = hmac.new(_SESSION_SIGNING_KEY, expires.encode(), hashlib.sha256).hexdigest()
     return expires + "." + sig
 
 def _valid_session(token):
@@ -144,7 +208,7 @@ def _valid_session(token):
         expires, supplied = token.split(".", 1)
         if int(expires) < int(time_mod.time()) or int(expires) > int(time_mod.time()) + _SESSION_TTL + 60:
             return False
-        expected = hmac.new(_APP_PASSWORD.encode(), expires.encode(), hashlib.sha256).hexdigest()
+        expected = hmac.new(_SESSION_SIGNING_KEY, expires.encode(), hashlib.sha256).hexdigest()
         return secrets.compare_digest(supplied, expected)
     except Exception:
         return False
@@ -162,13 +226,27 @@ async def require_dashboard_password(request, call_next):
 
 @app.post("/api/login")
 async def dashboard_login(request: Request, body: Dict[str, Any]):
+    client_key = _login_client_key(request)
+    retry_after = _login_lock_remaining(client_key)
+    if retry_after:
+        return JSONResponse({"ok": False, "error": "Too many login attempts. Try again later."},
+                            status_code=429, headers={"Retry-After": str(retry_after)})
     username = str(body.get("username") or "")
     password = str(body.get("password") or "")
-    if not (secrets.compare_digest(username, _APP_USERNAME) and secrets.compare_digest(password, _APP_PASSWORD)):
+    valid = secrets.compare_digest(username, _APP_USERNAME) and secrets.compare_digest(password, _APP_PASSWORD)
+    if not valid:
+        retry_after = _record_login_failure(client_key)
+        if retry_after:
+            return JSONResponse({"ok": False, "error": "Too many login attempts. Try again later."},
+                                status_code=429, headers={"Retry-After": str(retry_after)})
         return JSONResponse({"ok":False,"error":"Incorrect username or password"}, status_code=401)
+    with _LOGIN_ATTEMPTS_LOCK:
+        _LOGIN_ATTEMPTS.pop(client_key, None)
     response = JSONResponse({"ok":True})
     # Secure cookies on HTTPS deployments, including reverse proxies.
-    secure_cookie = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https"
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    force_secure = os.environ.get("APP_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes", "on")
+    secure_cookie = force_secure or request.url.scheme == "https" or forwarded_proto == "https"
     response.set_cookie(_SESSION_COOKIE, _make_session_token(), max_age=_SESSION_TTL,
         httponly=True, secure=secure_cookie, samesite="lax", path="/")
     return response
@@ -4113,6 +4191,7 @@ def daily_open_cache_loop():
 def startup():
     global _monitor_running, _account, _trades
     db.init_db(getattr(config, "DEMO_BALANCE", 10000))
+    social_publishing.start_worker()  # Resume any durable publishing outbox items after DB initialization.
     _account = db.load_account()
     _trades = db.load_trades()
     # Restore the user's saved preference; auto-scan state must not be reset on deploy.

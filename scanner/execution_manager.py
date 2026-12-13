@@ -311,6 +311,42 @@ def _position_params(exchange_id: str, side: str, margin_mode: str) -> dict:
     return get_exchange_adapter(exchange_id).position_params(side)
 
 
+def _size_order_for_notional(client: Any, symbol: str, market: dict,
+                             notional_usd: float, reference_price: float) -> tuple[float, float, float]:
+    """Recalculate executable quantity and all venue limits at the exact sizing quote."""
+    price = float(reference_price or 0)
+    notional = float(notional_usd or 0)
+    if price <= 0 or notional <= 0:
+        raise RuntimeError("INVALID_ORDER_SIZING_PRICE_OR_NOTIONAL")
+    contract_size = float(market.get("contractSize") or 1)
+    if contract_size <= 0:
+        raise RuntimeError("INVALID_MARKET_CONTRACT_SIZE")
+    minimum_notional = _minimum_order_notional(client, market, price)
+    if notional + 1e-9 < minimum_notional:
+        raise RuntimeError(
+            f"BELOW_MINIMUM_NOTIONAL (need at least {minimum_notional:.4f} USDT; requested {notional:.4f} USDT)"
+        )
+    raw_amount = (notional / price) / contract_size
+    amount = float(client.amount_to_precision(symbol, raw_amount))
+    if amount <= 0:
+        raise RuntimeError("ORDER_AMOUNT_ROUNDED_TO_ZERO")
+    limits = market.get("limits") or {}
+    amount_limits = limits.get("amount") or {}
+    cost_limits = limits.get("cost") or {}
+    min_amount, max_amount = amount_limits.get("min"), amount_limits.get("max")
+    min_cost, max_cost = cost_limits.get("min"), cost_limits.get("max")
+    if min_amount is not None and amount < float(min_amount):
+        raise RuntimeError(f"BELOW_MINIMUM_AMOUNT ({min_amount})")
+    if max_amount is not None and amount > float(max_amount):
+        raise RuntimeError(f"ABOVE_MAXIMUM_AMOUNT ({max_amount})")
+    actual_notional = amount * contract_size * price
+    if min_cost is not None and actual_notional + 1e-9 < float(min_cost):
+        raise RuntimeError(f"BELOW_MINIMUM_NOTIONAL ({min_cost} USDT)")
+    if max_cost is not None and actual_notional - 1e-9 > float(max_cost):
+        raise RuntimeError(f"ABOVE_MAXIMUM_NOTIONAL ({max_cost} USDT)")
+    return amount, actual_notional, contract_size
+
+
 def execute_entry(
     *,
     exchange_ids: list[str],
@@ -371,43 +407,39 @@ def execute_entry(
             row.update({"leverage": leverage, "margin_required": round(margin_required, 8), "available_usdt": round(free, 8)})
             if free + 1e-9 < required:
                 raise RuntimeError(f"INSUFFICIENT_EXCHANGE_BALANCE (need {required:.4f} USDT; available {free:.4f} USDT)")
-            contract_size = float(market.get("contractSize") or 1)
-            minimum_notional = _minimum_order_notional(client, market, reference_price)
-            if float(notional_usd) + 1e-9 < minimum_notional:
-                raise RuntimeError(
-                    f"BELOW_MINIMUM_NOTIONAL (need at least {minimum_notional:.4f} USDT; "
-                    f"requested {float(notional_usd):.4f} USDT)"
-                )
-            raw_amount = (float(notional_usd) / reference_price) / contract_size
-            amount = float(client.amount_to_precision(market_symbol, raw_amount))
-            if amount <= 0:
-                raise RuntimeError("ORDER_AMOUNT_ROUNDED_TO_ZERO")
-            limits = market.get("limits") or {}
-            amount_limits = limits.get("amount") or {}
-            cost_limits = limits.get("cost") or {}
-            min_amount, max_amount = amount_limits.get("min"), amount_limits.get("max")
-            min_cost, max_cost = cost_limits.get("min"), cost_limits.get("max")
-            if min_amount is not None and amount < float(min_amount):
-                raise RuntimeError(f"BELOW_MINIMUM_AMOUNT ({min_amount})")
-            if max_amount is not None and amount > float(max_amount):
-                raise RuntimeError(f"ABOVE_MAXIMUM_AMOUNT ({max_amount})")
-            actual_notional = amount * contract_size * reference_price
-            if min_cost is not None and actual_notional < float(min_cost):
-                raise RuntimeError(f"BELOW_MINIMUM_NOTIONAL ({min_cost} USDT)")
-            if max_cost is not None and actual_notional > float(max_cost):
-                raise RuntimeError(f"ABOVE_MAXIMUM_NOTIONAL ({max_cost} USDT)")
+            amount, actual_notional, contract_size = _size_order_for_notional(
+                client, market_symbol, market, notional_usd, reference_price
+            )
             _configure_entry_settings(client, exchange_id, mode, market_symbol, leverage, margin_mode)
-            # Read the executable-side quote only after all slower preflight/configuration
-            # requests, so sizing uses a price as close as possible to order submission.
-            if str(order_type or "MARKET").upper() == "MARKET":
+            # Fetch the executable-side quote after all slower setup calls. Market
+            # quantity MUST be recalculated from this final quote immediately before submit.
+            normalized_order_type = str(order_type or "MARKET").upper()
+            if normalized_order_type not in ("MARKET", "LIMIT"):
+                raise RuntimeError("UNSUPPORTED_ORDER_TYPE")
+            if normalized_order_type == "MARKET":
                 reference_price = _fetch_reference_price(client, market_symbol, side)
+                amount, actual_notional, contract_size = _size_order_for_notional(
+                    client, market_symbol, market, notional_usd, reference_price
+                )
+            normalized_side = str(side or "").upper()
+            if normalized_side not in ("LONG", "SHORT"):
+                raise RuntimeError("INVALID_POSITION_SIDE")
+            if normalized_side == "LONG" and (float(stop_loss) >= reference_price or
+                    (take_profit is not None and float(take_profit) <= reference_price)):
+                raise RuntimeError("PROTECTION_LEVELS_CROSSED_BY_LATEST_MARKET_PRICE")
+            if normalized_side == "SHORT" and (float(stop_loss) <= reference_price or
+                    (take_profit is not None and float(take_profit) >= reference_price)):
+                raise RuntimeError("PROTECTION_LEVELS_CROSSED_BY_LATEST_MARKET_PRICE")
             row["exchange_reference_price"] = reference_price
+            row["sizing_price"] = reference_price
+            row["amount"] = amount
+            row["actual_notional"] = round(actual_notional, 8)
             params = _position_params(exchange_id, side, margin_mode)
             params["stopLoss"] = {"triggerPrice": client.price_to_precision(market_symbol, float(stop_loss))}
             if take_profit is not None:
                 params["takeProfit"] = {"triggerPrice": client.price_to_precision(market_symbol, float(take_profit))}
-            order_side = "buy" if side == "LONG" else "sell"
-            kind = "market" if order_type == "MARKET" else "limit"
+            order_side = "buy" if normalized_side == "LONG" else "sell"
+            kind = "market" if normalized_order_type == "MARKET" else "limit"
             order_price = None if kind == "market" else client.price_to_precision(market_symbol, float(price))
             order = client.create_order(market_symbol, kind, order_side, amount, order_price, params)
             order_id = str(order.get("id") or "")
@@ -717,6 +749,7 @@ def update_position_stop(
                 raise RuntimeError("BYBIT_POSITION_STOP_ENDPOINT_UNAVAILABLE")
             payload = {
                 "category": "linear", "symbol": market.get("id"),
+                "tpslMode": "Full",
                 "positionIdx": 1 if wanted == "LONG" else 2,
                 "stopLoss": client.price_to_precision(market_symbol, float(stop_loss)),
             }
@@ -785,6 +818,7 @@ def update_position_trailing(
             distance = mark * rate / 100.0
             params = {
                 "category": "linear", "symbol": market.get("id"),
+                "tpslMode": "Full",
                 "positionIdx": 1 if wanted == "LONG" else 2,
                 "trailingStop": client.price_to_precision(market_symbol, distance),
             }
@@ -1130,28 +1164,9 @@ def preflight_entry(
                         "required_with_fee_reserve": round(required, 8)})
             if free + 1e-9 < required:
                 raise RuntimeError(f"INSUFFICIENT_EXCHANGE_BALANCE (need {required:.4f} USDT; available {free:.4f} USDT)")
-            contract_size = float(market.get("contractSize") or 1)
-            minimum_notional = _minimum_order_notional(client, market, float(price))
-            if float(notional_usd) + 1e-9 < minimum_notional:
-                raise RuntimeError(
-                    f"BELOW_MINIMUM_NOTIONAL (need at least {minimum_notional:.4f} USDT; "
-                    f"requested {float(notional_usd):.4f} USDT)"
-                )
-            amount = float(client.amount_to_precision(market_symbol, (float(notional_usd) / float(price)) / contract_size))
-            limits = market.get("limits") or {}
-            amount_limits = limits.get("amount") or {}
-            cost_limits = limits.get("cost") or {}
-            min_amount, max_amount = amount_limits.get("min"), amount_limits.get("max")
-            min_cost, max_cost = cost_limits.get("min"), cost_limits.get("max")
-            actual_notional = amount * contract_size * float(price)
-            if amount <= 0 or (min_amount is not None and amount < float(min_amount)):
-                raise RuntimeError(f"BELOW_MINIMUM_AMOUNT ({min_amount})")
-            if max_amount is not None and amount > float(max_amount):
-                raise RuntimeError(f"ABOVE_MAXIMUM_AMOUNT ({max_amount})")
-            if min_cost is not None and actual_notional < float(min_cost):
-                raise RuntimeError(f"BELOW_MINIMUM_NOTIONAL ({min_cost} USDT)")
-            if max_cost is not None and actual_notional > float(max_cost):
-                raise RuntimeError(f"ABOVE_MAXIMUM_NOTIONAL ({max_cost} USDT)")
+            amount, actual_notional, contract_size = _size_order_for_notional(
+                client, market_symbol, market, notional_usd, float(price)
+            )
             row.update({"status": "READY", "amount": amount, "order_notional": round(actual_notional, 8),
                         "contract_size": contract_size, "protection": "NATIVE_STOP" + ("_AND_TP2" if take_profit is not None else "")})
         except Exception as exc:

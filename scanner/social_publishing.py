@@ -11,6 +11,8 @@ import os
 import queue
 import random
 import threading
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from functools import lru_cache
@@ -29,6 +31,35 @@ _LOCK = threading.RLock()
 _ALLOWED = {"telegram", "facebook", "binance_square"}
 _EVENT_QUEUE = queue.Queue()
 _WORKER_STARTED = False
+_OUTBOX_META_KEY = "social_publishing_outbox_v1"
+_OUTBOX_MAX_ITEMS = 1000
+_OUTBOX_MAX_ATTEMPTS = 5
+
+def _read_outbox():
+    try:
+        rows = json.loads(db.get_meta(_OUTBOX_META_KEY, "[]") or "[]")
+        return [row for row in rows if isinstance(row, dict) and row.get("id") and row.get("event_type")]
+    except Exception:
+        return []
+
+def _write_outbox(rows):
+    db.set_meta(_OUTBOX_META_KEY, json.dumps(rows, separators=(",", ":")))
+
+def _update_outbox_attempt(event_id, attempts):
+    with _LOCK:
+        rows = _read_outbox()
+        for row in rows:
+            if row.get("id") == event_id:
+                row["attempts"] = int(attempts)
+                break
+        _write_outbox(rows)
+
+def _remove_outbox_event(event_id):
+    if not event_id:
+        return
+    with _LOCK:
+        rows = [row for row in _read_outbox() if row.get("id") != event_id]
+        _write_outbox(rows)
 
 
 def _fernet() -> Fernet:
@@ -740,12 +771,19 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
         daily = rows.get(platform) if isinstance(rows.get(platform), dict) else {}
         if daily.get("date") != today:
             daily = {"date": today, "count": 0, "last": ""}
-        if int(daily.get("count") or 0) >= int(cfg.get("daily_limit") or 20):
+        default_daily_limit = 100 if platform == "binance_square" else 20
+        default_gap_minutes = 15 if platform == "binance_square" else 5
+        try:
+            daily_limit = max(1, min(500, int(cfg.get("daily_limit", default_daily_limit) or default_daily_limit)))
+            min_gap_minutes = max(0, min(1440, int(cfg.get("min_gap_minutes", default_gap_minutes))))
+        except (TypeError, ValueError):
+            daily_limit, min_gap_minutes = default_daily_limit, default_gap_minutes
+        if int(daily.get("count") or 0) >= daily_limit:
             continue
         if daily.get("last"):
             try:
                 elapsed = (now - datetime.fromisoformat(daily["last"])).total_seconds() / 60
-                if elapsed < int(cfg.get("min_gap_minutes") or 0):
+                if elapsed < min_gap_minutes:
                     continue
             except Exception:
                 pass
@@ -829,10 +867,14 @@ def safe_error(exc: Exception) -> str:
 
 def _event_worker() -> None:
     while True:
-        event_type, payload = _EVENT_QUEUE.get()
+        event_type, queued_payload = _EVENT_QUEUE.get()
+        event_id = queued_payload.pop("_social_outbox_id", None)
+        attempts = int(queued_payload.pop("_social_attempts", 0) or 0)
+        retry = False
         try:
-            results = publish_auto_event(event_type, payload)
-            symbol = str(payload.get("symbol") or "unknown")
+            results = publish_auto_event(event_type, queued_payload)
+            symbol = str(queued_payload.get("symbol") or "unknown")
+            failed = any(str(status).startswith("FAILED:") for status in (results or {}).values())
             if not results:
                 print(f"[social-publishing] auto {event_type} {symbol}: no post (check signal eligibility, platform toggles, time window, dedupe and limits)")
             else:
@@ -841,21 +883,61 @@ def _event_worker() -> None:
                         print(f"[social-publishing] auto {event_type} {symbol} {platform}: POSTED")
                     else:
                         print(f"[social-publishing] auto {event_type} {symbol} {platform}: {status}")
+            retry = failed
         except Exception as exc:
             print("[social-publishing] background event failed:", safe_error(exc))
+            retry = True
         finally:
+            if retry and event_id and attempts < _OUTBOX_MAX_ATTEMPTS:
+                attempts += 1
+                _update_outbox_attempt(event_id, attempts)
+                # Network retries run only on this background worker, never on
+                # scanner or trade-price threads. The pending record survives restart.
+                time.sleep(min(5 * (2 ** (attempts - 1)), 60))
+                _EVENT_QUEUE.put((event_type, {
+                    **queued_payload, "_social_outbox_id": event_id,
+                    "_social_attempts": attempts,
+                }))
+            else:
+                if retry:
+                    print(f"[social-publishing] outbox event {event_id or 'unknown'} exhausted retries")
+                _remove_outbox_event(event_id)
             _EVENT_QUEUE.task_done()
 
 
-def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
-    """Queue auto posts so network calls never block scanner or trade-price loops."""
+def start_worker() -> None:
+    """Restore persisted pending events and start the single publishing worker."""
     global _WORKER_STARTED
     with _LOCK:
-        if not _WORKER_STARTED:
-            worker = threading.Thread(target=_event_worker, name="social-publishing-worker", daemon=True)
-            worker.start()
-            _WORKER_STARTED = True
-        queued_payload = dict(payload or {})
-        if str(event_type).lower() == "signal":
-            queued_payload.setdefault("_social_event_created_at", datetime.now(timezone.utc).isoformat())
-        _EVENT_QUEUE.put((str(event_type), queued_payload))
+        if _WORKER_STARTED:
+            return
+        for row in _read_outbox():
+            payload = dict(row.get("payload") or {})
+            payload["_social_outbox_id"] = row["id"]
+            payload["_social_attempts"] = int(row.get("attempts") or 0)
+            _EVENT_QUEUE.put((str(row["event_type"]), payload))
+        worker = threading.Thread(target=_event_worker, name="social-publishing-worker", daemon=True)
+        worker.start()
+        _WORKER_STARTED = True
+
+
+def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
+    """Persist an auto post before queueing it, so VPS restarts cannot drop it."""
+    start_worker()
+    queued_payload = dict(payload or {})
+    if str(event_type).lower() == "signal":
+        queued_payload.setdefault("_social_event_created_at", datetime.now(timezone.utc).isoformat())
+    event_id = uuid.uuid4().hex
+    row = {"id": event_id, "event_type": str(event_type),
+           "payload": queued_payload, "attempts": 0,
+           "queued_at": datetime.now(timezone.utc).isoformat()}
+    with _LOCK:
+        rows = _read_outbox()
+        if len(rows) >= _OUTBOX_MAX_ITEMS:
+            print("[social-publishing] durable outbox is full; event was not queued")
+            return
+        rows.append(row)
+        _write_outbox(rows)
+        _EVENT_QUEUE.put((str(event_type), {
+            **queued_payload, "_social_outbox_id": event_id, "_social_attempts": 0,
+        }))

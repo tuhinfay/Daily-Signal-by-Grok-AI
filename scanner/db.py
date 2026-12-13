@@ -65,7 +65,15 @@ def _detect_backend() -> str:
             print("[db] Using PostgreSQL with warm connection pool (DATABASE_URL)")
             return _backend
         except Exception as e:
-            print(f"[db] Postgres unavailable ({e}); falling back to SQLite")
+            fallback_enabled = os.environ.get("DATABASE_FALLBACK_TO_SQLITE", "").strip().lower() in ("1", "true", "yes", "on")
+            if not fallback_enabled:
+                # Never create/use a second empty database during a transient
+                # PostgreSQL outage: that can hide live trades and split balances.
+                raise RuntimeError(
+                    "POSTGRES_DATABASE_UNAVAILABLE; refusing silent SQLite fallback. "
+                    "Restore DATABASE_URL connectivity or explicitly set DATABASE_FALLBACK_TO_SQLITE=1."
+                ) from e
+            print(f"[db] Postgres unavailable ({e}); explicit SQLite fallback enabled")
     _backend = "sqlite"
     print(f"[db] Using SQLite at {_sqlite_path}")
     return _backend
