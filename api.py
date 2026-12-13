@@ -3156,6 +3156,7 @@ def _run_paper_auto_bot(signals):
                         trade["last_exit_error"] = exchange_close.get("failures") or "Exchange close not confirmed"
                         continue
                 else:
+                    _record_paper_trade_fee(trade, qty * price, "taker", "auto-signal-exit:" + str(trade.get("id")))
                     _account["balance"] = round(float(_account.get("balance") or 0)+pnl, 2); _account["realized_pnl"] = round(float(_account.get("realized_pnl") or 0)+pnl, 2)
                 _freeze_trade_market_context(trade)
                 trade.update({"status":"CLOSED", "hit":"AUTO_SIGNAL_EXIT", "close_price":price, "realized_pnl":None if trade.get("exchange_executions") else round(float(trade.get("realized_pnl") or 0)+pnl,4), "pnl_sync_pending":bool(trade.get("exchange_executions")), "pnl_source":"exchange_price_estimate_excludes_fees_and_funding" if trade.get("exchange_executions") else "paper_simulation", "unrealized_pnl":0.0, "closed_at":datetime.now(timezone.utc).isoformat(), "needs_alert":True}); db.save_trade(trade)
