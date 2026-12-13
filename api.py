@@ -2315,8 +2315,9 @@ def _stats() -> Dict[str, Any]:
     wins = sum(1 for pnl in pnl_values if pnl > 0)
     losses = sum(1 for pnl in pnl_values if pnl < 0)
     breakeven = len(closed) - wins - losses
-    total_pnl = sum(pnl_values)
     open_trades = [t for t in _trades.values() if t.get("status") == "OPEN"]
+    realized_open_pnl = sum(float(t.get("realized_pnl") or 0) for t in open_trades)
+    total_pnl = sum(pnl_values) + realized_open_pnl
     unrealized_pnl = sum(float(t.get("unrealized_pnl") or 0) for t in open_trades)
     decisive = wins + losses
     wr = (wins / decisive * 100) if decisive else 0
@@ -2328,6 +2329,7 @@ def _stats() -> Dict[str, Any]:
         "win_rate": round(wr, 1),
         "total_pnl": round(total_pnl, 2),
         "open": len(open_trades),
+        "realized_open_pnl": round(realized_open_pnl, 2),
         "unrealized_pnl": round(unrealized_pnl, 2),
     }
 
