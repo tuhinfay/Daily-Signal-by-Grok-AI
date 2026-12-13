@@ -107,8 +107,6 @@ def _closed_trade_pnl_ready(payload: Dict[str, Any]) -> bool:
         return False
     executions = payload.get("exchange_executions") or {}
     if executions:
-        if not payload.get("exchange_close_confirmed"):
-            return False
         closed_rows = [row for row in executions.values()
                        if isinstance(row, dict) and str(row.get("status") or "").upper() == "CLOSED"]
         if not closed_rows or any(row.get("net_realized_pnl") is None for row in closed_rows):
