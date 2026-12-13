@@ -2937,6 +2937,13 @@ def _run_paper_auto_bot(signals):
                     position["dca_last_zone_id"] = plan.get("zone_id")
                     position["dca_zone_rearmed"] = False
                 position.setdefault("dca_history", []).append({"price": round(float(add_fill_price), 12), "qty": round(add_qty, 8), "notional": round(add_notional, 8), "margin": round(add_margin, 8), "created_at": now.isoformat(), "auto": True, "exchange": bool(position.get("exchange_executions")), "trigger_mode": plan.get("trigger_mode", "TRADITIONAL"), "reason": plan.get("reason"), "zone_id": plan.get("zone_id")})
+                if not position.get("exchange_executions"):
+                    _record_paper_trade_fee(position, add_notional, "taker", "auto-bot-dca:" + str(position.get("id")) + ":" + str(adds + 1))
+                else:
+                    rates = _binance_main_fee_rates(position.get("symbol") or "")
+                    position["trading_fees_usdt"] = round(float(position.get("trading_fees_usdt") or 0) + add_notional * float(rates.get("taker") or 0.0005), 8)
+                    position["fee_rate_source"] = rates.get("source")
+                    position["fee_rates_verified"] = bool(rates.get("verified"))
                 position["current_price"] = mark
                 if position.get("scalp_full_exit"):
                     tp_pct = float(position.get("scalp_tp_pct") or cfg.get("scalp_tp_pct") or 0.5) / 100.0
