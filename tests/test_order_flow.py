@@ -13,6 +13,7 @@ class OrderFlowTests(unittest.TestCase):
             order_flow._funding_cache.clear()
             order_flow._funding_refresh_at.clear()
             order_flow._cvd_seeded.clear()
+            order_flow._cvd_seed_attempt_at.clear()
 
     def test_aggtrade_buyer_taker_is_positive_and_buyer_maker_negative(self):
         now = int(time.time() * 1000)
