@@ -1718,19 +1718,8 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
         return
     _trade_indicator_frames[key] = {tf: frame.copy() for tf, frame in frames.items()}
     trends = _timeframe_trend_map(frames)
-    daily_frame = frames.get("1d")
-    if daily_frame is not None and len(daily_frame) >= 3:
-        try:
-            daily_row = daily_frame.iloc[-1]
-            two_day_base = float(daily_frame["close"].iloc[-3])
-            daily_context = dict(_daily_market_context_cache.get(key) or {})
-            daily_context.update({"daily_open": float(daily_row["open"]),
-                                  "daily_high": float(daily_row["high"]),
-                                  "daily_low": float(daily_row["low"]),
-                                  "daily_2d_base_close": two_day_base if two_day_base > 0 else None})
-            _daily_market_context_cache[key] = daily_context
-        except (TypeError, ValueError, KeyError, IndexError):
-            pass
+    # Keep the active UTC daily candle context from get_daily_market_context().
+    # The indicator frames below intentionally contain completed candles only.
     def _indicator_value(frame, column):
         try:
             if frame is None or len(frame) < 52:
@@ -3290,7 +3279,7 @@ def run_scan(top_n: int = 12):
             ]
             for position in open_symbol_positions:
                 position["market_structure"] = dict(structure_snapshot)
-                for field in ("daily_open", "daily_high", "daily_low", "change_7d_pct", "change_30d_pct", "change_1y_pct"):
+                for field in ("daily_open", "daily_high", "daily_low", "rolling_24h_open", "rolling_24h_high", "rolling_24h_low", "change_1d_pct", "change_2d_pct", "change_7d_pct", "change_30d_pct", "change_1y_pct"):
                     if structure_snapshot.get(field) is not None:
                         position[field] = structure_snapshot[field]
                 cached_24h = _daily_open_cache.get(_market_symbol_key(sym)) or {}
@@ -6421,7 +6410,7 @@ function marketSummaryHTML(t){
  const pct=(v)=>'<span class="'+(Number(v)>=0?'up':'dn')+'">'+(v==null?'—':(Number(v)>0?'+':'')+fmt(v)+'%')+'</span>';
  const dayOpen=Number(t.daily_open)||0,livePrice=Number(t.current_price||t.market_price||t.price)||0;
  const dayPct=dayOpen>0&&livePrice>0?((livePrice/dayOpen-1)*100):t.change_1d_pct;
- return '<div class="market-summary"><span class="ms-label">24H</span><span>O: <b class="open">'+price(t.rolling_24h_open??t.daily_open)+'</b></span><span>H: <b class="high">'+price(t.rolling_24h_high??t.daily_high)+'</b></span><span>L: <b class="low">'+price(t.rolling_24h_low??t.daily_low)+'</b></span><span>1D (06:00 BD) '+pct(dayPct)+'</span><span>2D '+pct(t.change_2d_pct)+'</span><span>7D '+pct(t.change_7d_pct)+'</span><span>30D '+pct(t.change_30d_pct)+'</span><span>1Y '+pct(t.change_1y_pct)+'</span><span>S: <b class="support">'+price(m.support)+'</b></span><span>R: <b class="resistance">'+price(m.resistance)+'</b></span></div>';
+ return '<div class="market-summary"><span class="ms-label">24H</span><span>O: <b class="open">'+price(t.rolling_24h_open??m.rolling_24h_open??t.daily_open)+'</b></span><span>H: <b class="high">'+price(t.rolling_24h_high??m.rolling_24h_high??t.daily_high)+'</b></span><span>L: <b class="low">'+price(t.rolling_24h_low??m.rolling_24h_low??t.daily_low)+'</b></span><span>1D (06:00 BD) '+pct(dayPct)+'</span><span>2D '+pct(t.change_2d_pct)+'</span><span>7D '+pct(t.change_7d_pct)+'</span><span>30D '+pct(t.change_30d_pct)+'</span><span>1Y '+pct(t.change_1y_pct)+'</span><span>S: <b class="support">'+price(m.support)+'</b></span><span>R: <b class="resistance">'+price(m.resistance)+'</b></span></div>';
 }
 function setAcc(a){if(!a)return;sBal.textContent='$'+fmt(a.balance);sEq.textContent='$'+fmt(a.equity);sReal.textContent=(a.realized_pnl>=0?'+':'')+'$'+fmt(a.realized_pnl);sReal.className=a.realized_pnl>=0?'up':'dn';if(window.aBal){if(window.aStart)aStart.textContent='$'+fmt(a.start_balance);aBal.textContent='$'+fmt(a.balance);aAvailable.textContent='$'+fmt(a.available_balance??a.balance);aUsedMargin.textContent='$'+fmt(a.used_margin??0);aEq.textContent='$'+fmt(a.equity);const unrealized=Number(a.unrealized_pnl??(Number(a.equity||0)-Number(a.balance||0)));aUnrealized.textContent=(unrealized>=0?'+':'-')+'$'+fmt(Math.abs(unrealized));aUnrealized.className=unrealized>=0?'up':'dn';aReal.textContent=(Number(a.realized_pnl||0)>=0?'+':'-')+'$'+fmt(Math.abs(Number(a.realized_pnl||0)));aReal.className=Number(a.realized_pnl||0)>=0?'up':'dn';}}
 function renderStats(st,el){if(!st||!el)return;el.innerHTML=`
