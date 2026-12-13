@@ -3380,6 +3380,22 @@ def _infer_exchange_close_reason(trade: Dict[str, Any], close_price: float) -> s
         side = str(trade.get("side") or "").upper()
         if price <= 0 or entry <= 0 or side not in ("LONG", "SHORT"):
             return "EXCHANGE_POSITION_CLOSED"
+        def _stop_exit_reason():
+            initial_stop = float(trade.get("initial_stop_loss") or 0)
+            current_stop = float(trade.get("stop_loss") or 0)
+            label, _ = _classify_trailing_exit_hit(
+                "SL", side, entry, initial_stop, current_stop,
+                bool(trade.get("trailing_active")),
+                bool(trade.get("smart_trailing_last_stop")),
+                bool(trade.get("tp1_filled")),
+            )
+            if label and label != "SL":
+                return label
+            if trade.get("trailing_active") or trade.get("smart_trailing_last_stop") or trade.get("tp1_filled"):
+                favorable = (price > entry) if side == "LONG" else (price < entry)
+                return "TP_TRAILING" if favorable else "SL_TRAILING"
+            return "SL"
+
         for row in (trade.get("exchange_executions") or {}).values():
             close_ids = {str(value) for value in (row.get("close_order_ids") or []) if value}
             tp_ids = row.get("take_profit_order_ids") or {}
@@ -3395,24 +3411,20 @@ def _infer_exchange_close_reason(trade: Dict[str, Any], close_price: float) -> s
                 return "TP_TRAILING" if favorable else "SL_TRAILING"
             stop_id = row.get("stop_order_id")
             if stop_id and str(stop_id) in close_ids:
-                label, _ = _classify_trailing_exit_hit(
-                    "SL", side, entry,
-                    float(trade.get("initial_stop_loss") or trade.get("stop_loss") or 0),
-                    float(trade.get("stop_loss") or 0),
-                    bool(trade.get("trailing_active")),
-                    bool(trade.get("smart_trailing_last_stop")),
-                    bool(trade.get("tp1_filled")),
-                )
-                return label or "SL"
+                return _stop_exit_reason()
             for order_type in (row.get("close_order_types") or []):
                 normalized_type = str(order_type).upper()
                 if "TRAIL" in normalized_type:
                     favorable = (price > entry) if side == "LONG" else (price < entry)
                     return "TP_TRAILING" if favorable else "SL_TRAILING"
                 if "TAKE_PROFIT" in normalized_type or normalized_type in ("TP", "LIMIT_MAKER"):
+                    tp2 = float(trade.get("tp2") or 0)
+                    if tp2 > 0 and ((side == "LONG" and price >= tp2 * 0.9985) or
+                                    (side == "SHORT" and price <= tp2 * 1.0015)):
+                        return "TP2"
                     return "TP1"
                 if normalized_type.startswith("STOP"):
-                    return "SL"
+                    return _stop_exit_reason()
         atr = float(trade.get("management_atr") or trade.get("signal_atr") or 0)
         tolerance = max(0.0015, min(0.005, (atr / price) * 0.25 if atr > 0 else 0.0015))
         tp2 = float(trade.get("tp2") or 0)
@@ -6855,7 +6867,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
     const openedStamp=t.opened_at||t.filled_at||t.created_at;const openedAt=openedStamp?new Date(openedStamp).toLocaleString():'—';
     const closedAt=t.closed_at?new Date(t.closed_at).toLocaleString():'—';
     const tradeAmount=Array.isArray(t.dca_history)&&t.dca_history.length?t.dca_history.reduce((sum,x)=>sum+(Number(x.notional)||0),0):(Number(t.notional)||((Number(t.entry)||0)*(Number(t.qty)||0)));
-    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} ${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} · ${(()=>{const hit=String(t.hit||'').toUpperCase();const r=String(hit&&hit!=='EXCHANGE_POSITION_CLOSED'?hit:(t.close_reason||hit||'')).toUpperCase();return ({SL_TRAILING:'SL · Trailing',TP_TRAILING:'TP · Trailing',TP1_TRAILING:'TP1 · Trailing',TP2_TRAILING:'TP2 · Trailing',SCALP_TP_TRAILING:'TP · Trailing',STOP_LOSS:'SL · Direct',SL:'SL · Direct',TP1:'TP1',TP2:'TP2',TAKE_PROFIT:'TP'}[r]||(r==='EXCHANGE_POSITION_CLOSED'?(Object.values(t.exchange_executions||{}).some(x=>x.close_history_pending)?'Exchange exit · syncing':'Exchange exit · unclassified'):(r||'Closed').replace(/_/g,' ')));})()}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Average Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Value</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Duration</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}${dcaReferenceHTML(t)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
+    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} ${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} · ${(()=>{const hit=String(t.hit||'').toUpperCase();const r=String(hit&&hit!=='EXCHANGE_POSITION_CLOSED'?hit:(t.close_reason||hit||'')).toUpperCase();return ({SL_TRAILING:'SL · Trailing',TP_TRAILING:'SL · Trailing',TP1_TRAILING:'TP1 · Trailing SL',TP2_TRAILING:'TP2 · Trailing SL',SCALP_TP_TRAILING:'SL · Trailing',STOP_LOSS:'SL · Direct',SL:'SL · Direct',TP1:'TP1',TP2:'TP2',TAKE_PROFIT:'TP'}[r]||(r==='EXCHANGE_POSITION_CLOSED'?(Object.values(t.exchange_executions||{}).some(x=>x.close_history_pending)?'Exchange exit · syncing':'Exchange exit · unclassified'):(r||'Closed').replace(/_/g,' ')));})()}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Average Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Value</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Duration</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}${dcaReferenceHTML(t)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
   }).join('');h+='</details>';}
   patchTradeList(h||'<div class="empty">No trades</div>');
   for(const oldNode of openCharts){const fresh=document.getElementById(oldNode.id);if(fresh)fresh.replaceWith(oldNode);}
