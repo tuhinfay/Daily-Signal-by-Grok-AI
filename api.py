@@ -4427,6 +4427,7 @@ async def api_signal_indicators():
             "symbol": item.get("symbol"), "side": item.get("side"),
             "trade_style": item.get("trade_style") or item.get("style") or ((item.get("styles") or ["day"])[0]),
             "entry_timeframe": item.get("entry_timeframe"),
+            "price_precision": _symbol_price_precision.get(symbol),
             "market_price": _cache.get("prices", {}).get(symbol) or item.get("market_price") or item.get("entry"),
             "adx": item.get("adx"), "di_plus": item.get("di_plus"), "di_minus": item.get("di_minus"),
             "rsi": item.get("rsi"), "atr": item.get("atr"), "vwap": item.get("vwap"),
