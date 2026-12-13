@@ -460,35 +460,93 @@ class BinanceClient:
         result["oi_coverage"] = len(result["oi_sources"])
         return result
 
-    def get_daily_market_context(self, symbol: str, current_price: Optional[float] = None) -> Dict[str, Optional[float]]:
-        """Binance USD-M active UTC daily candle plus 7D/30D/1Y close-to-close returns."""
+    def get_24h_market_context(self, symbol: str) -> Dict[str, Optional[float]]:
+        """Return Binance USD-M rolling 24h ticker open/high/low and percentage."""
         result: Dict[str, Optional[float]] = {
-            "daily_open": None, "daily_high": None, "daily_low": None,
-            "daily_2d_base_close": None, "change_1d_pct": None, "change_2d_pct": None,
-            "change_7d_pct": None, "change_30d_pct": None, "change_1y_pct": None,
+            "rolling_24h_open": None, "rolling_24h_high": None,
+            "rolling_24h_low": None, "change_24h_pct": None,
         }
-        df = self.fetch_ohlcv(symbol, timeframe="1d", limit=370)
-        if df is None or len(df) < 3:
+        if self.rate_limited:
             return result
         try:
-            last = df.iloc[-1]
-            price = float(current_price or last["close"])
-            for key, col in (("daily_open", "open"), ("daily_high", "high"), ("daily_low", "low")):
-                value = float(last[col])
+            clean = self._clean_symbol(symbol)
+            ticker_method = getattr(self.exchange, "fapiPublicGetTicker24hr", None)
+            ticker = ticker_method({"symbol": clean}) if callable(ticker_method) else None
+            if isinstance(ticker, list):
+                ticker = next((row for row in ticker if self._clean_symbol(row.get("symbol")) == clean), None)
+            if not isinstance(ticker, dict):
+                normalized = self.exchange.fetch_ticker(self._ccxt_symbol(symbol))
+                info = normalized.get("info") or {}
+                ticker = {
+                    "openPrice": info.get("openPrice", normalized.get("open")),
+                    "highPrice": info.get("highPrice", normalized.get("high")),
+                    "lowPrice": info.get("lowPrice", normalized.get("low")),
+                    "priceChangePercent": info.get("priceChangePercent", normalized.get("percentage")),
+                }
+            for key, source in (("rolling_24h_open", "openPrice"),
+                                ("rolling_24h_high", "highPrice"),
+                                ("rolling_24h_low", "lowPrice")):
+                value = float(ticker.get(source) or 0)
                 result[key] = value if value > 0 else None
-            if result["daily_open"] and price > 0:
-                result["change_1d_pct"] = round((price / result["daily_open"] - 1.0) * 100.0, 2)
+            change = ticker.get("priceChangePercent")
+            if change is not None:
+                result["change_24h_pct"] = round(float(change), 2)
+        except (TypeError, ValueError, KeyError, OverflowError) as exc:
+            self._mark_rate_limit(exc)
+            print(f"24h market context {symbol}: {exc}")
+        except Exception as exc:
+            self._mark_rate_limit(exc)
+            print(f"24h market context {symbol}: {exc}")
+        return result
+
+    def get_daily_market_context(self, symbol: str, current_price: Optional[float] = None) -> Dict[str, Optional[float]]:
+        """UTC 1d candle (00:00 UTC = 06:00 Bangladesh) plus completed-close lookbacks."""
+        result: Dict[str, Optional[float]] = {
+            "daily_open": None, "daily_high": None, "daily_low": None,
+            "rolling_24h_open": None, "rolling_24h_high": None, "rolling_24h_low": None,
+            "daily_2d_base_close": None, "change_1d_pct": None, "change_2d_pct": None,
+            "change_7d_pct": None, "change_30d_pct": None, "change_1y_pct": None,
+            "change_24h_pct": None,
+        }
+        result.update(self.get_24h_market_context(symbol))
+        if self.rate_limited:
+            return result
+        try:
+            # This context intentionally includes the currently-forming 1d kline.
+            rows = self.exchange.fetch_ohlcv(self._ccxt_symbol(symbol), timeframe="1d", limit=370) or []
+            if len(rows) < 3:
+                return result
+            df = pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
+            for col in ("open", "high", "low", "close", "volume"):
+                df[col] = pd.to_numeric(df[col], errors="coerce")
+            df = df.replace([float("inf"), float("-inf")], float("nan")).dropna(
+                subset=["open", "high", "low", "close", "volume"]
+            )
+            valid = ((df["open"] > 0) & (df["high"] >= df[["open", "close", "low"]].max(axis=1)) &
+                     (df["low"] > 0) & (df["volume"] >= 0) & (df["close"] > 0))
+            df = df.loc[valid].reset_index(drop=True)
+            if len(df) < 3:
+                return result
+            last = df.iloc[-1]
+            price = float(current_price) if current_price is not None else float(last["close"])
+            if price <= 0:
+                return result
+            result["daily_open"] = float(last["open"])
+            result["daily_high"] = float(last["high"])
+            result["daily_low"] = float(last["low"])
+            result["change_1d_pct"] = round((price / result["daily_open"] - 1.0) * 100.0, 2)
             two_day_base = float(df["close"].iloc[-3])
             result["daily_2d_base_close"] = two_day_base if two_day_base > 0 else None
-            if two_day_base > 0 and price > 0:
+            if two_day_base > 0:
                 result["change_2d_pct"] = round((price / two_day_base - 1.0) * 100.0, 2)
             for days, key in ((7, "change_7d_pct"), (30, "change_30d_pct"), (365, "change_1y_pct")):
+                # The last row is today; this close is the one from N days ago.
                 if len(df) > days:
                     base = float(df["close"].iloc[-(days + 1)])
-                    if base > 0 and price > 0:
+                    if base > 0:
                         result[key] = round((price / base - 1.0) * 100.0, 2)
-        except (TypeError, ValueError, KeyError, IndexError, OverflowError):
-            pass
+        except (TypeError, ValueError, KeyError, IndexError, OverflowError) as exc:
+            print(f"daily market context {symbol}: {exc}")
         return result
 
     def get_price_precision(self, symbol: str) -> Optional[int]:
