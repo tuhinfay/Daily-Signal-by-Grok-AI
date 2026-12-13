@@ -115,7 +115,7 @@ def record_scan(signals, prices):
                 "symbol": symbol, "side": side,
                 "style": str((signal.get("styles") or [signal.get("style") or "day"])[0]).lower(),
             }
-            if any(_same_setup(row, candidate, now) for row in reversed(records) if row.get("final_status") == "RUNNING"):
+            if any(_same_setup(row, candidate, now) for row in reversed(records)):
                 continue
             records.append({
                 "id": uuid.uuid4().hex,
