@@ -641,6 +641,13 @@ def _execute_exchange_reduce_unlocked(trade, fraction=1.0):
                 side=trade["side"], fraction=fraction)
             previous_estimate = float(row.get("estimated_realized_pnl") or 0)
             row.update(result)
+            if float(result.get("closed_notional") or 0) > 0:
+                rates = _binance_main_fee_rates(trade.get("symbol") or "")
+                fee_estimate = float(result.get("closed_notional") or 0) * float(rates.get("taker") or 0.0005)
+                with _exchange_fee_estimate_lock:
+                    trade["trading_fees_usdt"] = round(float(trade.get("trading_fees_usdt") or 0) + fee_estimate, 8)
+                    trade["fee_rate_source"] = rates.get("source")
+                    trade["fee_rates_verified"] = bool(rates.get("verified"))
             if "stale_protection_orders" in result:
                 row["stale_protection_order_ids"] = list(result.get("stale_protection_orders") or [])
             if result.get("estimated_realized_pnl") is not None:
@@ -777,6 +784,9 @@ def _native_trailing_config_needs_update(row: Dict[str, Any], exchange_id: str,
         return True
     return False
 
+
+
+_exchange_fee_estimate_lock = threading.RLock()
 
 
 def _binance_main_fee_rates(symbol: str) -> Dict[str, Any]:
