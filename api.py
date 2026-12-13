@@ -4170,9 +4170,23 @@ def daily_open_cache_loop():
                     continue
                 try:
                     client = client or BinanceClient(futures=True)
-                    daily_change = client.get_24h_change_pct(symbol)
-                    if daily_change is not None:
-                        _daily_open_cache[symbol] = {"change": daily_change, "ts": now}
+                    context_24h = client.get_24h_market_context(symbol)
+                    daily_change = context_24h.get("change_24h_pct")
+                    if daily_change is None:
+                        daily_change = client.get_24h_change_pct(symbol)
+                    if daily_change is not None or any(context_24h.get(field) is not None for field in ("rolling_24h_open", "rolling_24h_high", "rolling_24h_low")):
+                        cached_context = {"change": daily_change, "ts": now}
+                        cached_context.update({field: context_24h.get(field) for field in ("rolling_24h_open", "rolling_24h_high", "rolling_24h_low")})
+                        _daily_open_cache[symbol] = cached_context
+                        for trade in _trades.values():
+                            if trade.get("status") != "OPEN" or _market_symbol_key(trade.get("symbol")) != symbol:
+                                continue
+                            for field in ("rolling_24h_open", "rolling_24h_high", "rolling_24h_low"):
+                                if context_24h.get(field) is not None:
+                                    trade[field] = context_24h[field]
+                            if daily_change is not None:
+                                trade["daily_change_pct"] = daily_change
+                            db.save_trade(trade)
                 except Exception as exc:
                     print(f"[trade-daily-change] {symbol}: {exc}")
         except Exception as exc:
