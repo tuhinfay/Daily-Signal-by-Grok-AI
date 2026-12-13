@@ -1579,6 +1579,8 @@ def _order_flow_symbols():
 def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
     """Freeze indicator and market context snapshots at the exact local close event."""
     snapshot_at = datetime.now(timezone.utc).isoformat()
+    symbol = _market_symbol_key(str(trade.get("symbol") or ""))
+    order_flow = get_order_flow_context(symbol)
     trade["closed_indicator_snapshot"] = {
         "signal_adx": trade.get("signal_adx"),
         "signal_rsi": trade.get("signal_rsi"),
@@ -1595,7 +1597,6 @@ def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
     }
     trade["closed_indicator_snapshot_at"] = snapshot_at
     trade["indicator_frozen"] = True
-    symbol = _market_symbol_key(str(trade.get("symbol") or ""))
     snapshot = dict(_market_structure_cache.get(symbol) or trade.get("market_structure") or {})
     order_flow = get_order_flow_context(symbol)
     snapshot.update(_daily_market_context_cache.get(symbol) or {})
@@ -1639,6 +1640,7 @@ def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
         "bias_1d": trade.get("bias_1d") or "N/A",
         "bias_4h": trade.get("bias_4h") or "N/A",
         "indicator_updated_at": trade.get("indicator_updated_at"),
+        "funding_snapshot": order_flow.get("funding"),
     }
     trade["closed_indicator_snapshot_at"] = trade["closed_market_snapshot_at"]
 
@@ -6334,13 +6336,13 @@ async function testExchange(id){
 function fmt(n){return Number(n).toLocaleString(undefined,{maximumFractionDigits:2});}
 function fmtPrice(n,precision){const v=Number(n);if(!Number.isFinite(v))return '—';const p=precision!=null&&Number.isInteger(Number(precision))?Math.max(0,Math.min(Number(precision),12)):8;return p===0?v.toFixed(0):v.toFixed(p).replace(/0+$/,'').replace(/\.$/,'');}
 function fmtSymbolPrice(symbol,n,precision){return fmtPrice(n,precision);}
-function trendBadge(value){
 function fundingInlineHTML(f){
  if(!f||!f.sign)return '';
  const sign=f.sign,signColor=sign==='+'?'var(--gn)':sign==='-'?'var(--rd)':'var(--mut)';
  const seconds=Number(f.countdown_seconds),countdown=Number.isFinite(seconds)?String(Math.floor(seconds/3600)).padStart(2,'0')+':'+String(Math.floor((seconds%3600)/60)).padStart(2,'0'):'--:--';
  const previous=(f.previous_signs||[]).slice(0,3).map(v=>'<b style="color:'+(v==='+'?'var(--gn)':v==='-'?'var(--rd)':'var(--mut)')+'">'+(v==='-'?'−':v||'—')+'</b>').join(' ');
  return ' · F <b style="color:'+signColor+'">'+(sign==='-'?'−':sign)+'</b> '+countdown+' · Prev: '+(previous||'—');
+function trendBadge(value){
 }
  const v=String(value||'N/A').toUpperCase(),map={UP:['↑ UP','var(--gn)'],DOWN:['↓ DOWN','var(--rd)'],SIDE:['→ SIDE','var(--gd)']};
  const item=map[v]||['— N/A','var(--mut)'];
