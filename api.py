@@ -3357,7 +3357,9 @@ def run_scan(top_n: int = 12):
             multi_exchange = get_multi_exchange_context(sym)
             market_pressure["multi_exchange"] = multi_exchange
             mark_price = (context.get("mark_price") or client.get_mark_price(sym)) if getattr(config, "V5_ENABLED", False) and not client.rate_limited else None
-            constraints = client.get_order_constraints(sym) if getattr(config, "V5_ENABLED", False) and not client.rate_limited else {}
+            constraints = client.get_order_constraints(sym) if not client.rate_limited else {}
+            if constraints.get("qty_step") is not None and float(constraints.get("qty_step") or 0) > 0:
+                _symbol_qty_step[sym] = float(constraints["qty_step"])
             funding = context.get("funding_rate")
             oi_change = context.get("oi_change_pct")
             # Cache for My Trades independently of whether this symbol produced a signal.
