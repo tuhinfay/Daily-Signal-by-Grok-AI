@@ -27,6 +27,8 @@ _WINDOWS = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000,
 _FUNDING_TTL = 60.0
 _MAX_SYMBOLS = 40
 _funding_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="funding-refresh")
+_history_executor = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="cvd-history")
+_cvd_seeded: set[str] = set()
 
 
 def _clean(symbol: str) -> str:
@@ -62,6 +64,61 @@ def _record_agg_trade(payload: dict) -> bool:
             return True
     except (TypeError, ValueError, OverflowError):
         return False
+
+
+def _merge_cvd_kline_history(symbol: str, klines: list, now_ms: int | None = None) -> int:
+    """Seed historical delta from Binance 1m Futures klines without overwriting live ticks."""
+    key = _clean(symbol)
+    now = int(now_ms or time.time() * 1000)
+    rows = []
+    first_open = None
+    last_closed = None
+    for candle in klines or []:
+        try:
+            open_ms, close_ms = int(candle[0]), int(candle[6])
+            if close_ms >= now - 1000:
+                continue
+            quote_volume = float(candle[7])
+            taker_buy_quote = float(candle[10])
+            if quote_volume < 0 or taker_buy_quote < 0:
+                continue
+            rows.append((close_ms, round(2.0 * taker_buy_quote - quote_volume, 8)))
+            first_open = open_ms if first_open is None else min(first_open, open_ms)
+            last_closed = close_ms if last_closed is None else max(last_closed, close_ms)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            continue
+    if not rows:
+        return 0
+    with _lock:
+        live = [row for row in _events.get(key, ()) if row[0] > (last_closed or 0)]
+        merged = rows + live
+        merged.sort(key=lambda row: row[0])
+        cutoff = now - _WINDOWS["24h"]
+        merged = [row for row in merged if row[0] >= cutoff]
+        _events[key] = deque(merged)
+        prior_start = _coverage_start.get(key)
+        _coverage_start[key] = min(first_open, prior_start) if prior_start else first_open
+        _cvd_seeded.add(key)
+    return len(rows)
+
+
+def _seed_cvd_history(symbol: str) -> None:
+    key = _clean(symbol)
+    with _lock:
+        if key in _cvd_seeded:
+            return
+    try:
+        with httpx.Client(timeout=8.0, headers={"User-Agent": "DailySignal/1.0"}) as client:
+            response = client.get(
+                "https://fapi.binance.com/fapi/v1/klines",
+                params={"symbol": _base_symbol(key), "interval": "1m", "limit": 1440},
+            )
+            response.raise_for_status()
+            count = _merge_cvd_kline_history(key, response.json())
+        if count:
+            print(f"[order-flow] seeded {count} one-minute CVD bars for {key}")
+    except Exception as exc:
+        print(f"[order-flow] CVD history warm-up failed for {key}: {str(exc)[:120]}")
 
 
 def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
@@ -170,6 +227,8 @@ def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
             last_message = time.monotonic()
             last_funding_refresh = 0.0
             print(f"[order-flow] Binance aggTrade connected for {len(symbols)} symbols")
+            for symbol in symbols:
+                _history_executor.submit(_seed_cvd_history, symbol)
             while running_provider():
                 current = list(dict.fromkeys(_clean(x) for x in (symbol_provider() or []) if _clean(x)))[:_MAX_SYMBOLS]
                 if current != symbols:
