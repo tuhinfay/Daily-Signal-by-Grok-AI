@@ -29,10 +29,14 @@ def test_closed_trade_is_persisted_with_configured_verification_delay(monkeypatc
     monkeypatch.setattr(social, "_read_outbox", lambda: writes[-1] if writes else [])
     monkeypatch.setattr(social, "_write_outbox", lambda rows: writes.append([dict(row) for row in rows]))
     monkeypatch.setattr(social, "_schedule_outbox_row", lambda row, delay: scheduled.append((row, delay)))
+    settings = {
+        "result_delay_minutes": 2,
+        "platforms": {"binance_square": {"enabled": True, "results_enabled": True}},
+    }
     monkeypatch.setattr(
         social.db,
         "get_meta",
-        lambda key, default="{}": json.dumps({"result_delay_minutes": 2}) if key == "social_publishing_settings" else default,
+        lambda key, default="{}": json.dumps(settings) if key == "social_publishing_settings" else "{}",
     )
     before = datetime.now(timezone.utc).timestamp()
 
@@ -55,7 +59,12 @@ def test_repeated_closed_event_updates_existing_outbox_item(monkeypatch):
     monkeypatch.setattr(social, "_read_outbox", lambda: writes[-1] if writes else [])
     monkeypatch.setattr(social, "_write_outbox", lambda rows: writes.append([dict(row) for row in rows]))
     monkeypatch.setattr(social, "_schedule_outbox_row", lambda row, delay: scheduled.append(row))
-    monkeypatch.setattr(social.db, "get_meta", lambda key, default="{}": "{}")
+    monkeypatch.setattr(
+        social.db, "get_meta",
+        lambda key, default="{}": json.dumps({
+            "platforms": {"binance_square": {"enabled": True, "results_enabled": True}}
+        }) if key == "social_publishing_settings" else "{}",
+    )
 
     social.enqueue_auto_event("closed", {
         "id": "trade-2", "status": "CLOSED", "realized_pnl": 1.0,
@@ -94,3 +103,17 @@ def test_closed_trade_event_uses_latest_persisted_trade(monkeypatch):
     refreshed = social._latest_closed_trade({"id": "trade-4", "realized_pnl": None})
     assert refreshed["realized_pnl"] == 3.75
     assert refreshed["average_close_price"] == 151.2
+
+
+def test_completed_closed_event_is_not_requeued(monkeypatch):
+    settings = {
+        "platforms": {"binance_square": {"enabled": True, "results_enabled": True}},
+    }
+    state = {"binance_square:closed:trade-5": "2026-12-13T10:00:00+00:00"}
+    monkeypatch.setattr(
+        social.db, "get_meta",
+        lambda key, default="{}": json.dumps(settings) if key == "social_publishing_settings" else json.dumps(state),
+    )
+    assert social._closed_event_already_completed({
+        "id": "trade-5", "status": "CLOSED", "realized_pnl": 2.0,
+    })
