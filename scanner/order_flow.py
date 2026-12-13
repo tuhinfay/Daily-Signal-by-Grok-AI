@@ -11,6 +11,7 @@ from collections import deque
 import threading
 import time
 import json
+import concurrent.futures
 from typing import Any, Callable
 
 import httpx
@@ -25,6 +26,7 @@ _WINDOWS = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000,
             "4h": 14_400_000, "24h": 86_400_000}
 _FUNDING_TTL = 60.0
 _MAX_SYMBOLS = 40
+_funding_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="funding-refresh")
 
 
 def _clean(symbol: str) -> str:
@@ -130,6 +132,7 @@ def _refresh_funding(symbol: str) -> None:
             _funding_refresh_at[key] = time.monotonic()
     except Exception as exc:
         with _lock:
+            _funding_refresh_at[key] = time.monotonic()  # Back off on failed public API requests.
             previous = dict(_funding_cache.get(key) or {})
             if previous:
                 previous["stale"] = True
@@ -176,7 +179,7 @@ def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
                     with _lock:
                         due = [s for s in symbols if now - _funding_refresh_at.get(s, 0.0) >= _FUNDING_TTL]
                     for symbol in due:
-                        _refresh_funding(symbol)
+                        _funding_executor.submit(_refresh_funding, symbol)
                     last_funding_refresh = now
                 try:
                     raw = connection.recv()
