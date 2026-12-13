@@ -33,10 +33,10 @@ class DailyMarketContextTests(unittest.TestCase):
             close = 100.0 + index
             candles.append([start + index * 86_400_000, close - 1, close + 5, close - 5, close, 1000])
         # Explicit historical anchors for 2D, 7D, 30D and 1Y calculations.
-        candles[-3][4] = 103.0
-        candles[-8][4] = 107.0
-        candles[-31][4] = 130.0
-        candles[-366][4] = 50.0
+        candles[-3][1:5] = [101.0, 104.0, 100.0, 103.0]
+        candles[-8][1:5] = [105.0, 109.0, 103.0, 107.0]
+        candles[-31][1:5] = [128.0, 132.0, 126.0, 130.0]
+        candles[-366][1:5] = [48.0, 52.0, 46.0, 50.0]
         # The last row represents the currently-forming UTC daily candle.
         candles[-1][1:5] = [120.0, 130.0, 115.0, 125.0]
         client = BinanceClient.__new__(BinanceClient)
