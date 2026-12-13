@@ -1,0 +1,207 @@
+"""Fast public Binance Futures order-flow and funding context.
+
+CVD is built from aggTrade WebSocket events (buyer-maker flag determines the
+aggressor side). Windows are only exposed after their full lookback is covered;
+after a restart longer windows warm up rather than showing partial values.
+Funding data uses official Binance USD-M public endpoints and is cached.
+"""
+from __future__ import annotations
+
+from collections import deque
+import threading
+import time
+from typing import Any, Callable
+
+import httpx
+
+_lock = threading.RLock()
+_events: dict[str, deque] = {}
+_last_agg_id: dict[str, int] = {}
+_coverage_start: dict[str, int] = {}
+_funding_cache: dict[str, dict] = {}
+_funding_refresh_at: dict[str, float] = {}
+_WINDOWS = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000,
+            "4h": 14_400_000, "24h": 86_400_000}
+_FUNDING_TTL = 60.0
+_MAX_SYMBOLS = 80
+
+
+def _clean(symbol: str) -> str:
+    return str(symbol or "").upper().replace("/", "").split(":")[0]
+
+
+def _base_symbol(symbol: str) -> str:
+    value = _clean(symbol)
+    return value if value.endswith("USDT") else value + "USDT"
+
+
+def _record_agg_trade(payload: dict) -> bool:
+    """Record one Binance aggTrade event; + is taker-buy, - is taker-sell."""
+    try:
+        symbol = _clean(payload.get("s"))
+        stamp = int(payload.get("T") or payload.get("E") or 0)
+        trade_id = int(payload.get("a"))
+        notional = float(payload.get("p")) * float(payload.get("q"))
+        if not symbol or stamp <= 0 or notional <= 0:
+            return False
+        with _lock:
+            if trade_id <= _last_agg_id.get(symbol, -1):
+                return False
+            _last_agg_id[symbol] = trade_id
+            # m=true means buyer was maker, therefore seller was aggressor.
+            delta = -notional if bool(payload.get("m")) else notional
+            rows = _events.setdefault(symbol, deque())
+            rows.append((stamp, delta))
+            _coverage_start.setdefault(symbol, stamp)
+            cutoff = stamp - _WINDOWS["24h"]
+            while rows and rows[0][0] < cutoff:
+                rows.popleft()
+            return True
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
+    key = _clean(symbol)
+    now = int(now_ms or time.time() * 1000)
+    with _lock:
+        rows = list(_events.get(key, ()))
+        coverage = _coverage_start.get(key)
+    values = {}
+    for label, duration in _WINDOWS.items():
+        if coverage is None or coverage > now - duration:
+            values[label] = None
+            continue
+        cutoff = now - duration
+        values[label] = round(sum(delta for stamp, delta in rows if stamp >= cutoff), 2)
+    return {
+        "values_usdt": values,
+        "coverage_since_ms": coverage,
+        "updated_at_ms": now if rows else None,
+        "source": "binance_usdm_aggTrade",
+        "complete_windows": [k for k, v in values.items() if v is not None],
+    }
+
+
+def _sign(value: Any) -> str | None:
+    try:
+        number = float(value)
+        return "+" if number > 0 else "-" if number < 0 else "0"
+    except (TypeError, ValueError):
+        return None
+
+
+def _fetch_binance_funding(symbol: str, client: httpx.Client) -> dict:
+    pair = _base_symbol(symbol)
+    current_response = client.get(
+        "https://fapi.binance.com/fapi/v1/premiumIndex", params={"symbol": pair}
+    )
+    current_response.raise_for_status()
+    current = current_response.json()
+    history_response = client.get(
+        "https://fapi.binance.com/fapi/v1/fundingRate",
+        params={"symbol": pair, "limit": 3},
+    )
+    history_response.raise_for_status()
+    history = history_response.json()
+    rate = float(current.get("lastFundingRate"))
+    next_ms = int(current.get("nextFundingTime") or 0)
+    previous = sorted(history or [], key=lambda row: int(row.get("fundingTime") or 0), reverse=True)[:3]
+    return {
+        "rate": rate,
+        "sign": _sign(rate),
+        "next_funding_time_ms": next_ms or None,
+        "countdown_seconds": max(0, int((next_ms - int(time.time() * 1000)) / 1000)) if next_ms else None,
+        "previous_signs": [_sign(row.get("fundingRate")) for row in previous],
+        "previous_rates": [float(row.get("fundingRate")) for row in previous if row.get("fundingRate") is not None],
+        "updated_at_ms": int(time.time() * 1000),
+        "source": "binance_usdm",
+    }
+
+
+def _refresh_funding(symbol: str) -> None:
+    key = _clean(symbol)
+    try:
+        with httpx.Client(timeout=5.0, headers={"User-Agent": "DailySignal/1.0"}) as client:
+            value = _fetch_binance_funding(key, client)
+        with _lock:
+            _funding_cache[key] = value
+            _funding_refresh_at[key] = time.monotonic()
+    except Exception as exc:
+        with _lock:
+            previous = dict(_funding_cache.get(key) or {})
+            if previous:
+                previous["stale"] = True
+                previous["error"] = str(exc)[:120]
+                _funding_cache[key] = previous
+
+
+def get_order_flow_context(symbol: str) -> dict:
+    key = _clean(symbol)
+    now = time.monotonic()
+    with _lock:
+        funding = dict(_funding_cache.get(key) or {})
+        due = now - _funding_refresh_at.get(key, 0.0) >= _FUNDING_TTL
+    if due:
+        _refresh_funding(key)
+        with _lock:
+            funding = dict(_funding_cache.get(key) or {})
+    if funding.get("next_funding_time_ms"):
+        funding["countdown_seconds"] = max(
+            0, int((int(funding["next_funding_time_ms"]) - int(time.time() * 1000)) / 1000)
+        )
+    return {"funding": funding or None, "cvd": _cvd_snapshot(key)}
+
+
+def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
+                        running_provider: Callable[[], bool]) -> None:
+    """Keep a bounded combined aggTrade stream for currently relevant symbols."""
+    while running_provider():
+        connection = None
+        try:
+            import websocket
+            symbols = list(dict.fromkeys(_clean(x) for x in (symbol_provider() or []) if _clean(x)))[:_MAX_SYMBOLS]
+            if not symbols:
+                time.sleep(2)
+                continue
+            streams = "/".join(f"{symbol.lower()}@aggTrade" for symbol in symbols)
+            url = "wss://fstream.binance.com/stream?streams=" + streams
+            connection = websocket.create_connection(url, timeout=8, enable_multithread=True)
+            connection.settimeout(1)
+            last_message = time.monotonic()
+            last_funding_refresh = 0.0
+            print(f"[order-flow] Binance aggTrade connected for {len(symbols)} symbols")
+            while running_provider():
+                current = list(dict.fromkeys(_clean(x) for x in (symbol_provider() or []) if _clean(x)))[:_MAX_SYMBOLS]
+                if current != symbols:
+                    break
+                now = time.monotonic()
+                if now - last_funding_refresh >= 15:
+                    with _lock:
+                        due = [s for s in symbols if now - _funding_refresh_at.get(s, 0.0) >= _FUNDING_TTL]
+                    for symbol in due:
+                        _refresh_funding(symbol)
+                    last_funding_refresh = now
+                try:
+                    raw = connection.recv()
+                except websocket.WebSocketTimeoutException:
+                    if time.monotonic() - last_message > 25:
+                        raise RuntimeError("aggTrade stream idle for 25 seconds")
+                    continue
+                if not raw:
+                    raise RuntimeError("aggTrade stream closed")
+                last_message = time.monotonic()
+                envelope = httpx.Response(200, text=raw).json()
+                data = envelope.get("data", envelope) if isinstance(envelope, dict) else {}
+                if isinstance(data, dict) and data.get("e") == "aggTrade":
+                    _record_agg_trade(data)
+        except Exception as exc:
+            if running_provider():
+                print(f"[order-flow] WebSocket reconnecting; CVD remains unavailable/stale safely: {str(exc)[:160]}")
+                time.sleep(3)
+        finally:
+            try:
+                if connection is not None:
+                    connection.close()
+            except Exception:
+                pass
