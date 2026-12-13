@@ -4382,7 +4382,7 @@ async def api_signal_indicators():
             "trade_style": item.get("trade_style") or item.get("style") or ((item.get("styles") or ["day"])[0]),
             "entry_timeframe": item.get("entry_timeframe"),
             "adx": item.get("adx"), "di_plus": item.get("di_plus"), "di_minus": item.get("di_minus"),
-            "rsi": item.get("rsi"), "atr": item.get("atr"),
+            "rsi": item.get("rsi"), "atr": item.get("atr"), "vwap": item.get("vwap"),
             "adx_direction": item.get("adx_direction", "FLAT"),
             "rsi_direction": item.get("rsi_direction", "FLAT"),
             "funding": market["order_flow"].get("funding"),
@@ -6796,7 +6796,10 @@ function signalIndicatorHTML(s){
   const directionColor=v=>v==='UP'?'var(--gn)':v==='DOWN'?'var(--rd)':'var(--gd)';
   const style=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();
   const entryTf=s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[style]||'15m');
-  return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b>'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr))+'</b>'+fundingInlineHTML(s.funding);
+  const vwap=Number(s.vwap),marketPrice=Number(s.market_price||s.entry||0),vwapPct=Number.isFinite(vwap)&&vwap>0&&marketPrice>0?(marketPrice-vwap)/vwap*100:null;
+  const vwapNeutral=vwapPct!==null&&Math.abs(vwapPct)<=0.05,vwapColor=vwapPct===null?'var(--mut)':vwapNeutral?'var(--gd)':vwapPct>0?'var(--gn)':'var(--rd)';
+  const vwapHTML=Number.isFinite(vwap)&&vwap>0?' · VWAP <b style="color:'+vwapColor+'">'+fmtSymbolPrice(s.symbol,vwap)+'</b> <b style="color:'+vwapColor+'">'+(vwapNeutral?'→':vwapPct>0?'↑':'↓')+' '+(vwapPct>0?'+':'')+vwapPct.toFixed(2)+'%</b>':'';
+  return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b>'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr))+'</b>'+fundingInlineHTML(s.funding)+vwapHTML;
 }
 async function refreshLiveSignalIndicators(){
   if(window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
