@@ -152,6 +152,68 @@ def create_exchange(exchange_id: str, mode: str):
     return client
 
 
+
+# Binance Main-account USDⓈ-M Futures commission rates are the single fee
+# reference for Paper, Demo, and Live trade accounting. Rates are cached per
+# symbol so order/price-update paths never repeatedly call the private API.
+_BINANCE_FEE_RATE_CACHE: Dict[str, Dict[str, Any]] = {}
+_BINANCE_FEE_RATE_CACHE_LOCK = threading.RLock()
+_BINANCE_FEE_RATE_TTL = 3600.0
+_BINANCE_FEE_FALLBACK = {"maker": 0.0002, "taker": 0.0005}
+
+
+def get_binance_main_fee_rates(symbol: str) -> Dict[str, Any]:
+    """Return Binance Main USDⓈ-M account commission rates for a symbol.
+
+    A live Binance API key with Futures account-read permission is required
+    for the account-specific rate. If it is unavailable, return the documented
+    Regular User fallback and clearly mark it as unverified.
+    """
+    key = str(symbol or "").upper().replace("/", "").replace(":USDT", "").replace(":USD", "").strip()
+    if not key:
+        key = "DEFAULT"
+    now = time.monotonic()
+    with _BINANCE_FEE_RATE_CACHE_LOCK:
+        cached = _BINANCE_FEE_RATE_CACHE.get(key)
+        if cached and now - float(cached.get("_cached_at") or 0) < _BINANCE_FEE_RATE_TTL:
+            return {k: v for k, v in cached.items() if not k.startswith("_")}
+    result = {
+        **_BINANCE_FEE_FALLBACK,
+        "source": "BINANCE_REGULAR_USER_FALLBACK",
+        "verified": False,
+        "symbol": key,
+    }
+    client = None
+    try:
+        client = create_exchange("binance", "live")
+        client.load_markets()
+        market = client.markets_by_id.get(key)
+        if not market:
+            market = client.market(key)
+        market_symbol = market.get("symbol") if isinstance(market, dict) else key
+        fetch_fee = getattr(client, "fetch_trading_fee", None)
+        if callable(fetch_fee):
+            fee = fetch_fee(market_symbol) or {}
+            maker = float(fee.get("maker"))
+            taker = float(fee.get("taker"))
+            if 0 <= maker <= 0.01 and 0 <= taker <= 0.01:
+                result = {
+                    "maker": maker, "taker": taker,
+                    "source": "BINANCE_MAIN_ACCOUNT",
+                    "verified": True, "symbol": key,
+                }
+    except Exception as exc:
+        result["error"] = _safe_error_message("binance", "live", str(exc))
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+    with _BINANCE_FEE_RATE_CACHE_LOCK:
+        _BINANCE_FEE_RATE_CACHE[key] = {**result, "_cached_at": now}
+    return result
+
 def _balance_summary(balance: Dict[str, Any]) -> Dict[str, Any]:
     total = balance.get("total") or {}
     free = balance.get("free") or {}
