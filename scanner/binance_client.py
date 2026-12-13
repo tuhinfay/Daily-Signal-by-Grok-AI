@@ -523,7 +523,8 @@ class BinanceClient:
                 subset=["open", "high", "low", "close", "volume"]
             )
             valid = ((df["open"] > 0) & (df["high"] >= df[["open", "close", "low"]].max(axis=1)) &
-                     (df["low"] > 0) & (df["volume"] >= 0) & (df["close"] > 0))
+                     (df["low"] > 0) & (df["low"] <= df[["open", "close", "high"]].min(axis=1)) &
+                     (df["volume"] >= 0) & (df["close"] > 0))
             df = df.loc[valid].reset_index(drop=True)
             if len(df) < 3:
                 return result
