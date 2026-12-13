@@ -6072,8 +6072,9 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <div class="row2"><div><label>Minimum profit (USDT)</label><input type="number" id="social_binance_square_min_profit" min="0" step="any" value="0"></div><div><label>Maximum loss (USDT)</label><input type="number" id="social_binance_square_max_loss" min="0" step="any" value="0"></div></div>
         <div class="row2"><div><label>Daily post limit</label><input type="number" id="social_binance_square_daily_limit" min="1" max="500" value="100"></div><div><label>Minimum gap (minutes)</label><input type="number" id="social_binance_square_gap" min="0" max="1440" value="15"></div></div></div>
         <div class="social-platform"><b>Bybit / ByX</b><span class="hint">Official public publishing API support is not yet verified.</span></div>
-        <div class="row2"><div><label>Referral code (optional)</label><input id="social_referral_code" maxlength="80"></div><div><label>Result verification delay (minutes)</label><input type="number" id="social_result_delay" min="0" max="60" value="2"></div></div>
-        <label><input type="checkbox" id="social_manual_approval" disabled> Manual approval disabled · closed-trade posts auto-publish after result checks</label>
+        <div class="row2"><div><label>Referral code (optional)</label><input id="social_referral_code" maxlength="80"></div><div><label>Final PnL verification delay (minutes)</label><input type="number" id="social_result_delay" min="0" max="60" value="2"></div></div>
+        <span class="hint">Closed trades wait this long, then reload the saved trade and verify final realized PnL / exchange fees before posting. If exchange PnL is still syncing, the post stays queued and checks again every 30 seconds. This does not delay new signals.</span>
+        <label><input type="checkbox" id="social_manual_approval" disabled> Manual approval disabled · verified closed-trade posts auto-publish</label>
         <div class="actions"><button class="btn good" onclick="saveSocialPublishingSettings()">Save publishing settings</button><span id="socialPublishingStatus" class="hint"></span></div>
       </div>
     </details>
