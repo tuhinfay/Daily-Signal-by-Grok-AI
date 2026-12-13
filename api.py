@@ -3757,6 +3757,12 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                     new_qty = actual_qty
                     add_qty = actual_qty - old_qty
                     add_fill_price = max(0.0, actual_cost - old_qty * old_entry) / add_qty if add_qty > 0 else price
+                    if add_qty > 0:
+                        rates = _binance_main_fee_rates(t.get("symbol") or "")
+                        add_fee_estimate = max(0.0, actual_cost - old_qty * old_entry) * float(rates.get("taker") or 0.0005)
+                        t["trading_fees_usdt"] = round(float(t.get("trading_fees_usdt") or 0) + add_fee_estimate, 8)
+                        t["fee_rate_source"] = rates.get("source")
+                        t["fee_rates_verified"] = bool(rates.get("verified"))
                     t["entry"] = round(actual_cost / actual_qty, 12)
                     t["qty"] = round(new_qty, 12)
                     t["notional"] = round(actual_cost, 8)
@@ -4381,6 +4387,7 @@ async def api_signal_indicators():
             "symbol": item.get("symbol"), "side": item.get("side"),
             "trade_style": item.get("trade_style") or item.get("style") or ((item.get("styles") or ["day"])[0]),
             "entry_timeframe": item.get("entry_timeframe"),
+            "market_price": _cache.get("prices", {}).get(symbol) or item.get("market_price") or item.get("entry"),
             "adx": item.get("adx"), "di_plus": item.get("di_plus"), "di_minus": item.get("di_minus"),
             "rsi": item.get("rsi"), "atr": item.get("atr"), "vwap": item.get("vwap"),
             "adx_direction": item.get("adx_direction", "FLAT"),
