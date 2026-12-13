@@ -1606,6 +1606,9 @@ def _market_symbol_key(symbol: Any) -> str:
 
 def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str, Any]]) -> None:
     """Refresh technical context for open trades even when no new signal exists."""
+    positions = [position for position in positions if position.get("status") == "OPEN"]
+    if not positions:
+        return
     key = _market_symbol_key(symbol)
     now = time_mod.monotonic()
     if now - _trade_indicator_refresh_at.get(key, 0.0) < 15:
@@ -1747,59 +1750,6 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             position["indicator_updated_at"] = stamp
         db.save_trade(position)
 
-    # Signal cards need candle-close fallback even when no trade is open.
-    for signal in list(_cache.get("signals") or []):
-        if _market_symbol_key(signal.get("symbol")) != key:
-            continue
-        style = str(signal.get("trade_style") or signal.get("style") or
-                    ((signal.get("styles") or ["day"])[0])).lower()
-        adx_tf = "1h" if style == "scalp" else "4h"
-        rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
-        entry_tf = str(signal.get("entry_timeframe") or
-                       {"scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"}.get(style, "15m")).lower()
-        rest_updated = False
-
-        def _signal_rest_new(tf):
-            frame = frames.get(tf)
-            if frame is None or len(frame) < 52:
-                return False
-            try:
-                candle_at = frame.index[-1]
-                cache_key = (key, tf, "signal", style)
-                ws_key = (key, tf)
-                binance_fresh = (time_mod.monotonic() - _trade_indicator_binance_last_at.get(ws_key, 0.0)) < 15.0
-                if binance_fresh or _trade_indicator_rest_candle_at.get(cache_key) == candle_at:
-                    return False
-                _trade_indicator_rest_candle_at[cache_key] = candle_at
-                return True
-            except (TypeError, ValueError, IndexError):
-                return False
-
-        rest_new_frames = {tf: _signal_rest_new(tf) for tf in {adx_tf, rsi_tf, entry_tf}}
-        if rest_new_frames.get(adx_tf):
-            frame = frames.get(adx_tf)
-            for field, column in (("adx", "adx"), ("di_plus", "di_plus"), ("di_minus", "di_minus")):
-                value = _indicator_value(frame, column)
-                if value is not None:
-                    signal[field] = value
-            signal["adx_direction"] = _direction(frame, "adx")
-            rest_updated = True
-        if rest_new_frames.get(rsi_tf):
-            frame = frames.get(rsi_tf)
-            value = _indicator_value(frame, "rsi")
-            if value is not None:
-                signal["rsi"] = value
-            signal["rsi_direction"] = _direction(frame, "rsi")
-            rest_updated = True
-        if rest_new_frames.get(entry_tf):
-            value = _indicator_value(frames.get(entry_tf), "atr")
-            if value is not None:
-                signal["atr"] = value
-            rest_updated = True
-        if rest_updated:
-            signal["indicator_source"] = "REST_CANDLE_CLOSE"
-            signal["indicator_exchange"] = "BINANCE_FUTURES"
-            signal["indicator_updated_at"] = stamp
 
 
 def trade_indicator_loop():
@@ -1838,25 +1788,33 @@ def trade_indicator_loop():
  
 
 def _active_trade_indicator_symbols():
-    symbols = {
+    return sorted({
         _market_symbol_key(position.get("symbol")).upper()
         for position in list(_trades.values())
         if position.get("status") == "OPEN" and position.get("symbol")
-    }
-    symbols.update(
-        _market_symbol_key(signal.get("symbol")).upper()
-        for signal in _cache.get("signals", [])
-        if signal.get("symbol")
-    )
-    return sorted(symbol for symbol in symbols if symbol)
+    } - {""})
 
 
 def _active_trade_indicator_streams():
-    return sorted(
-        f"{symbol.lower()}@kline_{tf}"
-        for symbol in _active_trade_indicator_symbols()
-        for tf in ("5m", "15m", "1h", "4h", "1d")
-    )
+    """Subscribe only to the timeframes that currently open trades consume."""
+    streams = set()
+    allowed = {"5m", "15m", "1h", "4h", "1d"}
+    for position in list(_trades.values()):
+        if position.get("status") != "OPEN" or not position.get("symbol"):
+            continue
+        symbol = _market_symbol_key(position.get("symbol")).lower()
+        if not symbol:
+            continue
+        style = str(position.get("trade_style") or "day").lower()
+        adx_tf = "1h" if style == "scalp" else "4h"
+        rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
+        entry_tf = str(position.get("entry_timeframe") or {
+            "scalp": "5m", "day": "15m", "swing": "1h"
+        }.get(style, "15m")).lower()
+        management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
+        for timeframe in {adx_tf, rsi_tf, entry_tf, management_tf} & allowed:
+            streams.add(f"{symbol}@kline_{timeframe}")
+    return sorted(streams)
 
 
 def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, Any], source: str = "BINANCE") -> None:
@@ -1864,6 +1822,11 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
     key = _market_symbol_key(symbol)
     source = str(source or "BINANCE").upper()
     now = time_mod.monotonic()
+    if not any(
+        position.get("status") == "OPEN" and _market_symbol_key(position.get("symbol")) == key
+        for position in _trades.values()
+    ):
+        return
     cache_key = (key, timeframe)
     if source == "BINANCE":
         _trade_indicator_binance_last_at[cache_key] = now
@@ -1911,7 +1874,8 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
             adx_tf = "1h" if style == "scalp" else "4h"
             rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
             entry_tf = str(position.get("entry_timeframe") or {"scalp": "5m", "day": "15m", "swing": "1h"}.get(style, "15m")).lower()
-            indicator_updated = timeframe in (adx_tf, rsi_tf, entry_tf)
+            management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
+            indicator_updated = timeframe in (adx_tf, rsi_tf, entry_tf, management_tf)
             if timeframe == adx_tf:
                 for field, column in (("signal_adx", "adx"), ("signal_di_plus", "di_plus"), ("signal_di_minus", "di_minus")):
                     value = _finite_value(row, column)
@@ -1933,6 +1897,17 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
                 value = _finite_value(row, "atr")
                 if value is not None:
                     position["signal_atr"] = round(value, 8)
+            if timeframe == management_tf:
+                management_atr = _finite_value(row, "atr")
+                management_supertrend = _finite_value(row, "supertrend")
+                management_direction = _finite_value(row, "supertrend_direction")
+                if management_atr is not None:
+                    position["management_atr"] = round(management_atr, 8)
+                if management_supertrend is not None:
+                    position["management_supertrend"] = round(management_supertrend, 8)
+                if management_direction is not None:
+                    position["management_supertrend_direction"] = int(management_direction)
+                position["management_indicator_timeframe"] = management_tf
             if indicator_updated:
                 if source == "BINANCE":
                     _trade_indicator_ws_last_at[(key, timeframe)] = time_mod.monotonic()
@@ -1944,46 +1919,6 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
             if candle_closed and indicator_updated:
                 db.save_trade(position)
 
-        # Keep the visible Signals list live as well as My Trades.
-        for public_signal in _cache.get("signals", []):
-            if _market_symbol_key(public_signal.get("symbol")) != key:
-                continue
-            style = str(public_signal.get("trade_style") or public_signal.get("style") or ((public_signal.get("styles") or ["day"])[0])).lower()
-            adx_tf = "1h" if style == "scalp" else "4h"
-            rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
-            entry_tf = str(public_signal.get("entry_timeframe") or {"scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"}.get(style, "15m")).lower()
-            if timeframe == adx_tf:
-                value = _finite_value(row, "adx")
-                if value is not None:
-                    public_signal["adx"] = round(value, 1)
-                value = _finite_value(row, "di_plus")
-                if value is not None:
-                    public_signal["di_plus"] = round(value, 1)
-                value = _finite_value(row, "di_minus")
-                if value is not None:
-                    public_signal["di_minus"] = round(value, 1)
-                current_adx = _finite_value(row, "adx")
-                previous_adx = _finite_value(previous, "adx")
-                if current_adx is not None and previous_adx is not None:
-                    delta = current_adx - previous_adx
-                    public_signal["adx_direction"] = "UP" if delta > 0.10 else "DOWN" if delta < -0.10 else "FLAT"
-            if timeframe == rsi_tf:
-                value = _finite_value(row, "rsi")
-                if value is not None:
-                    public_signal["rsi"] = round(value, 1)
-                previous_rsi = _finite_value(previous, "rsi")
-                current_rsi = _finite_value(row, "rsi")
-                if current_rsi is not None and previous_rsi is not None:
-                    delta = current_rsi - previous_rsi
-                    public_signal["rsi_direction"] = "UP" if delta > 0.05 else "DOWN" if delta < -0.05 else "FLAT"
-            if timeframe == entry_tf:
-                value = _finite_value(row, "atr")
-                if value is not None:
-                    public_signal["atr"] = round(value, 8)
-            if timeframe in (adx_tf, rsi_tf, entry_tf):
-                public_signal["indicator_source"] = "WEBSOCKET" if source == "BINANCE" else "WEBSOCKET_BACKUP"
-                public_signal["indicator_exchange"] = "BINANCE_FUTURES" if source == "BINANCE" else "BYBIT_LINEAR"
-                public_signal["indicator_updated_at"] = stamp
     except Exception as exc:
         print(f"[trade-indicator-ws] {key} {timeframe}: {exc}")
 
@@ -7290,12 +7225,12 @@ setInterval(refreshAutoTradeExecutionInfo,20000);
 loadSignals();
 setInterval(()=>{if(!pinManual)loadSignals();},20000);
 setInterval(renderScanStatus,1000);
-setInterval(refreshLiveSignalIndicators,1500);
+
 setInterval(checkAlerts,10000);
 setInterval(refreshModalMarket,1500);
 // Refresh trade data in-place every 3 seconds; never reload the document.
 window.addEventListener('scroll',()=>{window._lastTradeScrollAt=Date.now();},{passive:true});
-setInterval(()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();},3000);
+setInterval(()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();},2000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();});
 setInterval(async()=>{const a=await(await fetch('/api/account')).json();setAcc(a);sOpen.textContent=a.open_trades||0;},8000);
 </script>
