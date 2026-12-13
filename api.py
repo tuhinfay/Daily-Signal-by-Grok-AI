@@ -448,6 +448,12 @@ def _execute_exchange_entry(trade, notional=None, price=None):
     trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
     successful = [x for x in results.values() if x.get("status") in ("OPEN", "PENDING")]
     filled_rows = [x for x in successful if float(x.get("filled_amount") or 0) > 0 and float(x.get("average_price") or 0) > 0]
+    if filled_rows:
+        rates = _binance_main_fee_rates(trade.get("symbol") or "")
+        entry_fee_estimate = sum(float(x.get("filled_notional") or 0) * float(rates.get("taker") or 0.0005) for x in filled_rows)
+        trade["trading_fees_usdt"] = round(float(trade.get("trading_fees_usdt") or 0) + entry_fee_estimate, 8)
+        trade["fee_rate_source"] = rates.get("source")
+        trade["fee_rates_verified"] = bool(rates.get("verified"))
     filled_qty = sum(float(x.get("filled_amount") or 0) for x in filled_rows)
     filled_cost = sum(float(x.get("filled_notional") or 0) for x in filled_rows)
     if filled_qty > 0 and filled_cost > 0:
@@ -5373,6 +5379,12 @@ def _finish_exchange_dca(tid: str, add_notional: float, price: float, old_qty: f
     ]
     fill_qty = sum(float(row.get("filled_amount") or 0) for row in filled_orders)
     fill_notional = sum(float(row.get("filled_notional") or 0) for row in filled_orders)
+    if fill_notional > 0:
+        rates = _binance_main_fee_rates(trade.get("symbol") or "")
+        dca_fee_estimate = fill_notional * float(rates.get("taker") or 0.0005)
+        trade["trading_fees_usdt"] = round(float(trade.get("trading_fees_usdt") or 0) + dca_fee_estimate, 8)
+        trade["fee_rate_source"] = rates.get("source")
+        trade["fee_rates_verified"] = bool(rates.get("verified"))
     fill_price = fill_notional / fill_qty if fill_qty > 0 and fill_notional > 0 else float(price)
     average_entry = actual_cost / actual_qty if actual_qty > 0 else float(price)
     trade["entry"] = round(average_entry, 12)
@@ -6421,7 +6433,8 @@ function trendBadge(value){
 function tradeFeeSummary(t){
  const rows=Object.values(t.exchange_executions||{});
  const exchangeFees=rows.reduce((sum,row)=>sum+(Number(row.trading_fees)||0),0);
- const raw=t.trading_fees_usdt!=null?Number(t.trading_fees_usdt):exchangeFees;
+ const hasConfirmedExchangeFees=rows.some(row=>row.trading_fees!=null);
+ const raw=hasConfirmedExchangeFees?exchangeFees:(t.trading_fees_usdt!=null?Number(t.trading_fees_usdt):exchangeFees);
  const fee=Number.isFinite(raw)?Math.max(0,raw):0;
  const notional=Number(t.notional)||((Number(t.entry)||0)*(Number(t.qty)||0));
  return {fee,pct:notional>0?fee/notional*100:0};
