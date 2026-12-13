@@ -240,6 +240,58 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
 
 
 
+    def test_paper_dca_persists_trade_and_updated_account_snapshot_atomically(self):
+        trade = {
+            "id": "paper-dca-account", "symbol": "BTCUSDT", "side": "LONG",
+            "status": "OPEN", "entry": 100.0, "current_price": 102.0,
+            "qty": 1.0, "notional": 100.0, "margin": 10.0,
+            "leverage": 10, "unrealized_pnl": 2.0, "margin_mode": "CROSS",
+        }
+        api._trades = {trade["id"]: trade}
+        api._calc_equity = self.originals["_calc_equity"]
+        persisted = []
+        api.db.save_trades_and_account = lambda trades, account: persisted.append((list(trades), dict(account)))
+
+        result = api.dca_trade(trade["id"], api.DcaBody(amount_usd=50, price=100))
+
+        self.assertTrue(result["ok"])
+        self.assertAlmostEqual(trade["qty"], 1.5)
+        self.assertEqual(len(persisted), 1)
+        self.assertEqual(persisted[0][0][0]["id"], trade["id"])
+        self.assertAlmostEqual(persisted[0][1]["equity"], 1002.0)
+
+
+    def test_paper_close_queues_social_post_and_persists_account_atomically(self):
+        trade = {
+            "id": "paper-close-account", "symbol": "BTCUSDT", "side": "LONG",
+            "status": "OPEN", "entry": 100.0, "current_price": 105.0,
+            "qty": 1.0, "unrealized_pnl": 5.0, "margin_mode": "CROSS",
+        }
+        api._trades = {trade["id"]: trade}
+        api._calc_equity = self.originals["_calc_equity"]
+        persisted, events = [], []
+        api.db.save_trades_and_account = lambda trades, account: persisted.append((list(trades), dict(account)))
+        original_enqueue = api.social_publishing.enqueue_auto_event
+        original_publish = api.social_publishing.publish_auto_event
+        api.social_publishing.enqueue_auto_event = lambda event, payload: events.append((event, payload["id"]))
+        api.social_publishing.publish_auto_event = lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("paper close must not publish synchronously")
+        )
+        try:
+            result = api.close_trade(trade["id"])
+        finally:
+            api.social_publishing.enqueue_auto_event = original_enqueue
+            api.social_publishing.publish_auto_event = original_publish
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(trade["status"], "CLOSED")
+        self.assertAlmostEqual(api._account["balance"], 1005.0)
+        self.assertAlmostEqual(api._account["realized_pnl"], 5.0)
+        self.assertEqual(events, [("closed", trade["id"])])
+        self.assertEqual(len(persisted), 1)
+        self.assertAlmostEqual(persisted[0][1]["equity"], 1005.0)
+
+
     def test_exchange_close_runs_venues_in_parallel(self):
         from threading import Barrier
         barrier = Barrier(2, timeout=3)
