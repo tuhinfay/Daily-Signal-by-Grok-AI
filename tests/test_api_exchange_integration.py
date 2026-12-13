@@ -348,15 +348,36 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
                 "id": "partial-open", "status": "OPEN",
                 "realized_pnl": 3.75, "unrealized_pnl": 1.25,
             },
+            "exchange-open": {
+                "id": "exchange-open", "status": "OPEN",
+                "realized_pnl": 99.0, "pnl_sync_pending": True,
+                "exchange_executions": {
+                    "binance": {"status": "OPEN", "net_realized_pnl": 2.0},
+                },
+                "unrealized_pnl": 0.0,
+            },
             "closed": {
                 "id": "closed", "status": "CLOSED",
                 "realized_pnl": 2.0, "hit": "TP1",
             },
         }
         stats = api._stats()
-        self.assertAlmostEqual(stats["total_pnl"], 5.75)
-        self.assertAlmostEqual(stats["realized_open_pnl"], 3.75)
+        self.assertAlmostEqual(stats["total_pnl"], 7.75)
+        self.assertAlmostEqual(stats["realized_open_pnl"], 5.75)
         self.assertAlmostEqual(stats["unrealized_pnl"], 1.25)
+
+
+    def test_closed_exchange_stats_ignore_estimate_until_fills_are_synced(self):
+        trade = {
+            "id": "pending-close", "status": "CLOSED",
+            "realized_pnl": 99.0, "estimated_exchange_realized_pnl": 99.0,
+            "pnl_sync_pending": True,
+            "exchange_executions": {
+                "binance": {"status": "CLOSED", "net_realized_pnl": 1.25},
+                "bybit": {"status": "CLOSED", "net_realized_pnl": None},
+            },
+        }
+        self.assertAlmostEqual(api._closed_trade_pnl(trade), 1.25)
 
 
     def test_legacy_closed_exchange_pnl_is_baselined_without_retroactive_balance_credit(self):
