@@ -282,6 +282,7 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         trade = {
             "id": "threaded-close-test", "symbol": "BTCUSDT", "side": "LONG",
             "status": "OPEN", "entry": 100.0, "current_price": 101.0,
+            "exchange_accounting_enabled": True,
             "exchange_executions": {"binance": {"status": "OPEN"}},
         }
         api._trades = {trade["id"]: trade}
@@ -321,6 +322,7 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
     def test_exchange_realized_pnl_is_applied_once_and_late_venue_data_is_incremental(self):
         trade = {
             "id": "accounting-idempotency-test",
+            "exchange_accounting_enabled": True,
             "exchange_executions": {
                 "binance": {"status": "OPEN", "net_realized_pnl": 1.25},
                 "bybit": {"status": "OPEN", "net_realized_pnl": None},
@@ -338,6 +340,19 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertAlmostEqual(correction, -0.25)
         self.assertAlmostEqual(api._account["balance"], 1001.0)
         self.assertAlmostEqual(api._account["realized_pnl"], 1.0)
+
+
+    def test_legacy_closed_exchange_pnl_is_baselined_without_retroactive_balance_credit(self):
+        trade = {
+            "id": "legacy-accounting-baseline",
+            "exchange_executions": {
+                "binance": {"status": "CLOSED", "net_realized_pnl": 25.0},
+            },
+        }
+        delta = api._apply_exchange_realized_accounting(trade)
+        self.assertEqual(delta, 0.0)
+        self.assertAlmostEqual(api._account["balance"], 1000.0)
+        self.assertAlmostEqual(trade["exchange_accounted_realized_pnl"], 25.0)
 
 
     def test_exchange_close_reason_matches_native_trailing_and_tp_order_ids(self):
