@@ -12,6 +12,7 @@ class OrderFlowTests(unittest.TestCase):
             order_flow._coverage_start.clear()
             order_flow._funding_cache.clear()
             order_flow._funding_refresh_at.clear()
+            order_flow._cvd_seeded.clear()
 
     def test_aggtrade_buyer_taker_is_positive_and_buyer_maker_negative(self):
         now = int(time.time() * 1000)
@@ -35,6 +36,17 @@ class OrderFlowTests(unittest.TestCase):
         self.assertFalse(order_flow._record_agg_trade(event))
         older = dict(event, a=6, T=now - 1_000)
         self.assertFalse(order_flow._record_agg_trade(older))
+
+    def test_historical_one_minute_bars_seed_full_day_cvd(self):
+        now = int(time.time() * 1000)
+        open_ms = now - 24 * 60 * 60 * 1000 - 60_000
+        close_ms = now - 24 * 60 * 60 * 1000 + 1_000
+        candle = [open_ms, "1", "1", "1", "1", "0", close_ms,
+                  "1000", 10, "0", "600", "0"]
+        count = order_flow._merge_cvd_kline_history("SOLUSDT", [candle], now)
+        self.assertEqual(count, 1)
+        snapshot = order_flow._cvd_snapshot("SOLUSDT", now)
+        self.assertEqual(snapshot["values_usdt"]["24h"], 200.0)
 
     def test_funding_signs_are_normalized(self):
         self.assertEqual(order_flow._sign(0.0001), "+")
