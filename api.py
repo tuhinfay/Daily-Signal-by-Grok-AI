@@ -5280,8 +5280,8 @@ def dca_trade(tid: str, body: DcaBody):
     for position in _trades.values():
         if position.get("status") == "OPEN":
             _update_trade_liquidation_fields(position)
-    db.save_trade(trade)
     _calc_equity()
+    db.save_trades_and_account([trade], _account)
     return {"ok": True, "trade": trade, "account": _account}
 
 
@@ -5531,9 +5531,8 @@ def close_trade(tid: str):
     for position in _trades.values():
         if position.get("status") == "OPEN":
             _update_trade_liquidation_fields(position)
-    db.save_trade(trade)
     _calc_equity()
-    db.save_account(_account)
+    db.save_trades_and_account([trade], _account)
     try:
         social_publishing.enqueue_auto_event("closed", trade)
     except Exception as social_exc:
