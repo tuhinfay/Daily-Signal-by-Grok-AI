@@ -13,6 +13,7 @@ import uvicorn, os, json, traceback, uuid, threading, time as time_mod, secrets,
 from scanner.binance_client import BinanceClient
 from scanner.liquidation_feed import start_liquidation_feed, get_liquidation_summary
 from scanner.multi_exchange_data import get_multi_exchange_context
+from scanner.order_flow import get_order_flow_context, run_order_flow_loop
 from scanner.signal_engine import SignalEngine
 from scanner.v5_analysis import qualify_v5_signal
 from scanner.risk_sizing import calculate_position_size
@@ -1563,6 +1564,17 @@ _open_trade_rotation = 0
 _movers_advanced_cache: Dict[str, Any] = {"data": {}, "updated_at": 0.0, "updated_by_symbol": {}, "symbols": 0, "errors": 0, "retry_after": 0.0}
 _movers_advanced_lock = threading.Lock()
 
+def _order_flow_symbols():
+    """Prioritize open trades, then currently displayed signal symbols."""
+    symbols = []
+    for trade in list(_trades.values()):
+        if trade.get("status") == "OPEN" and trade.get("symbol"):
+            symbols.append(_market_symbol_key(trade.get("symbol")))
+    for signal in (_cache.get("signals") or []):
+        if signal.get("symbol"):
+            symbols.append(_market_symbol_key(signal.get("symbol")))
+    return list(dict.fromkeys(x for x in symbols if x))
+
 
 def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
     """Freeze indicator and market context snapshots at the exact local close event."""
@@ -1579,12 +1591,15 @@ def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
         "bias_1d": trade.get("bias_1d") or "N/A",
         "bias_4h": trade.get("bias_4h") or "N/A",
         "indicator_updated_at": trade.get("indicator_updated_at"),
+        "funding_snapshot": order_flow.get("funding"),
     }
     trade["closed_indicator_snapshot_at"] = snapshot_at
     trade["indicator_frozen"] = True
     symbol = _market_symbol_key(str(trade.get("symbol") or ""))
     snapshot = dict(_market_structure_cache.get(symbol) or trade.get("market_structure") or {})
+    order_flow = get_order_flow_context(symbol)
     snapshot.update(_daily_market_context_cache.get(symbol) or {})
+    snapshot["order_flow"] = order_flow
     close_client = None
     daily_fields = ("daily_open", "daily_high", "daily_low", "change_7d_pct", "change_30d_pct", "change_1y_pct")
     if any(snapshot.get(key) is None for key in daily_fields):
@@ -3267,6 +3282,7 @@ def run_scan(top_n: int = 12):
                 "oi_coverage": context.get("oi_coverage", 1),
                 "oi_updated_at": context.get("oi_updated_at"),
                 "mark_price": mark_price,
+                "order_flow": get_order_flow_context(sym),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
             _market_structure_cache[_market_symbol_key(sym)] = structure_snapshot
@@ -4229,6 +4245,7 @@ def startup():
     threading.Thread(target=trade_indicator_loop, daemon=True).start()
     threading.Thread(target=trade_indicator_websocket_loop, daemon=True).start()
     threading.Thread(target=trade_indicator_bybit_websocket_loop, daemon=True).start()
+    threading.Thread(target=lambda: run_order_flow_loop(_order_flow_symbols, lambda: _monitor_running), daemon=True).start()
     threading.Thread(target=exchange_order_sync_loop, daemon=True).start()
 
 
@@ -4271,6 +4288,7 @@ def api_market_structure(symbol: str):
         "oi_coverage": derivatives.get("oi_coverage", 1),
         "oi_updated_at": derivatives.get("oi_updated_at"),
         "mark_price": derivatives.get("mark_price"),
+        "order_flow": get_order_flow_context(clean),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
     _market_structure_cache[clean] = snapshot
@@ -4280,21 +4298,29 @@ def api_market_structure(symbol: str):
 
 @app.get("/api/signals/indicators")
 async def api_signal_indicators():
-    """Lightweight live indicator snapshots; avoids rebuilding full signal cards."""
-    return {"signals": [{
-        "symbol": item.get("symbol"), "side": item.get("side"),
-        "trade_style": item.get("trade_style") or item.get("style") or ((item.get("styles") or ["day"])[0]),
-        "entry_timeframe": item.get("entry_timeframe"),
-        "adx": item.get("adx"), "di_plus": item.get("di_plus"), "di_minus": item.get("di_minus"),
-        "rsi": item.get("rsi"), "atr": item.get("atr"),
-        "adx_direction": item.get("adx_direction", "FLAT"),
-        "rsi_direction": item.get("rsi_direction", "FLAT"),
-        "indicator_source": item.get("indicator_source"),
-        "indicator_updated_at": item.get("indicator_updated_at"),
-    } for item in (_cache.get("signals") or [])]}
+    """Lightweight live indicator and order-flow snapshots for visible signal cards."""
+    rows = []
+    for item in (_cache.get("signals") or []):
+        symbol = _market_symbol_key(item.get("symbol"))
+        market = dict(_market_structure_cache.get(symbol) or item.get("market_structure") or {})
+        market["order_flow"] = get_order_flow_context(symbol)
+        rows.append({
+            "symbol": item.get("symbol"), "side": item.get("side"),
+            "trade_style": item.get("trade_style") or item.get("style") or ((item.get("styles") or ["day"])[0]),
+            "entry_timeframe": item.get("entry_timeframe"),
+            "adx": item.get("adx"), "di_plus": item.get("di_plus"), "di_minus": item.get("di_minus"),
+            "rsi": item.get("rsi"), "atr": item.get("atr"),
+            "adx_direction": item.get("adx_direction", "FLAT"),
+            "rsi_direction": item.get("rsi_direction", "FLAT"),
+            "funding": market["order_flow"].get("funding"),
+            "market_structure": market,
+            "indicator_source": item.get("indicator_source"),
+            "indicator_updated_at": item.get("indicator_updated_at"),
+        })
+    return {"signals": rows}
 
 
-@app.get("/api/signals")
+
 def api_signals(style: str = Query("all")):
     open_keys = {(t["symbol"], t["side"]) for t in _trades.values() if t.get("status") == "OPEN"}
     out = []
@@ -4663,6 +4689,7 @@ def api_trades():
             if live_price > 0 and two_day_base > 0:
                 trade["change_2d_pct"] = round((live_price / two_day_base - 1.0) * 100.0, 2)
             trade["market_structure"]["liquidations"] = get_liquidation_summary(symbol)
+            trade["market_structure"]["order_flow"] = get_order_flow_context(symbol)
             pressure = trade["market_structure"].setdefault("market_pressure", {})
             pressure["multi_exchange"] = get_multi_exchange_context(symbol)
             cached = _daily_open_cache.get(symbol)
@@ -6308,6 +6335,13 @@ function fmt(n){return Number(n).toLocaleString(undefined,{maximumFractionDigits
 function fmtPrice(n,precision){const v=Number(n);if(!Number.isFinite(v))return '—';const p=precision!=null&&Number.isInteger(Number(precision))?Math.max(0,Math.min(Number(precision),12)):8;return p===0?v.toFixed(0):v.toFixed(p).replace(/0+$/,'').replace(/\.$/,'');}
 function fmtSymbolPrice(symbol,n,precision){return fmtPrice(n,precision);}
 function trendBadge(value){
+function fundingInlineHTML(f){
+ if(!f||!f.sign)return '';
+ const sign=f.sign,signColor=sign==='+'?'var(--gn)':sign==='-'?'var(--rd)':'var(--mut)';
+ const seconds=Number(f.countdown_seconds),countdown=Number.isFinite(seconds)?String(Math.floor(seconds/3600)).padStart(2,'0')+':'+String(Math.floor((seconds%3600)/60)).padStart(2,'0'):'--:--';
+ const previous=(f.previous_signs||[]).slice(0,3).map(v=>'<b style="color:'+(v==='+'?'var(--gn)':v==='-'?'var(--rd)':'var(--mut)')+'">'+(v==='-'?'−':v||'—')+'</b>').join(' ');
+ return ' · F <b style="color:'+signColor+'">'+(sign==='-'?'−':sign)+'</b> '+countdown+' · Prev: '+(previous||'—');
+}
  const v=String(value||'N/A').toUpperCase(),map={UP:['↑ UP','var(--gn)'],DOWN:['↓ DOWN','var(--rd)'],SIDE:['→ SIDE','var(--gd)']};
  const item=map[v]||['— N/A','var(--mut)'];
  return '<b style="color:'+item[1]+'">'+item[0]+'</b>';
@@ -6322,7 +6356,8 @@ function tradeIndicatorHTML(t){
  const rsiColor=Number.isFinite(rsi)?((rsi>=70||rsi<=30)?'var(--rd)':((rsi>=45&&rsi<=55)?'var(--gd)':'var(--gn)')):'var(--mut)';
  const entryTf=t.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h'}[String(t.trade_style||'day').toLowerCase()]||'15m');
 
- const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'—')+'</b> · -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'—')+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> · ATR(14) <b>'+(Number.isFinite(atr)?fmtSymbolPrice(t.symbol,atr):'—')+'</b>'+'</div>';
+  const funding=snap.funding_snapshot||(t.market_structure&&t.market_structure.order_flow&&t.market_structure.order_flow.funding)||null;
+  const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'—')+'</b> · -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'—')+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> · ATR(14) <b>'+(Number.isFinite(atr)?fmtSymbolPrice(t.symbol,atr):'—')+'</b>'+fundingInlineHTML(funding)+'</div>';
  return summary+timeframeHTML({timeframe_trends:trends,bias_1d:snap.bias_1d||t.bias_1d,bias_4h:snap.bias_4h||t.bias_4h,entry_timeframe:entryTf});
 }
 
@@ -6403,11 +6438,14 @@ function marketStructureHTML(m,p){
  const box='margin-top:4px;padding:4px 4px;border:1px solid var(--bd,#263449);border-radius:7px;font-size:9px;line-height:1.25;min-width:0;width:100%;max-width:100%;box-sizing:border-box;overflow:hidden';
  const oiColor='var(--cyan)';
  const book=multi.book_imbalance_pct,bookColor=book==null?'var(--mut)':Number(book)>0?'var(--gn)':Number(book)<0?'var(--rd)':'var(--mut)';
+  const cvd=(m.order_flow&&m.order_flow.cvd&&m.order_flow.cvd.values_usdt)||{};
+  const cvdText=['5m','15m','1h','4h','24h'].map(tf=>{const v=cvd[tf];if(v==null)return tf.toUpperCase()+' —';const n=Number(v),color=n>0?'var(--gn)':n<0?'var(--rd)':'var(--mut)';return tf.toUpperCase()+' <b style="color:'+color+'">'+(n>0?'+':n<0?'−':'')+compact(n)+'</b>';}).join(' · ');
  return '<div class="market-pressure" style="'+box+'"><b style="font-size:10px;letter-spacing:.04em">MARKET STRUCTURE</b>'+
  '<div style="width:100%;min-width:0;overflow:hidden"><table style="width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;margin-top:2px;font-size:10px"><colgroup><col style="width:9%"><col style="width:15%"><col style="width:16%"><col style="width:40%"><col style="width:20%"></colgroup><thead><tr style="color:var(--mut);white-space:nowrap"><th style="text-align:left;padding:2px 1px;white-space:nowrap">TF</th><th style="text-align:left;padding:2px 0;white-space:nowrap">LONG %</th><th style="text-align:left;padding:2px 0;white-space:nowrap">SHORT %</th><th style="padding:2px 0;white-space:nowrap"><div style="display:grid;grid-template-columns:1fr auto 1fr;text-align:center;gap:2px"><b style="color:var(--gn)">BUY</b><span></span><b style="color:var(--rd)">SELL</b></div></th><th style="text-align:right;padding:2px 1px;white-space:nowrap">VOL</th></tr></thead><tbody>'+labels.map(cell).join('')+'</tbody></table></div>'+
 
  '<div style="display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:7px;padding-top:6px;border-top:1px solid var(--bd,#263449)"><b>LIQ</b>'+['1h','4h','1d'].map(liqRow).join('')+'</div>'+
   '<div style="display:flex;gap:5px 12px;flex-wrap:wrap;margin-top:6px;padding-top:5px;border-top:1px solid var(--bd,#263449);font-size:10px"><span>OI <b style="color:var(--text)">'+compact(oiUsd)+'</b></span><span>1H <b style="color:'+oiColor+'">'+(oi1h==null?'—':(Number(oi1h)>0?'+':'')+fmt(oi1h)+'%')+'</b></span><span>4H <b style="color:'+oiColor+'">'+(oi4h==null?'—':(Number(oi4h)>0?'+':'')+fmt(oi4h)+'%')+'</b></span><span>24H <b style="color:'+oiColor+'">'+(oi24h==null?'—':(Number(oi24h)>0?'+':'')+fmt(oi24h)+'%')+'</b></span><span>Venues <b style="color:var(--text)">'+(oiVenueCount||'—')+'</b></span><span>Book <b style="color:'+bookColor+'">'+(book==null?'—':(Number(book)>0?'+':'')+fmt(book)+'%')+'</b></span></div>'+
+  '<div style="margin-top:4px;font-size:10px;line-height:1.35;overflow-wrap:anywhere">CVD '+cvdText+'</div>'+'
  (hasRows?'':'<div style="opacity:.7;margin-top:4px">No market data yet</div>')+
  '</div>';
 }
@@ -6660,7 +6698,7 @@ function signalIndicatorHTML(s){
   const directionColor=v=>v==='UP'?'var(--gn)':v==='DOWN'?'var(--rd)':'var(--gd)';
   const style=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();
   const entryTf=s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[style]||'15m');
-  return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b>'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr))+'</b>';
+  return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b>'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr))+'</b>'+fundingInlineHTML(s.funding);
 }
 async function refreshLiveSignalIndicators(){
   if(window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
@@ -6673,6 +6711,8 @@ async function refreshLiveSignalIndicators(){
       const style=String(signal.trade_style||'day').toLowerCase();
       const host=document.getElementById('ind_'+signal.symbol+'_'+style);
       if(host)host.innerHTML=signalIndicatorHTML(signal);
+      const marketHost=document.getElementById('ms_'+signal.symbol+'_'+style);
+      if(marketHost&&signal.market_structure)marketHost.innerHTML=marketStructureHTML(signal.market_structure);
     }
   }catch(e){}finally{window._signalIndicatorsLoading=false;}
 }
