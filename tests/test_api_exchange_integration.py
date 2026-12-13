@@ -314,6 +314,45 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertEqual(len(execution_threads), 1)
         self.assertEqual(trade["status"], "CLOSED")
         self.assertNotEqual(execution_threads[0], caller_thread)
+        self.assertAlmostEqual(api._account["balance"], 1001.0)
+        self.assertAlmostEqual(api._account["realized_pnl"], 1.0)
+
+
+    def test_exchange_realized_pnl_is_applied_once_and_late_venue_data_is_incremental(self):
+        trade = {
+            "id": "accounting-idempotency-test",
+            "exchange_executions": {
+                "binance": {"status": "OPEN", "net_realized_pnl": 1.25},
+                "bybit": {"status": "OPEN", "net_realized_pnl": None},
+            },
+        }
+        first = api._apply_exchange_realized_accounting(trade)
+        repeated = api._apply_exchange_realized_accounting(trade)
+        self.assertAlmostEqual(first, 1.25)
+        self.assertAlmostEqual(repeated, 0.0)
+        self.assertAlmostEqual(api._account["balance"], 1001.25)
+        self.assertAlmostEqual(api._account["realized_pnl"], 1.25)
+
+        trade["exchange_executions"]["bybit"]["net_realized_pnl"] = -0.25
+        correction = api._apply_exchange_realized_accounting(trade)
+        self.assertAlmostEqual(correction, -0.25)
+        self.assertAlmostEqual(api._account["balance"], 1001.0)
+        self.assertAlmostEqual(api._account["realized_pnl"], 1.0)
+
+
+    def test_exchange_close_reason_matches_native_trailing_and_tp_order_ids(self):
+        trade = {
+            "side": "LONG", "entry": 100.0, "initial_stop_loss": 95.0,
+            "stop_loss": 95.0, "trailing_active": True,
+            "exchange_executions": {"binance": {
+                "status": "CLOSED", "native_trailing_order_id": "trail-123",
+                "take_profit_order_ids": {"tp1": "tp1-123", "tp2": "tp2-123"},
+                "close_order_ids": ["trail-123"],
+            }},
+        }
+        self.assertEqual(api._infer_exchange_close_reason(trade, 101.0), "TP_TRAILING")
+        trade["exchange_executions"]["binance"]["close_order_ids"] = ["tp2-123"]
+        self.assertEqual(api._infer_exchange_close_reason(trade, 107.0), "TP2")
 
 
     def test_exchange_close_cleans_tracked_protection_and_infers_exit_reason(self):
