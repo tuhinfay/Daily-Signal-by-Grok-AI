@@ -6422,7 +6422,7 @@ function timeframeHTML(s){
 function marketSummaryHTML(t){
  const m=t.market_structure||t,price=(v)=>v==null?'—':fmtSymbolPrice(t.symbol,v,t.price_precision);
  const pct=(v)=>'<span class="'+(Number(v)>=0?'up':'dn')+'">'+(v==null?'—':(Number(v)>0?'+':'')+fmt(v)+'%')+'</span>';
- const dayOpen=Number(t.daily_open)||0,livePrice=Number(t.current_price||t.market_price||t.price)||0;
+ const dayOpen=Number(t.daily_open)||0,livePrice=Number(t.status==='CLOSED'?(t.close_price||t.current_price):(t.current_price||t.market_price||t.price))||0;
  const dayPct=dayOpen>0&&livePrice>0?((livePrice/dayOpen-1)*100):t.change_1d_pct;
  return '<div class="market-summary"><span class="ms-label">24H</span><span>O: <b class="open">'+price(t.rolling_24h_open??m.rolling_24h_open??t.daily_open)+'</b></span><span>H: <b class="high">'+price(t.rolling_24h_high??m.rolling_24h_high??t.daily_high)+'</b></span><span>L: <b class="low">'+price(t.rolling_24h_low??m.rolling_24h_low??t.daily_low)+'</b></span><span>1D (06:00 BD) '+pct(dayPct)+'</span><span>2D '+pct(t.change_2d_pct)+'</span><span>7D '+pct(t.change_7d_pct)+'</span><span>30D '+pct(t.change_30d_pct)+'</span><span>1Y '+pct(t.change_1y_pct)+'</span><span>S: <b class="support">'+price(m.support)+'</b></span><span>R: <b class="resistance">'+price(m.resistance)+'</b></span></div>';
 }
