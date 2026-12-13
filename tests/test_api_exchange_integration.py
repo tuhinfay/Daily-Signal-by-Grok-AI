@@ -342,6 +342,23 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertAlmostEqual(api._account["realized_pnl"], 1.0)
 
 
+    def test_account_stats_include_realized_pnl_from_open_partial_exchange_trade(self):
+        api._trades = {
+            "partial-open": {
+                "id": "partial-open", "status": "OPEN",
+                "realized_pnl": 3.75, "unrealized_pnl": 1.25,
+            },
+            "closed": {
+                "id": "closed", "status": "CLOSED",
+                "realized_pnl": 2.0, "hit": "TP1",
+            },
+        }
+        stats = api._stats()
+        self.assertAlmostEqual(stats["total_pnl"], 5.75)
+        self.assertAlmostEqual(stats["realized_open_pnl"], 3.75)
+        self.assertAlmostEqual(stats["unrealized_pnl"], 1.25)
+
+
     def test_legacy_closed_exchange_pnl_is_baselined_without_retroactive_balance_credit(self):
         trade = {
             "id": "legacy-accounting-baseline",
