@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from unittest.mock import patch
 
 import api
 
@@ -239,6 +240,21 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         )
 
 
+
+    def test_paper_fee_ledger_is_idempotent_and_uses_position_notional(self):
+        trade = {"id": "paper-fee", "symbol": "BTCUSDT", "side": "LONG", "status": "OPEN"}
+        with patch.object(api, "_binance_main_fee_rates", return_value={
+            "maker": 0.0002, "taker": 0.0005,
+            "source": "BINANCE_MAIN_ACCOUNT", "verified": True,
+        }):
+            first = api._record_paper_trade_fee(trade, 100.0, "taker", "entry:paper-fee")
+            duplicate = api._record_paper_trade_fee(trade, 100.0, "taker", "entry:paper-fee")
+        self.assertAlmostEqual(first, 0.05)
+        self.assertEqual(duplicate, 0.0)
+        self.assertAlmostEqual(trade["trading_fees_usdt"], 0.05)
+        self.assertEqual(len(trade["fee_ledger"]), 1)
+        self.assertAlmostEqual(api._account["balance"], 999.95)
+        self.assertAlmostEqual(api._account["realized_pnl"], -0.05)
 
     def test_paper_dca_persists_trade_and_updated_account_snapshot_atomically(self):
         trade = {
