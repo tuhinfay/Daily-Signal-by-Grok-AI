@@ -5907,11 +5907,12 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 .vals{display:flex;flex-wrap:wrap;gap:12px 16px;margin-top:10px}
 .vals div em{display:block;font-style:normal;font-size:9px;color:var(--mut);text-transform:uppercase}
 .vals div strong{font-size:12px;font-weight:700}
- #openTradesDetails .card .vals,#closedTradesDetails .history-trade .vals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 8px;margin-top:8px}
- #openTradesDetails .card .vals>div,#closedTradesDetails .history-trade .vals>div{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;padding:6px 8px;border:1px solid rgba(125,153,184,.10);border-radius:7px;background:rgba(148,163,184,.045)}
- #openTradesDetails .card .vals em,#closedTradesDetails .history-trade .vals em{flex:0 0 auto;font-size:8px;letter-spacing:.02em}
- #openTradesDetails .card .vals strong,#closedTradesDetails .history-trade .vals strong{min-width:0;text-align:right;font-size:11px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
- #openTradesDetails .card .vals .trade-time,#closedTradesDetails .history-trade .vals .trade-time{min-width:0}
+ .vals{gap:6px 12px;margin-top:6px}
+ .vals div em{font-size:8px}
+ .vals div strong{font-size:11px}
+ .history-trade .vals{margin-top:6px;column-gap:12px;row-gap:6px}
+ .history-trade .vals .trade-time{min-width:0}
+ .history-trade .vals .trade-time strong{font-size:11px}
 .actions{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 .actions .btn{flex:1;min-width:80px}
 .chartbox{display:none;margin-top:8px;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
@@ -7286,13 +7287,13 @@ function drawShareCard(t){
    const source=new Image();
    source.onload=()=>{
     rr(575,940,130,130,9,'#fff');
-    ctx.drawImage(source,720,1070,170,170,582,947,116,116);
+    const sx=source.naturalWidth,sy=source.naturalHeight;ctx.drawImage(source,Math.round(sx*.774),Math.round(sy*.764),Math.round(sx*.182),Math.round(sy*.126),582,947,116,116);
     txt('BINANCE FUTURES',640,1090,14,'#f0b90b','800','center');
     txt('Referral: 1010539895',640,1117,13,'#e8edf5','600','center');
     resolve();
    };
    source.onerror=()=>resolve();
-   source.src='/share_assets/1797007080626-6558c33f08584e62aff9f490acb2390c.png';
+   source.src='/share_assets/1797007279525-b34e9b5c94a246e29e3a760a4b4fd7a0.png';
   });
  }
  window._shareCardReady=Promise.all([addQr(bybitQr,260,'BYBIT','AJR5EMO','#f5f7fb'),addBinanceQrFromTemplate()]);
