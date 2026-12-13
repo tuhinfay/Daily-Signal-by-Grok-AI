@@ -358,6 +358,7 @@ def _execute_exchange_entry(trade, notional=None, price=None):
         if newly_blocked:
             db.set_meta("exchange_agreement_symbol_blocks", json.dumps(blocks, separators=(",", ":")))
     trade["exchange_mode"] = state["mode"]
+    trade["exchange_accounting_enabled"] = True
     trade["exchange_executions"] = results
     trade["exchange_max_leverage"] = {key: row.get("max_leverage") for key, row in results.items()}
     trade["leverage_verified_by_exchange"] = {key: False for key in results}
@@ -690,6 +691,12 @@ def _apply_exchange_realized_accounting(trade: Dict[str, Any]) -> float:
     if not known:
         return 0.0
     cumulative = round(sum(known), 8)
+    if not trade.get("exchange_accounting_enabled"):
+        # Legacy closed trades are baselined, never retroactively credited to
+        # the account during an upgrade. Existing open trades are enabled by
+        # the sync loop before their next reduction.
+        trade["exchange_accounted_realized_pnl"] = cumulative
+        return 0.0
     applied = float(trade.get("exchange_accounted_realized_pnl") or 0.0)
     delta = round(cumulative - applied, 8)
     if abs(delta) < 1e-8:
@@ -711,6 +718,14 @@ def _sync_exchange_execution_state():
         executions = trade.get("exchange_executions") or {}
         if not executions or trade.get("status") not in ("OPEN", "PENDING", "CLOSED"):
             continue
+        if trade.get("status") in ("OPEN", "PENDING") and not trade.get("exchange_accounting_enabled"):
+            legacy_net = [
+                float(row.get("net_realized_pnl"))
+                for row in executions.values()
+                if row.get("net_realized_pnl") is not None
+            ]
+            trade["exchange_accounting_enabled"] = True
+            trade["exchange_accounted_realized_pnl"] = round(sum(legacy_net), 8)
         mode = trade.get("exchange_mode") or _get_exchange_ui_state()["mode"]
         trade_changed = False
         for exchange_id, row in executions.items():
@@ -4974,6 +4989,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
             trade["notional"] = round(notional, 2)
             trade["margin"] = round(total_margin, 2)
             trade["exchange_mode"] = _get_exchange_ui_state()["mode"]
+            trade["exchange_accounting_enabled"] = True
             trade["exchange_executions"] = grouped
             trade["exchange_max_leverage"] = {key: row.get("max_leverage") for key, row in grouped.items()}
             trade["leverage_verified_by_exchange"] = {key: False for key in grouped}
@@ -6869,6 +6885,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
         <div><em>Average Entry</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div>
         <div><em>Mark Price</em><strong>${t.current_price==null?'—':fmtSymbolPrice(t.symbol,t.current_price,t.price_precision)}</strong></div>
         <div><em>Position Value</em><strong>${fmt(t.notional||((t.current_price||t.entry)*(t.qty||0)))}</strong></div>
+        ${t.realized_pnl!=null?'<div><em>Realized PnL</em><strong class="'+(Number(t.realized_pnl)>=0?'up':'dn')+'">'+(Number(t.realized_pnl)>=0?'+':'')+fmt(t.realized_pnl)+' USDT</strong></div>':''}
 <div><em>${t.exchange_executions?'Venue Liq.':'Liquidation Price'}</em><strong>${tradeLiquidationValue(t)?fmtSymbolPrice(t.symbol,tradeLiquidationValue(t),t.price_precision):"—"}</strong></div>
         <div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div>
         <div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div>
