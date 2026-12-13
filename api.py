@@ -555,6 +555,9 @@ def _execute_exchange_reduce_unlocked(trade, fraction=1.0):
                 row["stale_protection_order_ids"] = list(result.get("stale_protection_orders") or [])
             if result.get("estimated_realized_pnl") is not None:
                 row["estimated_realized_pnl"] = round(previous_estimate + float(result["estimated_realized_pnl"]), 8)
+            if float(result.get("closed_amount") or 0) > 0:
+                row["close_history_pending"] = True
+                row["close_history_checked_at"] = None
             if result.get("status") == "CLOSED":
                 try:
                     cleanup = execution_manager.cancel_protection_orders(
@@ -675,6 +678,28 @@ def _native_trailing_config_needs_update(row: Dict[str, Any], exchange_id: str,
     except (TypeError, ValueError, OverflowError):
         return True
     return False
+
+
+def _apply_exchange_realized_accounting(trade: Dict[str, Any]) -> float:
+    """Apply cumulative confirmed exchange net PnL to the shared account exactly once."""
+    known = [
+        float(row.get("net_realized_pnl"))
+        for row in (trade.get("exchange_executions") or {}).values()
+        if row.get("net_realized_pnl") is not None
+    ]
+    if not known:
+        return 0.0
+    cumulative = round(sum(known), 8)
+    applied = float(trade.get("exchange_accounted_realized_pnl") or 0.0)
+    delta = round(cumulative - applied, 8)
+    if abs(delta) < 1e-8:
+        return 0.0
+    _account["balance"] = round(float(_account.get("balance") or 0.0) + delta, 2)
+    _account["realized_pnl"] = round(float(_account.get("realized_pnl") or 0.0) + delta, 2)
+    trade["exchange_accounted_realized_pnl"] = cumulative
+    _calc_equity()
+    db.save_trades_and_account([trade], _account)
+    return delta
 
 
 def _sync_exchange_execution_state():
@@ -870,11 +895,59 @@ def _sync_exchange_execution_state():
                                 "trading_fees": close_summary.get("trading_fees"),
                                 "funding_pnl": close_summary.get("funding_pnl"),
                                 "net_realized_pnl": close_summary.get("net_realized_pnl"),
+                                "close_order_ids": close_summary.get("close_order_ids") or [],
+                                "close_order_types": close_summary.get("close_order_types") or [],
                                 "accounting_status": close_summary.get("accounting_status"),
-                                "close_history_pending": False,
+                                "close_history_pending": close_summary.get("net_realized_pnl") is None,
                             })
+                            if row["close_history_pending"]:
+                                row["close_history_error"] = "Exchange fills found, but fee-adjusted net PnL is incomplete"
+                            else:
+                                row.pop("close_history_error", None)
+                        else:
+                            row["close_history_pending"] = True
+                            row["close_history_error"] = close_summary.get("reason") or "Closing fills not returned yet"
                         trade_changed = True
                     trade_changed = True
+                if row.get("status") == "OPEN" and row.get("close_history_pending"):
+                    last_checked = row.get("close_history_checked_at")
+                    retry_history = True
+                    if last_checked:
+                        try:
+                            retry_history = (datetime.now(timezone.utc) - datetime.fromisoformat(
+                                str(last_checked).replace("Z", "+00:00"))).total_seconds() >= 10
+                        except Exception:
+                            retry_history = True
+                    if retry_history:
+                        try:
+                            close_summary = execution_manager.fetch_position_close_summary(
+                                execution=row, exchange_id=exchange_id, mode=mode,
+                                side=trade["side"], entry_price=row.get("actual_entry_price") or row.get("average_price"))
+                            row["close_history_checked_at"] = datetime.now(timezone.utc).isoformat()
+                            if close_summary.get("available"):
+                                row.update({
+                                    "actual_close_price": close_summary.get("close_price"),
+                                    "actual_closed_amount": close_summary.get("closed_amount"),
+                                    "gross_realized_pnl": close_summary.get("gross_realized_pnl"),
+                                    "trading_fees": close_summary.get("trading_fees"),
+                                    "funding_pnl": close_summary.get("funding_pnl"),
+                                    "net_realized_pnl": close_summary.get("net_realized_pnl"),
+                                    "close_order_ids": close_summary.get("close_order_ids") or [],
+                                    "close_order_types": close_summary.get("close_order_types") or [],
+                                    "accounting_status": close_summary.get("accounting_status"),
+                                    "close_history_pending": close_summary.get("net_realized_pnl") is None,
+                                })
+                                if row["close_history_pending"]:
+                                    row["close_history_error"] = "Exchange fills found, but fee-adjusted net PnL is incomplete"
+                                else:
+                                    row.pop("close_history_error", None)
+                            else:
+                                row["close_history_pending"] = True
+                                row["close_history_error"] = close_summary.get("reason") or "Closing fills not returned yet"
+                        except Exception as history_exc:
+                            row["close_history_pending"] = True
+                            row["close_history_error"] = str(history_exc)[:180]
+                        trade_changed = True
             except Exception as exc:
                 row["last_sync_error"] = str(exc)[:200]
                 trade_changed = True
@@ -978,10 +1051,25 @@ def _sync_exchange_execution_state():
                     trade["realized_pnl"] = None
                     trade["pnl_sync_pending"] = True
                     trade["pnl_source"] = "exchange_close_history_pending"
-                trade["hit"] = trade.get("hit") or "EXCHANGE_POSITION_CLOSED"
-                if trade["hit"] == "EXCHANGE_POSITION_CLOSED":
-                    trade["hit"] = _infer_exchange_close_reason(trade, float(trade.get("close_price") or 0))
+                reason = _infer_exchange_close_reason(trade, float(trade.get("close_price") or 0))
+                trade["close_reason"] = reason
+                if not trade.get("hit") or trade.get("hit") == "EXCHANGE_POSITION_CLOSED":
+                    trade["hit"] = reason
                 trade["unrealized_pnl"] = 0.0
+        known_net_rows = [
+            float(row.get("net_realized_pnl"))
+            for row in executions.values()
+            if row.get("net_realized_pnl") is not None
+        ]
+        if known_net_rows:
+            trade["realized_pnl"] = round(sum(known_net_rows), 8)
+            trade["pnl_source"] = "exchange_fills_fees_funding"
+            closed_rows = [row for row in executions.values() if row.get("status") == "CLOSED"]
+            trade["pnl_sync_pending"] = any(
+                row.get("close_history_pending") or row.get("net_realized_pnl") is None
+                for row in closed_rows
+            ) or any(row.get("close_history_pending") for row in executions.values())
+        _apply_exchange_realized_accounting(trade)
         if trade_changed:
             changed += 1
             trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -1618,11 +1706,11 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             if value is not None:
                 position["signal_atr"] = value
             rest_updated = True
+        management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
         if rest_updated:
             position["indicator_source"] = "REST_CANDLE_CLOSE"
             position["indicator_exchange"] = "BINANCE_FUTURES"
             position["indicator_updated_at"] = stamp
-            management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
         management_frame = frames.get(management_tf)
         if management_frame is not None and len(management_frame) >= 50:
             try:
@@ -3333,13 +3421,46 @@ def _classify_trailing_exit_hit(trigger: Optional[str], side: str, entry: float,
 
 
 def _infer_exchange_close_reason(trade: Dict[str, Any], close_price: float) -> str:
-    """Infer an exchange-side exit from the confirmed fill price and saved levels."""
+    """Resolve exchange exits from matched protection fills, then use price levels."""
     try:
         price = float(close_price or 0)
         entry = float(trade.get("entry") or 0)
         side = str(trade.get("side") or "").upper()
         if price <= 0 or entry <= 0 or side not in ("LONG", "SHORT"):
             return "EXCHANGE_POSITION_CLOSED"
+        for row in (trade.get("exchange_executions") or {}).values():
+            close_ids = {str(value) for value in (row.get("close_order_ids") or []) if value}
+            tp_ids = row.get("take_profit_order_ids") or {}
+            for slot, order_id in tp_ids.items():
+                if order_id and str(order_id) in close_ids:
+                    return "TP2" if str(slot).lower() == "tp2" else "TP1"
+            primary_tp = row.get("take_profit_order_id")
+            if primary_tp and str(primary_tp) in close_ids:
+                return "TP1"
+            trailing_id = row.get("native_trailing_order_id")
+            if trailing_id and str(trailing_id) in close_ids:
+                favorable = (price > entry) if side == "LONG" else (price < entry)
+                return "TP_TRAILING" if favorable else "SL_TRAILING"
+            stop_id = row.get("stop_order_id")
+            if stop_id and str(stop_id) in close_ids:
+                label, _ = _classify_trailing_exit_hit(
+                    "SL", side, entry,
+                    float(trade.get("initial_stop_loss") or trade.get("stop_loss") or 0),
+                    float(trade.get("stop_loss") or 0),
+                    bool(trade.get("trailing_active")),
+                    bool(trade.get("smart_trailing_last_stop")),
+                    bool(trade.get("tp1_filled")),
+                )
+                return label or "SL"
+            for order_type in (row.get("close_order_types") or []):
+                normalized_type = str(order_type).upper()
+                if "TRAIL" in normalized_type:
+                    favorable = (price > entry) if side == "LONG" else (price < entry)
+                    return "TP_TRAILING" if favorable else "SL_TRAILING"
+                if "TAKE_PROFIT" in normalized_type or normalized_type in ("TP", "LIMIT_MAKER"):
+                    return "TP1"
+                if normalized_type.startswith("STOP"):
+                    return "SL"
         atr = float(trade.get("management_atr") or trade.get("signal_atr") or 0)
         tolerance = max(0.0015, min(0.005, (atr / price) * 0.25 if atr > 0 else 0.0015))
         tp2 = float(trade.get("tp2") or 0)
@@ -5367,12 +5488,14 @@ def _finish_exchange_trade_close(tid: str) -> None:
         "closed_at": datetime.now(timezone.utc).isoformat(),
         "close_price": close_price,
         "hit": trade.get("hit") or "MANUAL",
-        "realized_pnl": round(sum(float(value) for value in net_rows), 8) if pnl_ready else None,
+        "close_reason": trade.get("close_reason") or trade.get("hit") or "MANUAL",
+        "realized_pnl": round(sum(float(value) for value in net_rows), 8) if pnl_ready else trade.get("realized_pnl"),
         "pnl_sync_pending": not pnl_ready,
         "pnl_source": "exchange_fills_fees_funding" if pnl_ready else "exchange_close_history_pending",
         "unrealized_pnl": 0.0, "exchange_close_confirmed": True,
     })
     trade.pop("exchange_close_error", None)
+    _apply_exchange_realized_accounting(trade)
     db.save_trade(trade)
     _calc_equity()
     try:
@@ -6778,7 +6901,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
     const openedStamp=t.opened_at||t.filled_at||t.created_at;const openedAt=openedStamp?new Date(openedStamp).toLocaleString():'—';
     const closedAt=t.closed_at?new Date(t.closed_at).toLocaleString():'—';
     const tradeAmount=Array.isArray(t.dca_history)&&t.dca_history.length?t.dca_history.reduce((sum,x)=>sum+(Number(x.notional)||0),0):(Number(t.notional)||((Number(t.entry)||0)*(Number(t.qty)||0)));
-    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} ${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} · ${(()=>{const hit=String(t.hit||'').toUpperCase();const r=String(hit&&hit!=='EXCHANGE_POSITION_CLOSED'?hit:(t.close_reason||hit||'')).toUpperCase();return ({SL_TRAILING:'Trailing SL',TP_TRAILING:'Trailing SL',TP1_TRAILING:'TP1 · Trailing SL',TP2_TRAILING:'TP2 · Trailing SL',SCALP_TP_TRAILING:'Trailing SL',STOP_LOSS:'SL',SL:'SL',TP1:'TP1',TP2:'TP2',TAKE_PROFIT:'TP'}[r]||(r==='EXCHANGE_POSITION_CLOSED'?'Exchange closed · reason unavailable':(r||'Closed').replace(/_/g,' ')));})()}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Average Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Value</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Duration</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}${dcaReferenceHTML(t)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
+    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} ${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} · ${(()=>{const hit=String(t.hit||'').toUpperCase();const r=String(hit&&hit!=='EXCHANGE_POSITION_CLOSED'?hit:(t.close_reason||hit||'')).toUpperCase();return ({SL_TRAILING:'SL · Trailing',TP_TRAILING:'TP · Trailing',TP1_TRAILING:'TP1 · Trailing',TP2_TRAILING:'TP2 · Trailing',SCALP_TP_TRAILING:'TP · Trailing',STOP_LOSS:'SL · Direct',SL:'SL · Direct',TP1:'TP1',TP2:'TP2',TAKE_PROFIT:'TP'}[r]||(r==='EXCHANGE_POSITION_CLOSED'?(Object.values(t.exchange_executions||{}).some(x=>x.close_history_pending)?'Exchange exit · syncing':'Exchange exit · unclassified'):(r||'Closed').replace(/_/g,' ')));})()}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Average Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Value</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Duration</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}${dcaReferenceHTML(t)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
   }).join('');h+='</details>';}
   patchTradeList(h||'<div class="empty">No trades</div>');
   for(const oldNode of openCharts){const fresh=document.getElementById(oldNode.id);if(fresh)fresh.replaceWith(oldNode);}
