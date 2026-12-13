@@ -1587,6 +1587,7 @@ def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
         "signal_di_plus": trade.get("signal_di_plus"),
         "signal_di_minus": trade.get("signal_di_minus"),
         "signal_atr": trade.get("signal_atr"),
+        "signal_vwap": trade.get("signal_vwap"),
         "signal_adx_direction": trade.get("signal_adx_direction", "FLAT"),
         "signal_rsi_direction": trade.get("signal_rsi_direction", "FLAT"),
         "timeframe_trends": {tf: (trade.get("timeframe_trends") or {}).get(tf, "N/A") for tf in ("5m", "15m", "1h", "4h", "1d")},
@@ -1634,6 +1635,7 @@ def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
         "signal_di_plus": trade.get("signal_di_plus"),
         "signal_di_minus": trade.get("signal_di_minus"),
         "signal_atr": trade.get("signal_atr"),
+        "signal_vwap": trade.get("signal_vwap"),
         "signal_adx_direction": trade.get("signal_adx_direction", "FLAT"),
         "signal_rsi_direction": trade.get("signal_rsi_direction", "FLAT"),
         "timeframe_trends": dict(trade.get("timeframe_trends") or {}),
@@ -1816,9 +1818,13 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             position["signal_rsi_direction"] = _direction(rsi_frame, "rsi")
             rest_updated = True
         if rest_new_frames.get(entry_tf):
-            value = _indicator_value(frames.get(entry_tf), "atr")
+            entry_frame = frames.get(entry_tf)
+            value = _indicator_value(entry_frame, "atr")
             if value is not None:
                 position["signal_atr"] = value
+            vwap_value = _indicator_value(entry_frame, "vwap")
+            if vwap_value is not None:
+                position["signal_vwap"] = vwap_value
             rest_updated = True
         management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
         if rest_updated:
@@ -1993,6 +1999,9 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
                 value = _finite_value(row, "atr")
                 if value is not None:
                     position["signal_atr"] = round(value, 8)
+                vwap_value = _finite_value(row, "vwap")
+                if vwap_value is not None:
+                    position["signal_vwap"] = round(vwap_value, 12)
             if timeframe == management_tf:
                 management_atr = _finite_value(row, "atr")
                 management_supertrend = _finite_value(row, "supertrend")
@@ -2268,6 +2277,7 @@ class TradeCreate(BaseModel):
     signal_di_plus: Optional[float] = None
     signal_di_minus: Optional[float] = None
     signal_atr: Optional[float] = None
+    signal_vwap: Optional[float] = None
     signal_adx_direction: Optional[str] = None
     signal_rsi_direction: Optional[str] = None
     timeframe_trends: Optional[Dict[str, str]] = None
@@ -4927,7 +4937,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         "entry_timeframe": (body.entry_timeframe if body.entry_timeframe in ("5m", "15m", "1h", "4h", "1d") else {"scalp":"5m","day":"15m","swing":"1h"}.get(str(body.trade_style or "day").lower(),"15m")),
         "signal_adx": body.signal_adx, "signal_rsi": body.signal_rsi,
         "signal_di_plus": body.signal_di_plus, "signal_di_minus": body.signal_di_minus,
-        "signal_atr": body.signal_atr,
+        "signal_atr": body.signal_atr, "signal_vwap": body.signal_vwap,
         "signal_adx_direction": body.signal_adx_direction if body.signal_adx_direction in ("UP", "DOWN", "FLAT") else "FLAT",
         "signal_rsi_direction": body.signal_rsi_direction if body.signal_rsi_direction in ("UP", "DOWN", "FLAT") else "FLAT",
         "timeframe_trends": {tf: (body.timeframe_trends or {}).get(tf, "N/A") for tf in ("5m", "15m", "1h", "4h", "1d")}, "bias_1d": body.bias_1d or "N/A", "bias_4h": body.bias_4h or "N/A",
@@ -6838,7 +6848,7 @@ async function submitTrade(){
   if(offset>0&&typ!=='LIMIT'){toast('Choose Limit order to use Limit Entry Offset');return;}
   if(offset>0&&m_scale.value){toast('Limit offset cannot be combined with scaled entry');return;}
   const signalMeta=window._selectedSignal||{};
-  const body={symbol:m_symbol.value,side:m_side.value,trade_style:window._selectedTradeStrategy||'day',entry_timeframe:signalMeta.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h'}[String(window._selectedTradeStrategy||'day').toLowerCase()]||'15m'),signal_adx:signalMeta.adx??null,signal_rsi:signalMeta.rsi??null,signal_di_plus:signalMeta.di_plus??null,signal_di_minus:signalMeta.di_minus??null,signal_atr:signalMeta.atr??null,signal_adx_direction:signalMeta.adx_direction||"FLAT",signal_rsi_direction:signalMeta.rsi_direction||"FLAT",timeframe_trends:signalMeta.timeframe_trends||{},bias_1d:signalMeta.bias_1d||null,bias_4h:signalMeta.bias_4h||null,order_type:typ,entry:px,limit_price:typ==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value,tp2:+m_tp2.value||null,leverage:+m_lev.value||20,use_max_leverage:!!m_use_max_leverage.checked,margin_mode:m_mm.value,scale_mode:m_scale.value||null,scale_orders:+m_scale_n.value||0,scale_lower_price:rangeLow||null,scale_upper_price:rangeHigh||null,advanced_enabled:adv,dca_enabled:adv&&m_adv_dca.checked,dca_gap_pct:+m_dca_gap.value||1.5,dca_max_orders:+m_dca_max.value||2,dca_multiplier:+m_dca_mult.value||1.5,dca_reference_mode:m_dca_reference.value,dca_smart_catchup:m_dca_smart.value==="true",dca_mode:m_dca_mode.value,dca_zone_timeframe:m_dca_zone_tf.value,dca_atr_multiplier:+m_dca_atr_mult.value||1,dca_confirmation_score:+m_dca_confirm.value||2,dca_fixed_fallback:m_dca_fallback.checked,dca_cooldown_seconds:m_dca_cooldown.value===''?300:Number(m_dca_cooldown.value),scalp_full_exit:m_scalp_full_exit.checked,scalp_tp_pct:+m_scalp_tp.value||0.5,scalp_sl_pct:+m_scalp_sl.value||1,dca_lower_price:+m_dca_low.value||null,dca_upper_price:+m_dca_high.value||null,limit_offset_pct:offset,sl_pct:adv?(+m_sl_pct.value||null):null,tp1_pct:adv?(+m_tp1_pct.value||null):null,tp2_pct:adv?(+m_tp2_pct.value||null):null,profit_lock_enabled:adv&&m_profit_lock.checked,profit_activation_pct:+m_profit_activation.value||0.8,profit_callback_pct:+m_profit_callback.value||0.5,smart_trailing_mode:m_smart_trail_mode.value,smart_trailing_activation_pct:+m_smart_trail_activation.value||0.8,smart_trailing_atr_multiplier:+m_smart_trail_atr.value||2,smart_trailing_timeframe:m_smart_trail_tf.value};
+  const body={symbol:m_symbol.value,side:m_side.value,trade_style:window._selectedTradeStrategy||'day',entry_timeframe:signalMeta.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h'}[String(window._selectedTradeStrategy||'day').toLowerCase()]||'15m'),signal_adx:signalMeta.adx??null,signal_rsi:signalMeta.rsi??null,signal_di_plus:signalMeta.di_plus??null,signal_di_minus:signalMeta.di_minus??null,signal_atr:signalMeta.atr??null,signal_vwap:signalMeta.vwap??null,signal_adx_direction:signalMeta.adx_direction||"FLAT",signal_rsi_direction:signalMeta.rsi_direction||"FLAT",timeframe_trends:signalMeta.timeframe_trends||{},bias_1d:signalMeta.bias_1d||null,bias_4h:signalMeta.bias_4h||null,order_type:typ,entry:px,limit_price:typ==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value,tp2:+m_tp2.value||null,leverage:+m_lev.value||20,use_max_leverage:!!m_use_max_leverage.checked,margin_mode:m_mm.value,scale_mode:m_scale.value||null,scale_orders:+m_scale_n.value||0,scale_lower_price:rangeLow||null,scale_upper_price:rangeHigh||null,advanced_enabled:adv,dca_enabled:adv&&m_adv_dca.checked,dca_gap_pct:+m_dca_gap.value||1.5,dca_max_orders:+m_dca_max.value||2,dca_multiplier:+m_dca_mult.value||1.5,dca_reference_mode:m_dca_reference.value,dca_smart_catchup:m_dca_smart.value==="true",dca_mode:m_dca_mode.value,dca_zone_timeframe:m_dca_zone_tf.value,dca_atr_multiplier:+m_dca_atr_mult.value||1,dca_confirmation_score:+m_dca_confirm.value||2,dca_fixed_fallback:m_dca_fallback.checked,dca_cooldown_seconds:m_dca_cooldown.value===''?300:Number(m_dca_cooldown.value),scalp_full_exit:m_scalp_full_exit.checked,scalp_tp_pct:+m_scalp_tp.value||0.5,scalp_sl_pct:+m_scalp_sl.value||1,dca_lower_price:+m_dca_low.value||null,dca_upper_price:+m_dca_high.value||null,limit_offset_pct:offset,sl_pct:adv?(+m_sl_pct.value||null):null,tp1_pct:adv?(+m_tp1_pct.value||null):null,tp2_pct:adv?(+m_tp2_pct.value||null):null,profit_lock_enabled:adv&&m_profit_lock.checked,profit_activation_pct:+m_profit_activation.value||0.8,profit_callback_pct:+m_profit_callback.value||0.5,smart_trailing_mode:m_smart_trail_mode.value,smart_trailing_activation_pct:+m_smart_trail_activation.value||0.8,smart_trailing_atr_multiplier:+m_smart_trail_atr.value||2,smart_trailing_timeframe:m_smart_trail_tf.value};
   if(mode==='amount')body.amount_usd=+m_amount.value;
   if(mode==='margin')body.margin_usd=+m_margin.value;
   if(mode==='risk')body.risk_pct=+m_risk.value||1;
