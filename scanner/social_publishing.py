@@ -456,18 +456,21 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
     if qr_source_path.is_file():
         with Image.open(qr_source_path) as qr_source_image:
             qr_source_image = qr_source_image.convert("RGB")
+            # The QR is in the lower-right footer of the second approved design.
+            # Crop the complete white QR tile (including its quiet zone), not the
+            # empty lower-right area used by the first design.
             sx0, sy0, sx1, sy1 = (
-                round(qr_source_image.width * 0.78),
-                round(qr_source_image.height * 0.83),
-                round(qr_source_image.width * 0.97),
-                round(qr_source_image.height * 0.97),
+                round(qr_source_image.width * 0.774),
+                round(qr_source_image.height * 0.764),
+                round(qr_source_image.width * 0.956),
+                round(qr_source_image.height * 0.890),
             )
             qr_art = qr_source_image.crop((sx0, sy0, sx1, sy1))
         tx0, ty0, tx1, ty1 = (
-            round(base_width * 0.78),
-            round(base_height * 0.83),
-            round(base_width * 0.97),
-            round(base_height * 0.97),
+            round(base_width * 0.774),
+            round(base_height * 0.764),
+            round(base_width * 0.956),
+            round(base_height * 0.890),
         )
         qr_art = qr_art.resize(((tx1 - tx0) * 2, (ty1 - ty0) * 2), resampling.LANCZOS)
         image.paste(qr_art, (tx0 * 2, ty0 * 2))
