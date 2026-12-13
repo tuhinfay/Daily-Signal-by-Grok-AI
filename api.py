@@ -7387,6 +7387,7 @@ setTimeout(()=>{loadExchanges();loadSocialPublishingSettings();},250);
 setInterval(refreshAutoTradeExecutionInfo,20000);
 loadSignals();
 setInterval(()=>{if(!pinManual)loadSignals();},20000);
+setInterval(()=>{if(!document.hidden&&document.getElementById('tab-signals').style.display!=='none')refreshLiveSignalIndicators();},3000);
 setInterval(renderScanStatus,1000);
 
 setInterval(checkAlerts,10000);
