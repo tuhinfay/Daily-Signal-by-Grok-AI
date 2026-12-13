@@ -3692,7 +3692,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 matching["dca_count"] = int(matching.get("dca_count") or 0) + 1
                 matching["previous_dca_fill"] = round(float(limit_px), 12)
                 matching.setdefault("dca_history", []).append({"price": limit_px, "qty": add_qty, "notional": round(limit_px * add_qty, 2), "margin": t.get("margin", 0), "created_at": datetime.now(timezone.utc).isoformat(), "manual": True})
-                _record_paper_trade_fee(matching, limit_px * add_qty, "maker", "limit-merge:" + str(t.get("id")))
+                _record_paper_trade_fee(matching, limit_px * add_qty, t.get("limit_fee_liquidity") or "taker", "limit-merge:" + str(t.get("id")))
                 if t.get("advanced_enabled"):
                     for key in ("advanced_enabled","advanced_dca_enabled","dca_gap_pct","dca_max_orders","dca_multiplier","dca_lower_price","dca_upper_price","auto_dca_base_usd","dca_reference_entry","sl_pct_setting","tp1_pct_setting","tp2_pct_setting","profit_lock_enabled","profit_activation_pct","profit_callback_pct","callback_rate","trailing_pct"):
                         if key in t: matching[key] = t[key]
@@ -3718,7 +3718,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 continue
             t["status"]="OPEN"; t["entry"]=limit_px; t["current_price"]=None
             t["filled_at"]=datetime.now(timezone.utc).isoformat(); t["unrealized_pnl"]=0.0
-            _record_paper_trade_fee(t, float(t.get("qty") or 0) * limit_px, "maker", "limit-entry:" + str(t.get("id")))
+            _record_paper_trade_fee(t, float(t.get("qty") or 0) * limit_px, t.get("limit_fee_liquidity") or "taker", "limit-entry:" + str(t.get("id")))
             t["position_mode"] = "HEDGE"
             print(f"[orders] limit filled {t.get('id')} {symbol} @ {limit_px}")
         if t.get("status") != "OPEN": continue
@@ -5033,6 +5033,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
     trade = {
         "id": tid, "symbol": sym, "side": side, "position_mode": "HEDGE", "order_type": order_type, "order_price": entry_price if order_type == "LIMIT" else None, "limit_price": entry_price if order_type == "LIMIT" else None,
         "entry": entry_price, "stop_loss": body.stop_loss, "initial_stop_loss": body.stop_loss, "tp1": body.tp1, "tp2": body.tp2,
+        "limit_fee_liquidity": ("maker" if ((side == "LONG" and entry_price < market_reference) or (side == "SHORT" and entry_price > market_reference)) else "taker") if order_type == "LIMIT" else None,
         "tp1_close_pct": TP1_CLOSE_PCT, "tp2_remaining_close_pct": TP2_REMAINING_CLOSE_PCT,
         "tp1_filled": False, "tp2_filled": False,
         "leverage": lev, "use_max_leverage": bool(body.use_max_leverage), "max_leverage": (None if active_exchanges else max_lev), "leverage_verified": (False if active_exchanges else max_lev is not None), "margin_mode": margin_mode,
@@ -5135,6 +5136,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
                 child.update({
                     "id": str(uuid.uuid4())[:8], "entry": round(child_price, 8),
                     "order_price": round(child_price, 8), "limit_price": round(child_price, 8),
+                    "limit_fee_liquidity": ("maker" if ((side == "LONG" and child_price < market_price) or (side == "SHORT" and child_price > market_price)) else "taker"),
                     "qty": child_qty, "margin": round(child_notional / lev, 2),
                     "notional": round(child_notional, 2),
                     "risk_usd": round(child_qty * abs(child_price - body.stop_loss), 2),
