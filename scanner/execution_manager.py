@@ -712,8 +712,10 @@ def execute_reduce(
             protection_ids = [execution.get("stop_order_id"), execution.get("take_profit_order_id"), execution.get("native_trailing_order_id")]
             protection_ids.extend(stale_protection_orders)
             stale_protection_orders = list(dict.fromkeys(str(x) for x in protection_ids if x))
+        closed_notional = (closed_amount * float(market.get("contractSize") or 1) * float(close_price)) if close_price is not None else 0.0
         return {"status": "CLOSED" if close_confirmed else "PARTIALLY_CLOSED",
                 "close_order_id": order_id, "closed_amount": closed_amount,
+                "closed_notional": round(closed_notional, 8),
                 "remaining_amount": remaining_amount, "average_price": close_price,
                 "estimated_realized_pnl": round(estimated_pnl, 8) if estimated_pnl is not None else None,
                 "stale_protection_orders": stale_protection_orders,
