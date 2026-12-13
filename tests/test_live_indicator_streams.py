@@ -150,6 +150,24 @@ class LiveIndicatorStreamTests(unittest.TestCase):
         for field in ("adx", "di_plus", "di_minus", "rsi", "atr"):
             self.assertIsNotNone(swing_signal.get(field), field)
 
+    def test_rest_fallback_with_fresh_binance_websocket_does_not_crash_management_atr(self):
+        import time
+        api._trades = {"trade-1": self.position}
+        self.position["timeframe_trends"] = {}
+        api._trade_indicator_binance_last_at = {
+            ("BTCUSDT", tf): time.monotonic()
+            for tf in ("1h", "15m", "5m")
+        }
+        client = FakeBinanceClient(self.frames)
+
+        # Fresh WS frames suppress REST indicator writes; management ATR still
+        # needs a timeframe even when no REST indicator field changed.
+        api._refresh_open_trade_indicators(client, "BTCUSDT", [self.position])
+
+        self.assertEqual(self.position.get("management_indicator_timeframe"), "15m")
+        self.assertIsNotNone(self.position.get("management_atr"))
+
+
     def test_signal_stream_subscription_includes_daily_atr_timeframe(self):
         api._cache["signals"] = [self.signal]
         streams = api._active_trade_indicator_streams()
