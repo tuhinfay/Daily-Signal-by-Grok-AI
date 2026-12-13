@@ -24,7 +24,7 @@ class OrderFlowTests(unittest.TestCase):
             "p": "100", "q": "1", "m": True,
         }))
         snapshot = order_flow._cvd_snapshot("BTCUSDT", now)
-        self.assertEqual(snapshot["values_usdt"]["5m"], 100.0)
+        self.assertEqual(snapshot["values_usdt"]["5m"], -100.0)
         self.assertIsNone(snapshot["values_usdt"]["24h"])
 
     def test_duplicate_or_out_of_order_aggregate_trade_ids_are_ignored(self):
