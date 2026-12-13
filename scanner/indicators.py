@@ -77,10 +77,18 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df["vol_sma"] = volume.rolling(20, min_periods=20).mean()
     df["vol_ratio"] = volume / df["vol_sma"].replace(0, np.nan)
 
-    # Rolling VWAP and a lightweight 48-bar volume-profile POC proxy.
+    # Session VWAP aligned with Binance USDⓈ-M UTC daily candles
+    # (00:00 UTC = 06:00 Bangladesh time). Reset at each UTC session boundary.
     pv = typical * volume
-    df["vwap"] = pv.rolling(config.VWAP_WINDOW, min_periods=max(10, config.VWAP_WINDOW // 2)).sum() / volume.rolling(
-        config.VWAP_WINDOW, min_periods=max(10, config.VWAP_WINDOW // 2)).sum().replace(0, np.nan)
+    session_index = pd.DatetimeIndex(df.index)
+    if session_index.tz is None:
+        session_index = session_index.tz_localize("UTC")
+    else:
+        session_index = session_index.tz_convert("UTC")
+    session_key = session_index.normalize()
+    cumulative_pv = pv.groupby(session_key).cumsum()
+    cumulative_volume = volume.groupby(session_key).cumsum()
+    df["vwap"] = cumulative_pv / cumulative_volume.replace(0, np.nan)
     def _poc(window):
         p = typical.iloc[max(0, window.name - config.VOLUME_PROFILE_WINDOW + 1):window.name + 1]
         v = volume.iloc[max(0, window.name - config.VOLUME_PROFILE_WINDOW + 1):window.name + 1]
