@@ -258,7 +258,8 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertAlmostEqual(trade["qty"], 1.5)
         self.assertEqual(len(persisted), 1)
         self.assertEqual(persisted[0][0][0]["id"], trade["id"])
-        self.assertAlmostEqual(persisted[0][1]["equity"], 1002.0)
+        self.assertAlmostEqual(trade["trading_fees_usdt"], 0.025)
+        self.assertAlmostEqual(persisted[0][1]["equity"], 1001.98)
 
 
     def test_paper_close_queues_social_post_and_persists_account_atomically(self):
@@ -285,11 +286,12 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
 
         self.assertTrue(result["ok"])
         self.assertEqual(trade["status"], "CLOSED")
-        self.assertAlmostEqual(api._account["balance"], 1005.0)
-        self.assertAlmostEqual(api._account["realized_pnl"], 5.0)
+        self.assertAlmostEqual(trade["trading_fees_usdt"], 0.0525)
+        self.assertAlmostEqual(api._account["balance"], 1004.95)
+        self.assertAlmostEqual(api._account["realized_pnl"], 4.95)
         self.assertEqual(events, [("closed", trade["id"])])
         self.assertEqual(len(persisted), 1)
-        self.assertAlmostEqual(persisted[0][1]["equity"], 1005.0)
+        self.assertAlmostEqual(persisted[0][1]["equity"], 1004.95)
 
 
     def test_exchange_close_runs_venues_in_parallel(self):
