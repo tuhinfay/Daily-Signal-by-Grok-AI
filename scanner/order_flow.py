@@ -29,6 +29,7 @@ _MAX_SYMBOLS = 40
 _funding_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="funding-refresh")
 _history_executor = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="cvd-history")
 _cvd_seeded: set[str] = set()
+_cvd_seed_attempt_at: dict[str, float] = {}
 
 
 def _clean(symbol: str) -> str:
@@ -105,8 +106,10 @@ def _merge_cvd_kline_history(symbol: str, klines: list, now_ms: int | None = Non
 def _seed_cvd_history(symbol: str) -> None:
     key = _clean(symbol)
     with _lock:
-        if key in _cvd_seeded:
+        attempted = _cvd_seed_attempt_at.get(key, 0.0)
+        if key in _cvd_seeded or time.monotonic() - attempted < 300.0:
             return
+        _cvd_seed_attempt_at[key] = time.monotonic()
     try:
         with httpx.Client(timeout=8.0, headers={"User-Agent": "DailySignal/1.0"}) as client:
             response = client.get(
