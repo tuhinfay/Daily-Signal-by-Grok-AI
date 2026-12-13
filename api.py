@@ -593,6 +593,14 @@ def _execute_exchange_reduce_unlocked(trade, fraction=1.0):
         outcomes = list(pool.map(_reduce_one, active))
     failures = {exchange_id: error for exchange_id, error in outcomes if error}
     trade["estimated_exchange_realized_pnl"] = round(sum(float(x.get("estimated_realized_pnl") or 0) for x in executions.values()), 8)
+    known_net = [
+        float(row.get("net_realized_pnl"))
+        for row in executions.values()
+        if row.get("net_realized_pnl") is not None
+    ]
+    trade["realized_pnl"] = round(sum(known_net), 8) if known_net else None
+    trade["pnl_sync_pending"] = any(row.get("close_history_pending") for row in executions.values())
+    trade["pnl_source"] = "exchange_fills_fees_funding" if known_net and not trade["pnl_sync_pending"] else "exchange_close_history_pending"
     trade["exchange_execution_updated_at"] = datetime.now(timezone.utc).isoformat()
     remaining = [x for x in executions.values() if x.get("status") in ("OPEN", "PENDING")]
     # A partial reduction is successful while the remaining position stays OPEN.
@@ -2229,6 +2237,13 @@ def _calc_equity():
 
 def _closed_trade_pnl(trade: Dict[str, Any]) -> float:
     """Recorded realized PnL, with price-based fallback for legacy closed trades."""
+    if trade.get("exchange_executions") and trade.get("pnl_sync_pending"):
+        confirmed = [
+            float(row.get("net_realized_pnl"))
+            for row in (trade.get("exchange_executions") or {}).values()
+            if row.get("net_realized_pnl") is not None
+        ]
+        return round(sum(confirmed), 8) if confirmed else 0.0
     recorded = trade.get("realized_pnl")
     if recorded is not None:
         return float(recorded or 0)
@@ -2251,7 +2266,12 @@ def _stats() -> Dict[str, Any]:
     losses = sum(1 for pnl in pnl_values if pnl < 0)
     breakeven = len(closed) - wins - losses
     open_trades = [t for t in _trades.values() if t.get("status") == "OPEN"]
-    realized_open_pnl = sum(float(t.get("realized_pnl") or 0) for t in open_trades)
+    realized_open_pnl = sum(
+        sum(float(row.get("net_realized_pnl")) for row in (t.get("exchange_executions") or {}).values()
+            if row.get("net_realized_pnl") is not None)
+        if t.get("exchange_executions") else float(t.get("realized_pnl") or 0)
+        for t in open_trades
+    )
     total_pnl = sum(pnl_values) + realized_open_pnl
     unrealized_pnl = sum(float(t.get("unrealized_pnl") or 0) for t in open_trades)
     decisive = wins + losses
@@ -2969,7 +2989,7 @@ def _run_paper_auto_bot(signals):
                 else:
                     _account["balance"] = round(float(_account.get("balance") or 0)+pnl, 2); _account["realized_pnl"] = round(float(_account.get("realized_pnl") or 0)+pnl, 2)
                 _freeze_trade_market_context(trade)
-                trade.update({"status":"CLOSED", "hit":"AUTO_SIGNAL_EXIT", "close_price":price, "realized_pnl":round(float(trade.get("estimated_exchange_realized_pnl") or 0) if trade.get("exchange_executions") else float(trade.get("realized_pnl") or 0)+pnl,4), "pnl_source":"exchange_price_estimate_excludes_fees_and_funding" if trade.get("exchange_executions") else "paper_simulation", "unrealized_pnl":0.0, "closed_at":datetime.now(timezone.utc).isoformat(), "needs_alert":True}); db.save_trade(trade)
+                trade.update({"status":"CLOSED", "hit":"AUTO_SIGNAL_EXIT", "close_price":price, "realized_pnl":None if trade.get("exchange_executions") else round(float(trade.get("realized_pnl") or 0)+pnl,4), "pnl_sync_pending":bool(trade.get("exchange_executions")), "pnl_source":"exchange_price_estimate_excludes_fees_and_funding" if trade.get("exchange_executions") else "paper_simulation", "unrealized_pnl":0.0, "closed_at":datetime.now(timezone.utc).isoformat(), "needs_alert":True}); db.save_trade(trade)
         _calc_equity(); db.save_account(_account)
         if runtime["opened"]:
             runtime["status"] = "EXECUTED"
