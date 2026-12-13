@@ -132,6 +132,10 @@ def _login_lock_remaining(client_key):
         blocked_until = float(state.get("blocked_until") or 0)
         if blocked_until > now:
             return max(1, int(blocked_until - now + 0.999))
+        if blocked_until:
+            # Start a fresh attempt window after the lockout expires.
+            _LOGIN_ATTEMPTS.pop(client_key, None)
+            return 0
         if now - float(state.get("window_started") or now) >= _LOGIN_WINDOW_SECONDS:
             _LOGIN_ATTEMPTS.pop(client_key, None)
         return 0
