@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import deque
 import threading
 import time
+import json
 from typing import Any, Callable
 
 import httpx
@@ -137,15 +138,10 @@ def _refresh_funding(symbol: str) -> None:
 
 
 def get_order_flow_context(symbol: str) -> dict:
+    """Return in-memory context only; never block a request on exchange REST."""
     key = _clean(symbol)
-    now = time.monotonic()
     with _lock:
         funding = dict(_funding_cache.get(key) or {})
-        due = now - _funding_refresh_at.get(key, 0.0) >= _FUNDING_TTL
-    if due:
-        _refresh_funding(key)
-        with _lock:
-            funding = dict(_funding_cache.get(key) or {})
     if funding.get("next_funding_time_ms"):
         funding["countdown_seconds"] = max(
             0, int((int(funding["next_funding_time_ms"]) - int(time.time() * 1000)) / 1000)
@@ -191,7 +187,7 @@ def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
                 if not raw:
                     raise RuntimeError("aggTrade stream closed")
                 last_message = time.monotonic()
-                envelope = httpx.Response(200, text=raw).json()
+                envelope = json.loads(raw)
                 data = envelope.get("data", envelope) if isinstance(envelope, dict) else {}
                 if isinstance(data, dict) and data.get("e") == "aggTrade":
                     _record_agg_trade(data)
