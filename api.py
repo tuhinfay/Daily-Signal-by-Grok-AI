@@ -3651,6 +3651,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 matching["dca_count"] = int(matching.get("dca_count") or 0) + 1
                 matching["previous_dca_fill"] = round(float(limit_px), 12)
                 matching.setdefault("dca_history", []).append({"price": limit_px, "qty": add_qty, "notional": round(limit_px * add_qty, 2), "margin": t.get("margin", 0), "created_at": datetime.now(timezone.utc).isoformat(), "manual": True})
+                _record_paper_trade_fee(matching, limit_px * add_qty, "maker", "limit-merge:" + str(t.get("id")))
                 if t.get("advanced_enabled"):
                     for key in ("advanced_enabled","advanced_dca_enabled","dca_gap_pct","dca_max_orders","dca_multiplier","dca_lower_price","dca_upper_price","auto_dca_base_usd","dca_reference_entry","sl_pct_setting","tp1_pct_setting","tp2_pct_setting","profit_lock_enabled","profit_activation_pct","profit_callback_pct","callback_rate","trailing_pct"):
                         if key in t: matching[key] = t[key]
@@ -3676,6 +3677,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 continue
             t["status"]="OPEN"; t["entry"]=limit_px; t["current_price"]=None
             t["filled_at"]=datetime.now(timezone.utc).isoformat(); t["unrealized_pnl"]=0.0
+            _record_paper_trade_fee(t, float(t.get("qty") or 0) * limit_px, "maker", "limit-entry:" + str(t.get("id")))
             t["position_mode"] = "HEDGE"
             print(f"[orders] limit filled {t.get('id')} {symbol} @ {limit_px}")
         if t.get("status") != "OPEN": continue
@@ -3784,6 +3786,8 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                         "reason": (plan or {}).get("reason"),
                         "zone_id": (plan or {}).get("zone_id"),
                     })
+                    if not t.get("exchange_executions"):
+                        _record_paper_trade_fee(t, add_qty * float(add_fill_price), "taker", "auto-dca:" + str(t.get("id")) + ":" + str(adds + 1))
                     entry = float(t["entry"]); qty = float(t["qty"])
                     if t.get("dca_smart_catchup") and ref_mode == "original" and gap > 0 and original > 0:
                         skipped_steps = int(max(0.0, adverse_from_original) / (gap * 100.0))
@@ -3935,6 +3939,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             if t.get("exchange_executions"):
                 t["estimated_exchange_partial_pnl"] = round(float(t.get("estimated_exchange_realized_pnl") or 0), 4)
             else:
+                _record_paper_trade_fee(t, close_qty * price, "taker", "tp1:" + str(t.get("id")))
                 _account["balance"] = round(float(_account.get("balance", 0)) + realized_partial, 2)
                 _account["realized_pnl"] = round(float(_account.get("realized_pnl", 0)) + realized_partial, 2)
                 t["realized_pnl"] = round(float(t.get("realized_pnl") or 0) + realized_partial, 4)
@@ -3992,6 +3997,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 t["estimated_exchange_partial_pnl"] = round(float(t.get("estimated_exchange_realized_pnl") or 0), 4)
             else:
                 partial_pnl = pnl * close_pct / 100.0
+                _record_paper_trade_fee(t, qty * close_pct / 100.0 * price, "taker", "tp2:" + str(t.get("id")))
                 _account["balance"] = round(float(_account.get("balance", 0)) + partial_pnl, 2)
                 _account["realized_pnl"] = round(float(_account.get("realized_pnl", 0)) + partial_pnl, 2)
                 t["realized_pnl"] = round(float(t.get("realized_pnl") or 0) + partial_pnl, 4)
@@ -4035,6 +4041,7 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                 close_qty = sum(q for q, _ in close_prices)
                 t["close_price"] = round(sum(q * p for q, p in close_prices) / close_qty, 12) if close_qty > 0 else None
             else:
+                _record_paper_trade_fee(t, qty * price, "taker", "sl-close:" + str(t.get("id")))
                 _account["balance"] = round(float(_account.get("balance", 0)) + pnl, 2)
                 _account["realized_pnl"] = round(float(_account.get("realized_pnl", 0)) + pnl, 2)
                 t["realized_pnl"] = round(float(t.get("realized_pnl") or 0) + pnl, 4)
@@ -5257,10 +5264,12 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
             existing_trade["unrealized_pnl"] = round((existing_trade["entry"] - current_mark) * combined_qty, 4)
             existing_trade["pnl_pct"] = round(((existing_trade["entry"] - current_mark) / existing_trade["entry"]) * 100 * lev, 3)
         existing_trade["position_mode"] = "HEDGE"
+        _record_paper_trade_fee(existing_trade, notional, "taker", "merged-market-entry:" + str(tid))
         _update_trade_liquidation_fields(existing_trade)
         _calc_equity()
         db.save_trades_and_account([existing_trade], _account)
         return {"ok": True, "trade": existing_trade, "duplicate": True, "auto_dca": True, "account": _account}
+    _record_paper_trade_fee(trade, notional, "taker", "market-entry:" + str(tid))
     _update_trade_liquidation_fields(trade)
     _trades[tid] = trade
     print(f"[trades] opened {tid} {sym} {side} entry={entry_price} qty={trade['qty']}")
@@ -5449,6 +5458,7 @@ def dca_trade(tid: str, body: DcaBody):
         "created_at": datetime.now(timezone.utc).isoformat(), "manual": True,
         "exchange": False,
     })
+    _record_paper_trade_fee(trade, fill_notional, "taker", "manual-dca:" + str(tid) + ":" + str(trade.get("dca_count") or 0))
     trade["current_price"] = float(trade.get("current_price") or price)
     _update_trade_liquidation_fields(trade)
     for position in _trades.values():
@@ -5691,6 +5701,7 @@ def close_trade(tid: str):
     if daily_snapshot.get("change") is not None:
         trade["daily_change_pct"] = daily_snapshot["change"]
     pnl = trade.get("unrealized_pnl") or 0.0
+    _record_paper_trade_fee(trade, float(trade.get("qty") or 0) * float(trade.get("current_price") or trade.get("entry") or 0), "taker", "manual-close:" + str(tid))
     _account["balance"] = round(_account["balance"] + pnl, 2)
     _account["realized_pnl"] = round(_account["realized_pnl"] + pnl, 2)
     total_realized = round(float(trade.get("realized_pnl") or 0) + pnl, 2)
