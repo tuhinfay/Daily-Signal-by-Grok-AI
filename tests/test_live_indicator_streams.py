@@ -11,8 +11,10 @@ class FakeBinanceClient:
 
     def __init__(self, frames):
         self.frames = frames
+        self.calls = []
 
     def fetch_ohlcv(self, symbol, timeframe, limit=120):
+        self.calls.append((symbol, timeframe))
         return self.frames[timeframe].copy()
 
 
@@ -81,7 +83,7 @@ class LiveIndicatorStreamTests(unittest.TestCase):
             "c": last + 0.15, "v": 1500.0, "x": closed,
         }
 
-    def test_binance_stream_updates_adx_di_rsi_and_atr_for_signal_and_trade(self):
+    def test_binance_stream_updates_open_trade_indicators_only(self):
         api._trades = {"trade-1": self.position}
         api._cache["signals"] = [self.signal]
         api._trade_indicator_frames = {
@@ -95,24 +97,24 @@ class LiveIndicatorStreamTests(unittest.TestCase):
         for field in ("signal_adx", "signal_di_plus", "signal_di_minus", "signal_rsi", "signal_atr"):
             self.assertIsNotNone(self.position.get(field), field)
         for field in ("adx", "di_plus", "di_minus", "rsi", "atr"):
-            self.assertIsNotNone(self.signal.get(field), field)
-        self.assertEqual(self.signal.get("indicator_source"), "WEBSOCKET")
+            self.assertIsNone(self.signal.get(field), field)
+        self.assertIsNone(self.signal.get("indicator_source"))
         self.assertIn(("BTCUSDT", "5m"), api._trade_indicator_binance_last_at)
 
-    def test_rest_candle_fallback_updates_signal_indicators_without_open_trade(self):
+    def test_signal_only_symbols_do_not_trigger_trade_indicator_rest_fetches(self):
         api._cache["signals"] = [self.signal]
         api._trade_indicator_refresh_at = {}
         client = FakeBinanceClient(self.frames)
 
         api._refresh_open_trade_indicators(client, "BTCUSDT", [])
 
+        self.assertEqual(client.calls, [])
         for field in ("adx", "di_plus", "di_minus", "rsi", "atr"):
-            self.assertIsNotNone(self.signal.get(field), field)
-        self.assertEqual(self.signal.get("indicator_source"), "REST_CANDLE_CLOSE")
-        self.assertEqual(self.signal.get("indicator_exchange"), "BINANCE_FUTURES")
-        self.assertTrue(self.signal.get("indicator_updated_at"))
+            self.assertIsNone(self.signal.get(field), field)
 
     def test_bybit_backup_never_confirms_or_masks_binance_candle_close_fallback(self):
+        api._trades = {"trade-1": self.position}
+        self.position["timeframe_trends"] = {}
         api._cache["signals"] = [self.signal]
         api._trade_indicator_frames = {
             "BTCUSDT": {tf: frame.copy() for tf, frame in self.frames.items()}
@@ -127,28 +129,30 @@ class LiveIndicatorStreamTests(unittest.TestCase):
         self.assertEqual(saved, [])
         self.assertNotIn(("BTCUSDT", "5m"), api._trade_indicator_binance_last_at)
         self.assertNotIn(("BTCUSDT", "5m"), api._trade_indicator_ws_last_at)
-        self.assertEqual(self.signal.get("indicator_source"), "WEBSOCKET_BACKUP")
+        self.assertEqual(self.position.get("indicator_source"), "WEBSOCKET_BACKUP")
+        self.assertIsNone(self.signal.get("indicator_source"))
 
         client = FakeBinanceClient(self.frames)
-        api._refresh_open_trade_indicators(client, "BTCUSDT", [])
+        api._refresh_open_trade_indicators(client, "BTCUSDT", [self.position])
 
-        for field in ("adx", "di_plus", "di_minus", "rsi", "atr"):
-            self.assertIsNotNone(self.signal.get(field), field)
-        self.assertEqual(self.signal.get("indicator_source"), "REST_CANDLE_CLOSE")
-        self.assertEqual(self.signal.get("indicator_exchange"), "BINANCE_FUTURES")
+        for field in ("signal_adx", "signal_di_plus", "signal_di_minus", "signal_rsi", "signal_atr"):
+            self.assertIsNotNone(self.position.get(field), field)
+        self.assertEqual(self.position.get("indicator_source"), "REST_CANDLE_CLOSE")
+        self.assertEqual(self.position.get("indicator_exchange"), "BINANCE_FUTURES")
 
-    def test_swing_adx_and_rsi_share_the_same_rest_close_without_skipping_either(self):
-        swing_signal = {
-            "symbol": "BTCUSDT", "side": "LONG", "trade_style": "swing",
-            "styles": ["swing"], "entry_timeframe": "1h",
+    def test_swing_adx_and_rsi_share_the_same_rest_close_for_open_trade(self):
+        swing_position = {
+            "id": "swing-trade", "symbol": "BTCUSDT", "side": "LONG",
+            "status": "OPEN", "trade_style": "swing", "entry_timeframe": "1h",
+            "timeframe_trends": {},
         }
-        api._cache["signals"] = [swing_signal]
+        api._trades = {"swing-trade": swing_position}
         client = FakeBinanceClient(self.frames)
 
-        api._refresh_open_trade_indicators(client, "BTCUSDT", [])
+        api._refresh_open_trade_indicators(client, "BTCUSDT", [swing_position])
 
-        for field in ("adx", "di_plus", "di_minus", "rsi", "atr"):
-            self.assertIsNotNone(swing_signal.get(field), field)
+        for field in ("signal_adx", "signal_di_plus", "signal_di_minus", "signal_rsi", "signal_atr"):
+            self.assertIsNotNone(swing_position.get(field), field)
 
     def test_rest_fallback_with_fresh_binance_websocket_does_not_crash_management_atr(self):
         import time
@@ -168,11 +172,21 @@ class LiveIndicatorStreamTests(unittest.TestCase):
         self.assertIsNotNone(self.position.get("management_atr"))
 
 
-    def test_signal_stream_subscription_includes_daily_atr_timeframe(self):
-        api._cache["signals"] = [self.signal]
-        streams = api._active_trade_indicator_streams()
-        for timeframe in ("5m", "15m", "1h", "4h", "1d"):
-            self.assertIn("btcusdt@kline_" + timeframe, streams)
+    def test_indicator_streams_only_subscribe_to_open_trade_timeframes(self):
+        api._trades = {
+            "trade-1": {
+                "id": "trade-1", "symbol": "BTCUSDT", "status": "OPEN",
+                "trade_style": "scalp", "entry_timeframe": "5m",
+                "smart_trailing_timeframe": "15m",
+            }
+        }
+        api._cache["signals"] = [{"symbol": "ETHUSDT", "trade_style": "day"}]
+        streams = set(api._active_trade_indicator_streams())
+        self.assertEqual(streams, {
+            "btcusdt@kline_5m", "btcusdt@kline_15m", "btcusdt@kline_1h",
+        })
+        self.assertFalse(any(stream.startswith("ethusdt@") for stream in streams))
+        self.assertFalse(any(stream.endswith("@kline_1d") for stream in streams))
 
 
 if __name__ == "__main__":
