@@ -448,7 +448,29 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
     # The browser renderer uses a 2x backing canvas for crisp export. Keep the
     # server renderer at the same 2x pixel dimensions before applying 2x text coordinates.
     resampling = getattr(Image, "Resampling", Image)
-    image = image.resize((image.width * 2, image.height * 2), resampling.LANCZOS)
+    base_width, base_height = image.size
+    image = image.resize((base_width * 2, base_height * 2), resampling.LANCZOS)
+
+    # Reuse the exact QR artwork embedded in the user's second Binance design.
+    qr_source_path = _ROOT / "share_assets" / BINANCE_TRADE_CARD_TEMPLATES["binance_2"]["file"]
+    if qr_source_path.is_file():
+        with Image.open(qr_source_path) as qr_source_image:
+            qr_source_image = qr_source_image.convert("RGB")
+            sx0, sy0, sx1, sy1 = (
+                round(qr_source_image.width * 0.78),
+                round(qr_source_image.height * 0.83),
+                round(qr_source_image.width * 0.97),
+                round(qr_source_image.height * 0.97),
+            )
+            qr_art = qr_source_image.crop((sx0, sy0, sx1, sy1))
+        tx0, ty0, tx1, ty1 = (
+            round(base_width * 0.78),
+            round(base_height * 0.83),
+            round(base_width * 0.97),
+            round(base_height * 0.97),
+        )
+        qr_art = qr_art.resize(((tx1 - tx0) * 2, (ty1 - ty0) * 2), resampling.LANCZOS)
+        image.paste(qr_art, (tx0 * 2, ty0 * 2))
     draw = ImageDraw.Draw(image)
     font_paths = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
