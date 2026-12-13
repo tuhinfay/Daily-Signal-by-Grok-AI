@@ -7657,7 +7657,7 @@ setInterval(refreshModalMarket,1500);
 window.addEventListener('scroll',()=>{window._lastTradeScrollAt=Date.now();},{passive:true});
 setInterval(()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();},2000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();});
-setInterval(async()=>{const a=await(await fetch('/api/account')).json();setAcc(a);sOpen.textContent=a.open_trades||0;},8000);
+setInterval(async()=>{const a=await(await fetch('/api/account')).json();setAcc(a);sOpen.textContent=a.open_trades||0;const analyticsPanel=document.getElementById('signalAnalyticsPanel');if(analyticsPanel&&analyticsPanel.open)loadSignalAnalytics();},15000);
 </script>
 </body>
 </html>
