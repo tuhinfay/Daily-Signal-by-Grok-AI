@@ -22,6 +22,7 @@ from scanner.indicators import add_indicators, get_latest, get_prev
 from scanner.trade_management import adaptive_stop_candidate
 from scanner.movers_analysis import analyze_daily_history, select_mover_batch
 from scanner import db
+from scanner import signal_analytics
 from scanner import exchange_manager
 from scanner import execution_manager
 from scanner import social_publishing
@@ -3524,6 +3525,10 @@ def run_scan(top_n: int = 12):
                 db.save_trade(position)
         _cache["signals"] = signals
         _cache["prices"] = prices
+        try:
+            signal_analytics.record_scan(signals, prices)
+        except Exception as analytics_exc:
+            print("[signal-analytics] scan update skipped:", str(analytics_exc)[:180])
         for public_signal in signals:
             try: social_publishing.enqueue_auto_event("signal", public_signal)
             except Exception as social_exc: print("[social-publishing] signal post skipped:", str(social_exc)[:180])
@@ -4707,6 +4712,10 @@ def analyze_one(symbol: str, style: str = Query("day")):
     r["styles"] = [selected_style]
     r["trade_style"] = selected_style
     r["summary"] = f"{r.get('setup','')} · {selected_style.upper()} · RR TP1 1:{r['rr']} / TP2 1:{r.get('rr_tp2', 0)} · SL {r['risk_pct']}% · TP1 {r['tp1_pct']}%"
+    try:
+        signal_analytics.record_scan([r], {sym: px or r.get("market_price") or r.get("entry")})
+    except Exception as analytics_exc:
+        print("[signal-analytics] manual analysis update skipped:", str(analytics_exc)[:180])
     return {"ok": True, "signal": r}
 
 
@@ -4726,6 +4735,22 @@ def api_v5_forward_validation(start: Optional[str] = None):
         start_dt = end - timedelta(days=30)
     result = evaluate_forward_trades(_trades.values(), start=start_dt, end=end, minimum_days=30)
     return {"ok": True, "validation": result}
+
+
+@app.get("/api/signal-analytics")
+def api_signal_analytics(period: str = Query("today")):
+    selected = period if period in ("today", "7d", "30d", "all") else "today"
+    return signal_analytics.summary(selected)
+
+
+@app.post("/api/signal-analytics/settings")
+def update_signal_analytics_settings(body: Dict[str, Any]):
+    return signal_analytics.set_enabled(bool(body.get("enabled", True)))
+
+
+@app.delete("/api/signal-analytics")
+def clear_signal_analytics():
+    return signal_analytics.clear()
 
 
 @app.get("/api/account")
@@ -6150,6 +6175,29 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="actions"><button class="btn good" onclick="adjustFunds('add')">＋ Add Funds</button><button class="btn bad" onclick="adjustFunds('remove')">− Remove Funds</button></div>
     </div>
   </div>
+  <details class="card" id="signalAnalyticsPanel" style="margin:10px" ontoggle="if(this.open)loadSignalAnalytics()">
+    <summary style="cursor:pointer;display:flex;align-items:center;gap:9px;font-weight:800;list-style:none">
+      <span style="font-size:18px;color:var(--cyan)">▥</span>
+      <span style="flex:1">Signal Analytics <small style="display:block;color:var(--mut);font-size:10px;font-weight:500;margin-top:3px">Experimental · independent of My Trades Win Ratio</small></span>
+      <span id="signalAnalyticsStatus" class="tag">Loading</span>
+      <span style="color:var(--mut)">⌄</span>
+    </summary>
+    <div style="padding-top:12px">
+      <div class="actions" style="margin:0 0 10px">
+        <button class="btn dim" onclick="loadSignalAnalytics('today')">Today</button>
+        <button class="btn dim" onclick="loadSignalAnalytics('7d')">7 Days</button>
+        <button class="btn dim" onclick="loadSignalAnalytics('30d')">30 Days</button>
+        <button class="btn dim" onclick="loadSignalAnalytics('all')">All Time</button>
+      </div>
+      <div class="stats" id="signalAnalyticsStats"></div>
+      <div class="note" id="signalAnalyticsNote">Signals are tracked independently. Repeated same-coin/same-direction/same-style scan refreshes within 90 minutes are deduplicated.</div>
+      <div id="signalAnalyticsRecent"></div>
+      <div class="actions">
+        <button class="btn dim" id="signalAnalyticsToggle" onclick="toggleSignalAnalytics()">Disable Tracking</button>
+        <button class="btn bad" onclick="clearSignalAnalytics()">Clear Analytics Data</button>
+      </div>
+    </div>
+  </details>
 </section>
 
 <section id="tab-exchanges" style="display:none">
@@ -7559,7 +7607,38 @@ async function clearAllAccountData(){
     toast('All paper-trade data cleared');loadAccount();loadTrades();
   }catch(e){toast('Clear failed: '+(e.message||'network error'));}
 }
-async function loadAccount(){const a=await(await fetch('/api/account')).json();setAcc(a);renderStats(a.stats,accStats);sOpen.textContent=a.open_trades||0;}
+let signalAnalyticsPeriod='today',signalAnalyticsEnabled=true;
+function analyticsEsc(v){return String(v??'').replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+async function loadSignalAnalytics(period){
+ if(period)signalAnalyticsPeriod=period;
+ try{
+  const d=await(await fetch('/api/signal-analytics?period='+encodeURIComponent(signalAnalyticsPeriod))).json();
+  signalAnalyticsEnabled=!!d.enabled;
+  const status=document.getElementById('signalAnalyticsStatus'),toggle=document.getElementById('signalAnalyticsToggle');
+  if(status){status.textContent=d.enabled?'TRACKING ON':'TRACKING OFF';status.className='tag '+(d.enabled?'up':'dn');}
+  if(toggle)toggle.textContent=d.enabled?'Disable Tracking':'Enable Tracking';
+  const cells=[['Total Signals',d.total],['Unique Coins',d.unique_coins],['TP1 Hit',d.tp1_hit],['TP2 Hit',d.tp2_hit],['TP3 Hit',d.tp3_hit],['Full Profit',d.full_profit],['SL Hit',d.sl_hit],['Running',d.running],['Expired',d.expired]];
+  const root=document.getElementById('signalAnalyticsStats');
+  if(root)root.innerHTML=cells.map(([label,value])=>'<div class="metric"><label>'+label+'</label><b>'+Number(value||0)+'</b></div>').join('');
+  const note=document.getElementById('signalAnalyticsNote');
+  if(note)note.textContent='TP1 rate '+Number(d.tp1_rate||0)+'% · Full profit rate '+Number(d.full_rate||0)+'% · SL rate '+Number(d.sl_rate||0)+'%. TP milestones may overlap (a signal can hit TP1 and later SL).';
+  const recent=document.getElementById('signalAnalyticsRecent');
+  if(recent){
+   const rows=d.recent||[];
+   recent.innerHTML=rows.length?rows.slice(0,12).map(r=>'<div class="list-row"><span><b>'+analyticsEsc(r.symbol)+'</b> <small>'+analyticsEsc(r.side)+' · '+analyticsEsc(r.style)+' · '+analyticsEsc(r.score)+'</small></span><b>'+analyticsEsc(r.final_status||'RUNNING')+'</b></div>').join(''):'<div class="empty">No tracked signals yet. New qualifying signals will appear here.</div>';
+  }
+ }catch(e){const root=document.getElementById('signalAnalyticsRecent');if(root)root.textContent='Analytics data temporarily unavailable.';}
+}
+async function toggleSignalAnalytics(){
+ try{const r=await fetch('/api/signal-analytics/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!signalAnalyticsEnabled})});if(!r.ok)throw new Error('Settings update failed');await loadSignalAnalytics();}
+ catch(e){toast(e.message||'Could not update tracking');}
+}
+async function clearSignalAnalytics(){
+ if(!confirm('Clear all experimental Signal Analytics history? This does not affect trades or Win Ratio.'))return;
+ try{const r=await fetch('/api/signal-analytics',{method:'DELETE'});if(!r.ok)throw new Error('Clear failed');await loadSignalAnalytics();toast('Signal Analytics history cleared');}
+ catch(e){toast(e.message||'Could not clear analytics');}
+}
+async function loadAccount(){const a=await(await fetch('/api/account')).json();setAcc(a);renderStats(a.stats,accStats);sOpen.textContent=a.open_trades||0;const panel=document.getElementById('signalAnalyticsPanel');if(panel&&panel.open)loadSignalAnalytics();}
 async function adjustFunds(action){const input=document.getElementById('fundAmount'),amount=Number(input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}const label=action==='add'?'Add':'Remove';if(!confirm(label+' $'+fmt(amount)+' USDT '+(action==='add'?'to':'from')+' paper account?'))return;try{const r=await fetch('/api/account/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Balance adjustment failed');return;}setAcc(d.account);const account=await(await fetch('/api/account')).json();renderStats(account.stats,accStats);input.value='';toast(label+'ed $'+fmt(amount)+' USDT');loadTrades();}catch(e){toast('Balance adjustment failed: '+(e.message||'network error'));}}
 async function checkAlerts(){try{const d=await(await fetch('/api/alerts')).json();if(d.count>0){const msg=d.alerts.map(t=>`${t.hit} ${t.symbol} ${t.pnl_pct||0}%`).join(' · ');alertBar.textContent='ALERT · '+msg;alertBar.style.display='block';d.alerts.forEach(t=>{const key=t.id+t.hit;if(!spokenAlerts.has(key)){spokenAlerts.add(key);speak(`${t.symbol.replace('USDT','')} ${t.hit} hit. PnL ${t.pnl_pct} percent`);beep(4);}});}else alertBar.style.display='none';}catch(e){}}
 loadBotSettings();
