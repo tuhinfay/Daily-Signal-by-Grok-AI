@@ -978,9 +978,10 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
             # unknown fills conservatively use the taker rate.
             liquidity = str(fill.get("takerOrMaker") or "").lower()
             if liquidity not in ("maker", "taker"):
+                # Binance's raw m means buyer-is-maker, not necessarily
+                # that this account was the maker. Prefer account-level maker
+                # fields; otherwise conservatively classify as taker.
                 maker_flag = info.get("maker") if info.get("maker") is not None else info.get("isMaker")
-                if maker_flag is None and isinstance(info.get("m"), bool):
-                    maker_flag = info.get("m")
                 liquidity = "maker" if maker_flag is True else "taker"
             rate = float(fee_rates.get(liquidity) or fee_rates.get("taker") or 0)
             try:
