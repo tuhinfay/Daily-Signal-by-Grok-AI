@@ -768,3 +768,35 @@ def test_binance_closed_trade_cancels_algo_protection_only_for_its_hedge_side():
     assert "202" not in client.algo_cancelled
     assert "102" in client.cancelled
 
+def test_close_history_returns_protective_fill_order_ids_and_fee_adjusted_net_pnl():
+    class HistoryExchange(FakeExchange):
+        def fetch_my_trades(self, symbol, since=None, limit=None):
+            return [
+                {
+                    "side": "buy", "amount": 1.0, "price": 100.0, "order": "entry-1",
+                    "fee": {"cost": 0.04, "currency": "USDT"},
+                    "info": {"positionSide": "LONG"},
+                },
+                {
+                    "side": "sell", "amount": 1.0, "price": 110.0, "order": "tp1-trigger-7",
+                    "type": "TAKE_PROFIT_MARKET",
+                    "fee": {"cost": 0.05, "currency": "USDT"},
+                    "info": {"positionSide": "LONG", "reduceOnly": True, "realizedPnl": "10"},
+                },
+            ]
+
+        def fetch_ledger(self, currency, since=None, limit=None):
+            return [{"type": "funding", "amount": 0.1, "info": {"symbol": "BTCUSDT"}}]
+
+    client = HistoryExchange()
+    result = fetch_position_close_summary(
+        execution={"symbol": "BTC/USDT:USDT"},
+        exchange_id="binance", mode="demo", side="LONG", entry_price=100.0,
+        client_factory=lambda exchange_id, mode: client,
+    )
+
+    assert result["available"] is True
+    assert result["close_order_ids"] == ["tp1-trigger-7"]
+    assert result["close_order_types"] == ["TAKE_PROFIT_MARKET"]
+    assert result["net_realized_pnl"] == 10.01
+
