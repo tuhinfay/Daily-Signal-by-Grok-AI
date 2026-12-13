@@ -24,7 +24,7 @@ _funding_refresh_at: dict[str, float] = {}
 _WINDOWS = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000,
             "4h": 14_400_000, "24h": 86_400_000}
 _FUNDING_TTL = 60.0
-_MAX_SYMBOLS = 80
+_MAX_SYMBOLS = 40
 
 
 def _clean(symbol: str) -> str:
