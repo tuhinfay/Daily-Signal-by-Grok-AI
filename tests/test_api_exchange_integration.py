@@ -79,7 +79,7 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
             "requested_notional": 50, "filled_amount": 0.5, "average_price": 100,
             "actual_position_amount": 1.5, "actual_entry_price": 100, "leverage": 10,
         }
-        dca = asyncio.run(api.dca_trade(trade["id"], api.DcaBody(amount_usd=50, price=100)))
+        dca = api.dca_trade(trade["id"], api.DcaBody(amount_usd=50, price=100))
         self.assertTrue(dca["ok"])
         self.assertTrue(dca["exchange_placing"])
         import time
@@ -94,7 +94,7 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
             "status": "CLOSED", "close_order_id": "bg-close",
             "closed_amount": 1.5, "remaining_amount": 0,
         }
-        closed = asyncio.run(api.close_trade(trade["id"]))
+        closed = api.close_trade(trade["id"])
         self.assertTrue(closed["ok"])
         self.assertTrue(closed.get("closing"))
         import time
@@ -302,7 +302,7 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
 
         api._execute_exchange_reduce = reduce
         try:
-            result = asyncio.run(api.close_trade(trade["id"]))
+            result = api.close_trade(trade["id"])
             self.assertTrue(result["closing"])
             self.assertTrue(execution_done.wait(timeout=2))
             import time
