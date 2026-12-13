@@ -1631,6 +1631,7 @@ _scan_duration_samples: List[float] = []
 _scan_max_leverage: Dict[str, Optional[int]] = {}
 _daily_open_cache: Dict[str, Dict[str, float]] = {}
 _symbol_price_precision: Dict[str, int] = {}
+_symbol_qty_step: Dict[str, float] = {}
 _market_structure_cache: Dict[str, Dict[str, Any]] = {}
 _market_structure_refresh_at: Dict[str, float] = {}
 _market_structure_rotation = 0
@@ -3426,6 +3427,8 @@ def run_scan(top_n: int = 12):
                 item["price_precision"] = _symbol_price_precision.get(sym)
                 item["mark_price"] = mark_price
                 item["qty_step"] = constraints.get("qty_step")
+                if constraints.get("qty_step") is not None and float(constraints.get("qty_step") or 0) > 0:
+                    _symbol_qty_step[sym] = float(constraints["qty_step"])
                 item["min_qty"] = constraints.get("min_qty")
                 item["max_qty"] = constraints.get("max_qty")
                 item["min_notional"] = constraints.get("min_notional")
@@ -4448,6 +4451,7 @@ def api_signals(style: str = Query("all")):
         # liquidation and cross-venue context are refreshed asynchronously by their
         # dedicated endpoints after the signal cards are already visible.
         s2["price_precision"] = _symbol_price_precision.get(str(s2.get("symbol") or ""))
+        s2["qty_step"] = _symbol_qty_step.get(str(s2.get("symbol") or ""))
         if s2["symbol"] in _cache.get("prices", {}):
             s2["market_price"] = _cache["prices"][s2["symbol"]]
         if style != "all" and style not in (s2.get("styles") or []):
@@ -4666,6 +4670,10 @@ def analyze_one(symbol: str, style: str = Query("day")):
     r["price_precision"] = client.get_price_precision(sym)
     if r["price_precision"] is not None:
         _symbol_price_precision[sym] = r["price_precision"]
+    order_constraints = client.get_order_constraints(sym)
+    r["qty_step"] = order_constraints.get("qty_step")
+    if r["qty_step"] is not None and float(r["qty_step"] or 0) > 0:
+        _symbol_qty_step[sym] = float(r["qty_step"])
     daily_context = client.get_daily_market_context(sym, px)
     _daily_market_context_cache[_market_symbol_key(sym)] = daily_context
     strategy_tf = {"scalp": "15m", "day": "1h", "swing": "4h", "hybrid": "1h"}[selected_style]
@@ -4792,6 +4800,7 @@ def api_trades():
     for trade in trades:
         symbol = _market_symbol_key(trade.get("symbol"))
         trade["price_precision"] = _symbol_price_precision.get(symbol)
+        trade["qty_step"] = _symbol_qty_step.get(symbol) or trade.get("qty_step")
         if trade.get("status") == "OPEN":
             # Only open trades get live market updates. Closed trade snapshots stay frozen.
             trade["market_structure"] = dict(_market_structure_cache.get(symbol) or trade.get("market_structure") or {})
@@ -5895,6 +5904,11 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 .vals{display:flex;flex-wrap:wrap;gap:12px 16px;margin-top:10px}
 .vals div em{display:block;font-style:normal;font-size:9px;color:var(--mut);text-transform:uppercase}
 .vals div strong{font-size:12px;font-weight:700}
+ #openTradesDetails .card .vals,#closedTradesDetails .history-trade .vals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 8px;margin-top:8px}
+ #openTradesDetails .card .vals>div,#closedTradesDetails .history-trade .vals>div{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;padding:6px 8px;border:1px solid rgba(125,153,184,.10);border-radius:7px;background:rgba(148,163,184,.045)}
+ #openTradesDetails .card .vals em,#closedTradesDetails .history-trade .vals em{flex:0 0 auto;font-size:8px;letter-spacing:.02em}
+ #openTradesDetails .card .vals strong,#closedTradesDetails .history-trade .vals strong{min-width:0;text-align:right;font-size:11px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+ #openTradesDetails .card .vals .trade-time,#closedTradesDetails .history-trade .vals .trade-time{min-width:0}
 .actions{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 .actions .btn{flex:1;min-width:80px}
 .chartbox{display:none;margin-top:8px;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
@@ -6462,6 +6476,7 @@ async function testExchange(id){
 function fmt(n){return Number(n).toLocaleString(undefined,{maximumFractionDigits:2});}
 function fmtPrice(n,precision){const v=Number(n);if(!Number.isFinite(v))return '—';const hasPrecision=precision!=null&&Number.isInteger(Number(precision));const p=hasPrecision?Math.max(0,Math.min(Number(precision),12)):8;const raw=v.toFixed(p);return hasPrecision?raw:(p===0?raw:raw.replace(/0+$/,'').replace(/\.$/,''));}
 function fmtSymbolPrice(symbol,n,precision){return fmtPrice(n,precision);}
+function fmtQty(n,step){const v=Number(n);if(!Number.isFinite(v))return "—";const size=Number(step);if(size>0){const raw=String(size).toLowerCase(),p=raw.includes("e-")?Number(raw.split("e-")[1]):(raw.split(".")[1]||"").length;return v.toFixed(Math.max(0,Math.min(12,p)));}return v.toLocaleString("en-US",{useGrouping:false,maximumFractionDigits:8});}
 function fundingInlineHTML(f){
  if(!f||!f.sign)return '';
  const sign=f.sign,signColor=sign==='+'?'var(--gn)':sign==='-'?'var(--rd)':'var(--mut)';
@@ -6500,7 +6515,7 @@ function tradeIndicatorHTML(t){
   const vwapNeutral=vwapPct!==null&&Math.abs(vwapPct)<=0.05;
   const vwapColor=vwapPct===null?'var(--mut)':vwapNeutral?'var(--gd)':vwapPct>0?'var(--gn)':'var(--rd)';
   const vwapHTML=Number.isFinite(vwap)&&vwap>0?' · <span>VWAP <b style="color:'+vwapColor+'">'+fmtSymbolPrice(t.symbol,vwap,t.price_precision)+'</b> <b style="color:'+vwapColor+'">'+(vwapNeutral?'→':vwapPct>0?'↑':'↓')+' '+(vwapPct>0?'+':'')+vwapPct.toFixed(2)+'%</b></span>':'';
-  const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'—')+'</b> · -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'—')+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> · ATR(14) <b>'+(Number.isFinite(atr)?fmtSymbolPrice(t.symbol,atr,t.price_precision):'—')+'</b> <b>'+(Number.isFinite(atr)&&marketPrice>0?(atr/marketPrice*100).toFixed(2)+'%':'—')+'</b>'+fundingInlineHTML(funding)+vwapHTML+'</div>';
+  const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'—')+'</b> · -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'—')+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> · ATR(14) <b style="color:#fff">'+(Number.isFinite(atr)?fmtSymbolPrice(t.symbol,atr,t.price_precision):'—')+'</b> <b style="color:#fff">'+(Number.isFinite(atr)&&marketPrice>0?(atr/marketPrice*100).toFixed(2)+'%':'—')+'</b>'+fundingInlineHTML(funding)+vwapHTML+'</div>';
  return summary+timeframeHTML({timeframe_trends:trends,bias_1d:snap.bias_1d||t.bias_1d,bias_4h:snap.bias_4h||t.bias_4h,entry_timeframe:entryTf});
 }
 
@@ -6842,8 +6857,8 @@ function signalIndicatorHTML(s){
   const entryTf=s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[style]||'15m');
   const vwap=Number(s.vwap),marketPrice=Number(s.market_price||s.entry||0),vwapPct=Number.isFinite(vwap)&&vwap>0&&marketPrice>0?(marketPrice-vwap)/vwap*100:null;
   const vwapNeutral=vwapPct!==null&&Math.abs(vwapPct)<=0.05,vwapColor=vwapPct===null?'var(--mut)':vwapNeutral?'var(--gd)':vwapPct>0?'var(--gn)':'var(--rd)';
-  const vwapHTML=Number.isFinite(vwap)&&vwap>0?' · VWAP <b style="color:'+vwapColor+'">'+fmtSymbolPrice(s.symbol,vwap)+'</b> <b style="color:'+vwapColor+'">'+(vwapNeutral?'→':vwapPct>0?'↑':'↓')+' '+(vwapPct>0?'+':'')+vwapPct.toFixed(2)+'%</b>':'';
-  return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b>'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr))+'</b>'+fundingInlineHTML(s.funding)+vwapHTML;
+  const vwapHTML=Number.isFinite(vwap)&&vwap>0?' · VWAP <b style="color:'+vwapColor+'">'+fmtSymbolPrice(s.symbol,vwap,s.price_precision)+'</b> <b style="color:'+vwapColor+'">'+(vwapNeutral?'→':vwapPct>0?'↑':'↓')+' '+(vwapPct>0?'+':'')+vwapPct.toFixed(2)+'%</b>':'';
+  return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b style="color:#fff">'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr,s.price_precision))+'</b> <b style="color:#fff">'+(Number.isFinite(Number(s.atr))&&marketPrice>0?(Number(s.atr)/marketPrice*100).toFixed(2)+'%':'—')+'</b>'+fundingInlineHTML(s.funding)+vwapHTML;
 }
 async function refreshLiveSignalIndicators(){
   if(window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
@@ -7134,7 +7149,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
         <div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div>
         <div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div><div class="trade-time"><em>Opened</em><strong>${(t.opened_at||t.filled_at||t.created_at)?new Date(t.opened_at||t.filled_at||t.created_at).toLocaleString():'—'}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(t.opened_at||t.filled_at||t.created_at,new Date().toISOString(),null)}</strong></div>
                 <div><em>${t.exchange_executions?'Reference Margin':'Margin'}</em><strong>${fmt(t.margin)}</strong></div>
-        <div><em>${t.exchange_executions?'Reference Qty':'Qty'}</em><strong>${t.qty}</strong></div>
+        <div><em>${t.exchange_executions?'Reference Qty':'Qty'}</em><strong>${fmtQty(t.qty,t.qty_step)}</strong></div>
         <div><em>${t.exchange_executions?'Reference Risk':'Trade Amount'}</em><strong>${fmt(t.exchange_executions?t.risk_usd:(t.notional||((Number(t.entry)||0)*(Number(t.qty)||0))))}</strong></div>
         <div><em>${t.exchange_executions?'Reference PnL%':'PnL%'}</em><strong class="${up?'up':'dn'}">${(Number(t.margin)>0?((Number(t.unrealized_pnl)||0)/Number(t.margin))*100:(Number(t.pnl_pct)||0)).toFixed(2)}%</strong></div>
         <div><em>Fee</em><strong class="dn">-${tradeFeeSummary(t).fee.toFixed(2)} ${tradeFeeSummary(t).pct.toFixed(2)}%</strong></div>
@@ -7163,7 +7178,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
     const openedStamp=t.opened_at||t.filled_at||t.created_at;const openedAt=openedStamp?new Date(openedStamp).toLocaleString():'—';
     const closedAt=t.closed_at?new Date(t.closed_at).toLocaleString():'—';
     const tradeAmount=Array.isArray(t.dca_history)&&t.dca_history.length?t.dca_history.reduce((sum,x)=>sum+(Number(x.notional)||0),0):(Number(t.notional)||((Number(t.entry)||0)*(Number(t.qty)||0)));
-    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} ${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} · ${(()=>{const hit=String(t.hit||'').toUpperCase();const r=String(hit&&hit!=='EXCHANGE_POSITION_CLOSED'?hit:(t.close_reason||hit||'')).toUpperCase();return ({SL_TRAILING:'SL · Trailing',TP_TRAILING:'SL · Trailing',TP1_TRAILING:'TP1 · Trailing SL',TP2_TRAILING:'TP2 · Trailing SL',SCALP_TP_TRAILING:'SL · Trailing',STOP_LOSS:'SL · Direct',SL:'SL · Direct',TP1:'TP1',TP2:'TP2',TAKE_PROFIT:'TP'}[r]||(r==='EXCHANGE_POSITION_CLOSED'?(Object.values(t.exchange_executions||{}).some(x=>x.close_history_pending)?'Exchange exit · syncing':'Exchange exit · unclassified'):(r||'Closed').replace(/_/g,' ')));})()}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Average Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmt(t.qty)}</strong></div><div><em>Value</em><strong>${fmt(tradeAmount)} USDT</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>PNL %</em><strong class="${pnl>=0?'up':'dn'}">${(Number(t.margin)>0?pnl/Number(t.margin)*100:0).toFixed(2)}%</strong></div><div><em>Fee</em><strong class="dn">-${tradeFeeSummary(t).fee.toFixed(2)} ${tradeFeeSummary(t).pct.toFixed(2)}%</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}${dcaReferenceHTML(t)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
+    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} ${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} · ${(()=>{const hit=String(t.hit||'').toUpperCase();const r=String(hit&&hit!=='EXCHANGE_POSITION_CLOSED'?hit:(t.close_reason||hit||'')).toUpperCase();return ({SL_TRAILING:'SL · Trailing',TP_TRAILING:'SL · Trailing',TP1_TRAILING:'TP1 · Trailing SL',TP2_TRAILING:'TP2 · Trailing SL',SCALP_TP_TRAILING:'SL · Trailing',STOP_LOSS:'SL · Direct',SL:'SL · Direct',TP1:'TP1',TP2:'TP2',TAKE_PROFIT:'TP'}[r]||(r==='EXCHANGE_POSITION_CLOSED'?(Object.values(t.exchange_executions||{}).some(x=>x.close_history_pending)?'Exchange exit · syncing':'Exchange exit · unclassified'):(r||'Closed').replace(/_/g,' ')));})()}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Average Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmtQty(t.qty,t.qty_step)}</strong></div><div><em>Position Value</em><strong>${fmt(exit*Math.abs(Number(t.qty)||0))} USDT</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div><div><em>PNL %</em><strong class="${pnl>=0?'up':'dn'}">${(Number(t.margin)>0?pnl/Number(t.margin)*100:0).toFixed(2)}%</strong></div><div><em>Fee</em><strong class="dn">-${tradeFeeSummary(t).fee.toFixed(2)} ${tradeFeeSummary(t).pct.toFixed(2)}%</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}${dcaReferenceHTML(t)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
   }).join('');h+='</details>';}
   patchTradeList(h||'<div class="empty">No trades</div>');
   for(const oldNode of openCharts){const fresh=document.getElementById(oldNode.id);if(fresh)fresh.replaceWith(oldNode);}
