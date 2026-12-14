@@ -1,0 +1,81 @@
+import unittest
+
+from scanner import social_publishing
+
+
+class TestSocialPostTemplates(unittest.TestCase):
+    def setUp(self):
+        self.signal = {
+            "symbol": "BTCUSDT",
+            "side": "LONG",
+            "trade_style": "day",
+            "entry_timeframe": "15m",
+            "entry": 100000,
+            "stop_loss": 99300,
+            "tp1": 101000,
+            "tp2": 102100,
+            "rr": 1.4,
+            "rr2": 3.0,
+            "analysis_summary": "4H structure breakout with rising volume",
+            "analysis_details": "Above VWAP · ADX 27 · RSI 61",
+            "rsi": 61,
+            "adx": 27,
+        }
+
+    def test_classic_layout_remains_unchanged(self):
+        text = social_publishing.render_signal_post(self.signal, "classic")
+        self.assertIn("BTCUSDT 🟢 LONG SIGNAL · DAY", text)
+        self.assertIn("🎯 Entry: 100000 (Follow 15M Candle)", text)
+        self.assertIn("⚖️ Risk/Reward: TP1 1.4 · TP2 1:3.0", text)
+        self.assertTrue(text.endswith("#BTC"))
+
+    def test_twenty_templates_are_registered(self):
+        self.assertEqual(len(social_publishing.SIGNAL_POST_TEMPLATES), 20)
+        self.assertEqual(len(social_publishing._SIGNAL_ONLY_TEMPLATE_IDS), 19)
+
+    def test_new_templates_render_with_real_signal_levels(self):
+        for template_id in (
+            "hook_plan", "trade_card", "discussion", "how_read",
+            "long_short_poll", "if_then", "risk_lesson", "pretrade_checklist",
+        ):
+            with self.subTest(template=template_id):
+                text = social_publishing.render_signal_post(self.signal, template_id)
+                self.assertIn("BTC", text)
+                self.assertIn("100000", text)
+                self.assertIn("#BTC", text)
+                self.assertNotIn("#CryptoTrading #Day #Scalping", text)
+
+    def test_directional_percentages_are_correct(self):
+        text = social_publishing.render_signal_post(self.signal, "trade_card")
+        self.assertIn("SL  99300 (-0.70%)", text)
+        self.assertIn("TP1  101000 (+1.00%)", text)
+        self.assertIn("TP2  102100 (+2.10%)", text)
+
+    def test_coin_hashtag_is_kept_even_in_coin_only_mode(self):
+        text = social_publishing.render_signal_post(self.signal, "minimal_clean", hashtag_mode="none")
+        self.assertTrue(text.endswith("#BTC"))
+
+    def test_closed_result_only_uses_verified_closed_trade_payload(self):
+        payload = {
+            "symbol": "SUIUSDT", "side": "LONG", "entry": 3.85,
+            "average_close_price": 3.94, "realized_pnl": 12.5,
+            "status": "CLOSED", "tp1_hit": True,
+        }
+        text = social_publishing.render_closed_trade_post(payload)
+        self.assertIn("$SUI trade closed: TP1 hit", text)
+        self.assertIn("+12.50 USDT", text)
+        self.assertIn("#SUI", text)
+
+    def test_closed_loss_does_not_claim_stop_loss_without_reason(self):
+        payload = {
+            "symbol": "LINKUSDT", "side": "SHORT", "entry": 22.4,
+            "average_close_price": 22.8, "realized_pnl": -4.2,
+            "status": "CLOSED",
+        }
+        text = social_publishing.render_closed_trade_post(payload)
+        self.assertIn("closed in loss", text)
+        self.assertNotIn("closed at SL", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
