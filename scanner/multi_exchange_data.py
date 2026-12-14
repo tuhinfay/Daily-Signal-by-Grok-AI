@@ -41,12 +41,10 @@ _MAX_QUEUED_REFRESHES = 20
 
 def _bounded_cache_put(cache: Dict[str, Any], key: str, value: Any, limit: int = _MAX_SYMBOL_CACHE_ENTRIES) -> None:
     """Keep symbol caches bounded; dict insertion order gives inexpensive oldest-first eviction."""
+    cache.pop(key, None)  # Refresh moves this symbol to the newest end of the bounded cache.
     cache[key] = value
     while len(cache) > max(1, int(limit)):
-        oldest = next(iter(cache))
-        if oldest == key and len(cache) > 1:
-            oldest = next(iter(list(cache)[1:]))
-        cache.pop(oldest, None)
+        cache.pop(next(iter(cache)), None)
 
 
 def _clean(symbol: str) -> str:
