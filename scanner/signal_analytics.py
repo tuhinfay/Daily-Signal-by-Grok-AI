@@ -176,8 +176,9 @@ def record_scan(signals, prices, scan_id=None):
                 if stop and not milestones.get("sl") and _hit(side, price, stop, is_stop=True):
                     milestones["sl"] = True
                     row.setdefault("milestone_times", {}).setdefault("sl", now_iso)
-                    if not milestones.get("tp1"):
-                        row["final_status"] = "SL_HIT"
+                    target_times = [((row.get("milestone_times") or {}).get(k)) for k in ("tp2", "tp3")]
+                    target_times = [x for x in target_times if x]
+                    row["final_status"] = "FULL_PROFIT" if target_times else "SL_HIT"
                     row_changed = True
                 elif (milestones.get("tp3") or milestones.get("tp2")):
                     stop_at = (row.get("milestone_times") or {}).get("sl")
@@ -264,8 +265,13 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             sym=str(row.get("symbol") or "").upper(); tf=str(row.get("entry_timeframe") or "").lower()
             score=int(row.get("score") or 0); times=row.get("milestone_times") or {}
             tp1_at,sl_at=times.get("tp1"),times.get("sl")
-            won=bool(tp1_at and (not sl_at or tp1_at<=sl_at))
-            lost=bool(sl_at and (not tp1_at or sl_at<tp1_at))
+            milestones=row.get("milestones") or {}
+            if tp1_at or sl_at:
+                won=bool(tp1_at and (not sl_at or tp1_at<=sl_at))
+                lost=bool(sl_at and (not tp1_at or sl_at<tp1_at))
+            else:
+                won=bool(milestones.get("tp1"))
+                lost=bool(milestones.get("sl")) and not won
             status=str(row.get("final_status") or "RUNNING").upper()
             if style!="all" and rs!=style: continue
             if side!="all" and sd!=side: continue
