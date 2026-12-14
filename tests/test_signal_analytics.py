@@ -51,6 +51,23 @@ class TestSignalAnalytics(unittest.TestCase):
         self.assertEqual(third["duplicates"], 1)
         self.assertEqual(len(self.state["records"]), 1)
 
+    def test_shadow_tracking_continues_after_sl_for_no_sl_analysis(self):
+        signal = {
+            "symbol": "XRPUSDT", "side": "LONG", "entry": 100,
+            "sl": 95, "tp1": 105, "tp2": 110, "tp3": 115, "style": "day",
+        }
+        signal_analytics.record_scan([signal], {"XRPUSDT": 100}, scan_id="shadow-a")
+        signal_analytics.record_scan([], {"XRPUSDT": 94}, scan_id="shadow-b")
+        signal_analytics.record_scan([], {"XRPUSDT": 106}, scan_id="shadow-c")
+        result = signal_analytics.summary("all", amount=1)
+        self.assertEqual(result["wins"], 0)
+        self.assertEqual(result["losses"], 1)
+        self.assertEqual(result["no_sl"]["tp1_wins"], 1)
+        self.assertEqual(result["no_sl"]["maximum_drawdown"], 6.0)
+        self.assertEqual(result["no_sl"]["maximum_favorable_move"], 6.0)
+        self.assertAlmostEqual(result["roi_per_target"]["tp1"]["pnl_usdt"], -0.05, places=5)
+
+
     def test_scan_tracking_updates_tp1_then_sl(self):
         signal = {
             "symbol": "ETHUSDT",
