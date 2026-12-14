@@ -28,12 +28,25 @@ _cache: Dict[str, Dict[str, Any]] = {}
 _marketlight_cache: Dict[str, Dict[str, Any]] = {}
 _oi_history: Dict[str, list[Dict[str, Any]]] = {}
 _OI_HISTORY_MS = 25 * 60 * 60 * 1000
+_OI_HISTORY_SAMPLE_MS = 5 * 60 * 1000  # 5-minute samples retain enough history for 1h/4h/24h deltas.
+_MAX_OI_HISTORY_POINTS = 310
+_MAX_SYMBOL_CACHE_ENTRIES = 200
 _executor = concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="multi-market")
 # Keep multi-venue collection off the scanner/request path. One symbol refresh at
 # a time avoids concurrent use of shared CCXT clients; venue requests still fan out.
 _refresh_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="multi-refresh")
 _refreshing = set()
 _MAX_QUEUED_REFRESHES = 20
+
+
+def _bounded_cache_put(cache: Dict[str, Any], key: str, value: Any, limit: int = _MAX_SYMBOL_CACHE_ENTRIES) -> None:
+    """Keep symbol caches bounded; dict insertion order gives inexpensive oldest-first eviction."""
+    cache[key] = value
+    while len(cache) > max(1, int(limit)):
+        oldest = next(iter(cache))
+        if oldest == key and len(cache) > 1:
+            oldest = next(iter(list(cache)[1:]))
+        cache.pop(oldest, None)
 
 
 def _clean(symbol: str) -> str:
@@ -218,7 +231,7 @@ def _marketlight(base: str):
         result["error"] = str(exc)[:180]
     result["_cached_at"] = now
     with _lock:
-        _marketlight_cache[base] = result
+        _bounded_cache_put(_marketlight_cache, base, result)
     return result
 
 
@@ -229,10 +242,15 @@ def _oi_history_changes(base: str, venue_rows: list[tuple[str, float]], now_ms: 
     if not current:
         return {"1h": None, "4h": None, "24h": None, "coverage": {}}
     with _lock:
+        if base not in _oi_history and len(_oi_history) >= _MAX_SYMBOL_CACHE_ENTRIES:
+            _oi_history.pop(next(iter(_oi_history)), None)
         history = _oi_history.setdefault(base, [])
-        history.append({"timestamp_ms": int(now_ms), "venues": current})
         cutoff = int(now_ms) - _OI_HISTORY_MS
+        if not history or int(now_ms) - int(history[-1].get("timestamp_ms") or 0) >= _OI_HISTORY_SAMPLE_MS:
+            history.append({"timestamp_ms": int(now_ms), "venues": current})
         history[:] = [row for row in history if int(row.get("timestamp_ms") or 0) >= cutoff]
+        if len(history) > _MAX_OI_HISTORY_POINTS:
+            del history[:-_MAX_OI_HISTORY_POINTS]
         snapshots = list(history)
     changes, coverage = {}, {}
     for label, duration, tolerance in (
@@ -330,7 +348,7 @@ def _refresh_multi_exchange_context(base: str) -> None:
             "marketlight": ml, "_cached_at": time.time(),
         }
         with _lock:
-            _cache[base] = output
+            _bounded_cache_put(_cache, base, output)
     except Exception as exc:
         print(f"[multi-market] refresh {base} failed: {exc}")
     finally:
