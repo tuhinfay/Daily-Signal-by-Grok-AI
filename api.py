@@ -6343,8 +6343,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <span class="hint">Default is 1 per coin per day. Manual posts are not counted. Duplicate/retry events do not increase the count.</span>
         </details>
         <details class="social-platform" id="socialPostTemplates" open>
-          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">✍️ Signal Post Templates · 20 Styles</summary>
-          <div class="hint">The current approved format stays as Default. Choose one style or let Random rotate only through the styles you enable below. Coin-chart Copy Signal uses this same setting; the existing share-card design is unchanged.</div>
+          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">✍️ Signal Post Templates · 20 Formats</summary>
+          <div class="hint">Classic stays unchanged as Default. There are 19 signal formats plus 1 verified closed-trade recap. Random rotates only signal formats you enable. Coin-chart Copy Signal uses this same setting; the existing Binance share-card design is unchanged.</div>
           <label>Automatic / chart-copy template mode</label>
           <select id="social_post_template_mode">
             <option value="default">Default · Current format</option>
@@ -6371,7 +6371,6 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
             <option value="long_short_poll">16 · Long vs Short Poll</option>
             <option value="if_then">17 · If / Then Scenario</option>
             <option value="risk_lesson">18 · Risk Lesson</option>
-            <option value="closed_result">19 · Result Recap (closed trades only)</option>
             <option value="pretrade_checklist">20 · Pre-Trade Checklist</option>
           </select>
           <label>Random pool · select which styles are allowed</label>
@@ -6929,7 +6928,7 @@ async function loadSocialPublishingSettings(){
    ['trade_card','13 · Trade Card','Compact levels and percentages'],['discussion','14 · Discussion','Evidence-led community question'],
    ['how_read','15 · How I Read It','Available analysis context'],['long_short_poll','16 · Long vs Short Poll','Directional community poll'],
    ['if_then','17 · If / Then Scenario','Entry confirmation and SL invalidation'],['risk_lesson','18 · Risk Lesson','Risk-first trade framing'],
-   ['closed_result','19 · Result Recap','Verified closed trades only'],['pretrade_checklist','20 · Pre-Trade Checklist','Entry, stop and target checklist']];
+   ['pretrade_checklist','20 · Pre-Trade Checklist','Entry, stop and target checklist']];
   const checks=socialField('social_template_checks');
   if(checks)checks.innerHTML=templateRows.map(([id,name,desc])=>'<label style="display:flex;align-items:flex-start;gap:8px;padding:7px;border:1px solid rgba(125,153,184,.14);border-radius:8px"><input type="checkbox" value="'+id+'" '+((c.enabled_post_templates||['classic']).includes(id)?'checked':'')+' style="margin-top:2px"><span><b>'+name+'</b><small style="display:block;color:#8fa5bb">'+desc+'</small></span></label>').join('');
   socialField('social_signal_time_enabled').checked=!!c.signal_time_filter_enabled;
