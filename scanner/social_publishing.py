@@ -670,8 +670,6 @@ def _signal_template_context(payload: Dict[str, Any]) -> Dict[str, str]:
             if e <= 0 or p <= 0:
                 return ""
             favorable = (p - e) / e * 100 if side == "LONG" else (e - p) / e * 100
-            if kind == "sl":
-                favorable = -favorable
             return f"{favorable:+.2f}%"
         except (TypeError, ValueError):
             return ""
