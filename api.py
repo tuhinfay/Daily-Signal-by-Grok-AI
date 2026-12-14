@@ -1360,7 +1360,9 @@ def _social_publishing_defaults():
         "post_template_mode": "default", "post_template_id": "classic",
         "enabled_post_templates": ["classic", "hook_market", "minimal_clean", "analysis_brief",
             "analysis_deep", "no_emoji_pro", "levels_first", "community_question",
-            "trader_journal", "hashtag_discovery", "premium_thesis"],
+            "trader_journal", "hashtag_discovery", "premium_thesis", "hook_plan",
+            "trade_card", "discussion", "how_read", "long_short_poll", "if_then",
+            "risk_lesson", "closed_result", "pretrade_checklist"],
         "hashtag_mode": "template", "follow_mode": "template"}
 
 
@@ -1393,13 +1395,13 @@ def _get_social_publishing_settings():
         defaults["signal_time_mode"] = saved.get("signal_time_mode") if saved.get("signal_time_mode") in ("ranges", "hours") else "ranges"
         defaults["coin_daily_limit"] = max(1, min(100, int(saved.get("coin_daily_limit", 1))))
         defaults["post_template_mode"] = saved.get("post_template_mode") if saved.get("post_template_mode") in ("default", "selected", "random") else "default"
-        defaults["post_template_id"] = saved.get("post_template_id") if saved.get("post_template_id") in {
-            "classic", "hook_market", "minimal_clean", "analysis_brief", "analysis_deep",
-            "no_emoji_pro", "levels_first", "community_question", "trader_journal",
-            "hashtag_discovery", "premium_thesis"} else "classic"
-        allowed_templates = {"classic", "hook_market", "minimal_clean", "analysis_brief", "analysis_deep",
-            "no_emoji_pro", "levels_first", "community_question", "trader_journal", "hashtag_discovery", "premium_thesis"}
+        allowed_templates = set(social_publishing._SIGNAL_TEMPLATE_IDS)
+        defaults["post_template_id"] = saved.get("post_template_id") if saved.get("post_template_id") in allowed_templates else "classic"
         selected_templates = saved.get("enabled_post_templates") if isinstance(saved.get("enabled_post_templates"), list) else list(allowed_templates)
+        original_templates = {"classic", "hook_market", "minimal_clean", "analysis_brief", "analysis_deep",
+            "no_emoji_pro", "levels_first", "community_question", "trader_journal", "hashtag_discovery", "premium_thesis"}
+        if set(selected_templates) == original_templates:
+            selected_templates = list(allowed_templates)
         defaults["enabled_post_templates"] = [item for item in selected_templates if item in allowed_templates] or ["classic"]
         defaults["hashtag_mode"] = saved.get("hashtag_mode") if saved.get("hashtag_mode") in ("template", "none", "light", "standard", "extended") else "template"
         defaults["follow_mode"] = saved.get("follow_mode") if saved.get("follow_mode") in ("template", "always", "never") else "template"
@@ -1431,7 +1433,7 @@ def get_social_publishing_settings():
 def preview_social_signal_post(body: Dict[str, Any]):
     settings = _get_social_publishing_settings()
     mode = settings.get("post_template_mode", "default")
-    allowed = [x for x in settings.get("enabled_post_templates", []) if x in social_publishing._SIGNAL_TEMPLATE_IDS]
+    allowed = [x for x in settings.get("enabled_post_templates", []) if x in social_publishing._SIGNAL_ONLY_TEMPLATE_IDS]
     if not allowed:
         allowed = ["classic"]
     if mode == "random":
@@ -1479,8 +1481,7 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     clean["signal_time_mode"] = body.get("signal_time_mode") if body.get("signal_time_mode") in ("ranges", "hours") else "ranges"
     try: clean["coin_daily_limit"] = max(1, min(100, int(body.get("coin_daily_limit", 1))))
     except (ValueError, TypeError): clean["coin_daily_limit"] = 1
-    allowed_templates = {"classic", "hook_market", "minimal_clean", "analysis_brief", "analysis_deep",
-        "no_emoji_pro", "levels_first", "community_question", "trader_journal", "hashtag_discovery", "premium_thesis"}
+    allowed_templates = set(social_publishing._SIGNAL_TEMPLATE_IDS)
     clean["post_template_mode"] = body.get("post_template_mode") if body.get("post_template_mode") in ("default", "selected", "random") else "default"
     clean["post_template_id"] = body.get("post_template_id") if body.get("post_template_id") in allowed_templates else "classic"
     selected_templates = body.get("enabled_post_templates") if isinstance(body.get("enabled_post_templates"), list) else ["classic"]
@@ -6342,7 +6343,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <span class="hint">Default is 1 per coin per day. Manual posts are not counted. Duplicate/retry events do not increase the count.</span>
         </details>
         <details class="social-platform" id="socialPostTemplates" open>
-          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">✍️ Signal Post Templates · 11 Styles</summary>
+          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">✍️ Signal Post Templates · 20 Styles</summary>
           <div class="hint">The current approved format stays as Default. Choose one style or let Random rotate only through the styles you enable below. Coin-chart Copy Signal uses this same setting; the existing share-card design is unchanged.</div>
           <label>Automatic / chart-copy template mode</label>
           <select id="social_post_template_mode">
@@ -6363,14 +6364,23 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
             <option value="trader_journal">09 · Trader Journal</option>
             <option value="hashtag_discovery">10 · Discovery Tags</option>
             <option value="premium_thesis">11 · Premium Thesis</option>
+            <option value="hook_plan">12 · Hook + Plan</option>
+            <option value="trade_card">13 · Trade Card</option>
+            <option value="discussion">14 · Discussion</option>
+            <option value="how_read">15 · How I Read It</option>
+            <option value="long_short_poll">16 · Long vs Short Poll</option>
+            <option value="if_then">17 · If / Then Scenario</option>
+            <option value="risk_lesson">18 · Risk Lesson</option>
+            <option value="closed_result">19 · Result Recap (closed trades only)</option>
+            <option value="pretrade_checklist">20 · Pre-Trade Checklist</option>
           </select>
           <label>Random pool · select which styles are allowed</label>
           <div id="social_template_checks" style="display:grid;grid-template-columns:1fr;gap:7px"></div>
           <div class="row2">
             <div><label>Hashtag style</label><select id="social_hashtag_mode">
-              <option value="template">Use each template's setting</option><option value="none">No hashtags</option>
-              <option value="light">Light · Coin only</option><option value="standard">Standard · 3 relevant tags</option>
-              <option value="extended">Extended · up to 5 relevant tags</option>
+              <option value="template">Use each template's setting</option><option value="none">Coin ticker only</option>
+              <option value="light">Light · Coin only</option><option value="standard">Standard · up to 2 relevant tags</option>
+              <option value="extended">Extended · up to 3 relevant tags</option>
             </select></div>
             <div><label>Follow CTA</label><select id="social_follow_mode">
               <option value="template">Use each template's setting</option><option value="always">Always show at end</option>
@@ -6910,12 +6920,16 @@ async function loadSocialPublishingSettings(){
   socialField('social_hashtag_mode').value=c.hashtag_mode||'template';
   socialField('social_follow_mode').value=c.follow_mode||'template';
   const templateRows=[
-   ['classic','01 · Classic Signal','Current approved format'],['hook_market','02 · Hook First','Market hook + context'],
+   ['classic','01 · Classic Signal','Current approved format · unchanged'],['hook_market','02 · Hook First','Market hook + context'],
    ['minimal_clean','03 · Minimal Clean','Short, low clutter'],['analysis_brief','04 · Analysis Summary','Reason before levels'],
    ['analysis_deep','05 · Detailed Analysis','Expanded available evidence'],['no_emoji_pro','06 · No Emoji','Professional plain text'],
    ['levels_first','07 · Levels First','Entry and risk first'],['community_question','08 · Community Question','Discussion-led opening'],
-   ['trader_journal','09 · Trader Journal','Setup and invalidation'],['hashtag_discovery','10 · Discovery Tags','Controlled extra tags'],
-   ['premium_thesis','11 · Premium Thesis','Thesis-led format']];
+   ['trader_journal','09 · Trader Journal','Setup and invalidation'],['hashtag_discovery','10 · Discovery Tags','Controlled coin/topic tags'],
+   ['premium_thesis','11 · Premium Thesis','Thesis-led format'],['hook_plan','12 · Hook + Plan','Verified analysis + level percentages'],
+   ['trade_card','13 · Trade Card','Compact levels and percentages'],['discussion','14 · Discussion','Evidence-led community question'],
+   ['how_read','15 · How I Read It','Available analysis context'],['long_short_poll','16 · Long vs Short Poll','Directional community poll'],
+   ['if_then','17 · If / Then Scenario','Entry confirmation and SL invalidation'],['risk_lesson','18 · Risk Lesson','Risk-first trade framing'],
+   ['closed_result','19 · Result Recap','Verified closed trades only'],['pretrade_checklist','20 · Pre-Trade Checklist','Entry, stop and target checklist']];
   const checks=socialField('social_template_checks');
   if(checks)checks.innerHTML=templateRows.map(([id,name,desc])=>'<label style="display:flex;align-items:flex-start;gap:8px;padding:7px;border:1px solid rgba(125,153,184,.14);border-radius:8px"><input type="checkbox" value="'+id+'" '+((c.enabled_post_templates||['classic']).includes(id)?'checked':'')+' style="margin-top:2px"><span><b>'+name+'</b><small style="display:block;color:#8fa5bb">'+desc+'</small></span></label>').join('');
   socialField('social_signal_time_enabled').checked=!!c.signal_time_filter_enabled;
