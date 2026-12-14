@@ -2873,7 +2873,7 @@ def _run_paper_auto_bot(signals):
                 runtime.update({"status": "MARKET_CHECK_FAILED", "last_error": errors or "Could not load enabled exchange markets"})
                 _store_auto_trade_runtime(runtime)
                 return
-        if cfg.get("advanced_enabled") and cfg.get("dca_enabled"):
+        if cfg.get("dca_enabled"):
             gap = max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
             max_adds = max(1, min(int(cfg.get("dca_max_orders") or 2), 100))
             multiplier = max(1.0, min(float(cfg.get("dca_multiplier") or 1.5), 5.0))
