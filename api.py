@@ -3096,18 +3096,21 @@ def _run_paper_auto_bot(signals):
             if entry_mode not in ("market", "signal_limit", "offset_limit"):
                 entry_mode = "market"
             offset_pct = max(0.0, min(float(cfg.get("entry_offset_pct", cfg.get("advanced_limit_offset_pct", 0.2)) or 0), 20.0))
-            if sl_pct > 0: sl = entry * (1 - sl_pct/100 if side == "LONG" else 1 + sl_pct/100)
-            if tp1_pct > 0: tp = entry * (1 + tp1_pct/100 if side == "LONG" else 1 - tp1_pct/100)
-            tp2 = sig.get("tp2")
-            if tp2_pct > 0: tp2 = entry * (1 + tp2_pct/100 if side == "LONG" else 1 - tp2_pct/100)
+            signal_entry = float(sig.get("entry") or entry)
             if entry_mode == "signal_limit":
-                limit_px = entry
+                limit_px = signal_entry
             elif entry_mode == "offset_limit" and offset_pct > 0:
-                limit_px = entry * (1 - offset_pct/100 if side == "LONG" else 1 + offset_pct/100)
+                limit_px = signal_entry * (1 - offset_pct/100 if side == "LONG" else 1 + offset_pct/100)
             else:
                 limit_px = None
+            order_entry = limit_px or entry
+            # If custom SL/TP percentages are enabled, calculate them from the actual requested order price.
+            if sl_pct > 0: sl = order_entry * (1 - sl_pct/100 if side == "LONG" else 1 + sl_pct/100)
+            if tp1_pct > 0: tp = order_entry * (1 + tp1_pct/100 if side == "LONG" else 1 - tp1_pct/100)
+            tp2 = sig.get("tp2")
+            if tp2_pct > 0: tp2 = order_entry * (1 + tp2_pct/100 if side == "LONG" else 1 - tp2_pct/100)
             req = TradeCreate(
-                symbol=sym, side=side, entry=limit_px or entry, stop_loss=sl, tp1=tp, tp2=tp2,
+                symbol=sym, side=side, entry=order_entry, stop_loss=sl, tp1=tp, tp2=tp2,
                 order_type="LIMIT" if limit_px else "MARKET", limit_price=limit_px,
                 leverage=min(_symbol_leverage_cap(sym), int(sig.get("max_leverage") or 20)),
                 use_max_leverage=True,
