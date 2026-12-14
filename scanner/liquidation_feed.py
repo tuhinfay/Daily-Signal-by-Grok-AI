@@ -19,6 +19,9 @@ _orders: Dict[str, Dict[str, Any]] = {}
 _bybit_orders: Dict[str, Dict[str, Any]] = {}
 _gate_orders: Dict[str, Dict[str, Any]] = {}
 _gate_contract_multipliers: Dict[str, float] = {}
+_MAX_EVENTS_PER_FEED = 12000
+_PRUNE_INTERVAL_SECONDS = 30.0
+_last_prune_at = 0.0
 _started_at = None
 _bybit_started_at = None
 _gate_started_at = None
@@ -49,10 +52,21 @@ def _on_error(_ws, error):
 
 
 def _prune_orders(target: Dict[str, Dict[str, Any]]) -> None:
+    """Retain at most 24h of events and a hard per-venue memory ceiling."""
+    global _last_prune_at
+    now = time.monotonic()
+    # Enforce the hard cap on every call, but scan timestamps at most every 30s.
+    while len(target) > _MAX_EVENTS_PER_FEED:
+        target.pop(next(iter(target)), None)
+    if now - _last_prune_at < _PRUNE_INTERVAL_SECONDS:
+        return
     cutoff = int(time.time() * 1000) - 86_400_000
     for old_key, old_row in list(target.items()):
-        if old_row["timestamp_ms"] < cutoff:
+        if int(old_row.get("timestamp_ms") or 0) < cutoff:
             target.pop(old_key, None)
+    while len(target) > _MAX_EVENTS_PER_FEED:
+        target.pop(next(iter(target)), None)
+    _last_prune_at = now
 
 
 def _on_message(_ws, message):
