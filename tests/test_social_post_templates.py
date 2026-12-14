@@ -51,6 +51,24 @@ class TestSocialPostTemplates(unittest.TestCase):
         self.assertIn("TP1  101000 (+1.00%)", text)
         self.assertIn("TP2  102100 (+2.10%)", text)
 
+    def test_every_signal_template_renders(self):
+        for template_id in social_publishing._SIGNAL_ONLY_TEMPLATE_IDS:
+            with self.subTest(template=template_id):
+                text = social_publishing.render_signal_post(self.signal, template_id)
+                self.assertTrue(text.strip())
+                self.assertIn("#BTC", text)
+
+    def test_short_percentages_are_directionally_correct(self):
+        short = {
+            **self.signal, "side": "SHORT", "entry": 2.35,
+            "stop_loss": 2.372, "tp1": 2.318, "tp2": 2.290,
+        }
+        text = social_publishing.render_signal_post(short, "trade_card")
+        self.assertIn("SL  2.372 (-0.94%)", text)
+        self.assertIn("TP1  2.318 (+1.36%)", text)
+        self.assertIn("TP2  2.29 (+2.55%)", text)
+
+
     def test_coin_hashtag_is_kept_even_in_coin_only_mode(self):
         text = social_publishing.render_signal_post(self.signal, "minimal_clean", hashtag_mode="none")
         self.assertTrue(text.endswith("#BTC"))
