@@ -583,7 +583,7 @@ def render_binance_trade_card(payload: Dict[str, Any]) -> bytes:
 
 
 SIGNAL_POST_TEMPLATES = [
-    {"id": "classic", "name": "Classic Signal", "description": "Current approved layout · balanced icons and levels", "hashtags": "light", "follow": True},
+    {"id": "classic", "name": "Classic Signal", "description": "Current approved layout · unchanged", "hashtags": "light", "follow": True},
     {"id": "hook_market", "name": "Hook First · Market Story", "description": "Specific coin hook, evidence-based context, then trade levels", "hashtags": "light", "follow": True},
     {"id": "minimal_clean", "name": "Minimal Clean", "description": "Short, no clutter, no emoji-heavy formatting", "hashtags": "none", "follow": False},
     {"id": "analysis_brief", "name": "Analysis Summary", "description": "Compact reason summary before Entry and targets", "hashtags": "standard", "follow": True},
@@ -594,8 +594,18 @@ SIGNAL_POST_TEMPLATES = [
     {"id": "trader_journal", "name": "Trader Journal", "description": "Setup, timeframe, thesis and invalidation framing", "hashtags": "light", "follow": False},
     {"id": "hashtag_discovery", "name": "Discovery Tags", "description": "Coin and relevant topic tags, kept controlled", "hashtags": "extended", "follow": True},
     {"id": "premium_thesis", "name": "Premium Thesis", "description": "Thesis-led professional format with concise conviction", "hashtags": "standard", "follow": True},
+    {"id": "hook_plan", "name": "Hook + Plan", "description": "Hook, verified analysis facts and percentage levels", "hashtags": "standard", "follow": True},
+    {"id": "trade_card", "name": "Trade Card", "description": "Compact entry, stop, targets and directional percentages", "hashtags": "light", "follow": False},
+    {"id": "discussion", "name": "Discussion", "description": "Evidence-led setup with a community question", "hashtags": "standard", "follow": True},
+    {"id": "how_read", "name": "How I Read It", "description": "Explains only the analysis evidence supplied by the signal", "hashtags": "light", "follow": True},
+    {"id": "long_short_poll", "name": "Long vs Short Poll", "description": "Invites a directional view without inventing market levels", "hashtags": "light", "follow": False},
+    {"id": "if_then", "name": "If / Then Scenario", "description": "Uses the actual entry confirmation and stop invalidation", "hashtags": "standard", "follow": False},
+    {"id": "risk_lesson", "name": "Risk Lesson", "description": "Risk-first framing using the real signal levels", "hashtags": "light", "follow": True},
+    {"id": "closed_result", "name": "Result Recap", "description": "Only for verified closed-trade results", "hashtags": "light", "follow": False},
+    {"id": "pretrade_checklist", "name": "Pre-Trade Checklist", "description": "Checklist based on the actual signal levels and timeframe", "hashtags": "light", "follow": False},
 ]
 _SIGNAL_TEMPLATE_IDS = {row["id"] for row in SIGNAL_POST_TEMPLATES}
+_SIGNAL_ONLY_TEMPLATE_IDS = _SIGNAL_TEMPLATE_IDS - {"closed_result"}
 
 
 def _signal_template_context(payload: Dict[str, Any]) -> Dict[str, str]:
@@ -654,10 +664,25 @@ def _signal_template_context(payload: Dict[str, Any]) -> Dict[str, str]:
     if not details:
         facts = [x for x in (reasons_text, trend, momentum_text) if x]
         details = " | ".join(facts) if facts else summary
+    def directional_pct(level: Any, kind: str) -> str:
+        try:
+            e, p = float(entry), float(level)
+            if e <= 0 or p <= 0:
+                return ""
+            favorable = (p - e) / e * 100 if side == "LONG" else (e - p) / e * 100
+            if kind == "sl":
+                favorable = -favorable
+            return f"{favorable:+.2f}%"
+        except (TypeError, ValueError):
+            return ""
+
     return {
         "base": base, "side": side, "direction": "🟢 LONG" if side == "LONG" else "🔴 SHORT",
         "style": style, "tf": tf, "entry": price(entry), "sl": price(payload.get("stop_loss")),
         "tp1": price(payload.get("tp1")), "tp2": price(payload.get("tp2")), "rr": rr,
+        "sl_pct": directional_pct(payload.get("stop_loss"), "sl"),
+        "tp1_pct": directional_pct(payload.get("tp1"), "tp"),
+        "tp2_pct": directional_pct(payload.get("tp2"), "tp"),
         "summary": summary[:420], "details": details[:700], "trend": trend[:220],
         "momentum": momentum_text, "symbol": base + "USDT",
     }
@@ -668,7 +693,8 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
     """Render one of the curated signal-post formats; missing analysis is never invented."""
     import random
     ctx = _signal_template_context(payload)
-    template_id = template_id if template_id in _SIGNAL_TEMPLATE_IDS else "classic"
+    # Result Recap is reserved for verified closed-trade events, never fresh signals.
+    template_id = template_id if template_id in _SIGNAL_ONLY_TEMPLATE_IDS else "classic"
     meta = next(row for row in SIGNAL_POST_TEMPLATES if row["id"] == template_id)
     b, d, tf = ctx["base"], ctx["direction"], ctx["tf"]
     lines_by_template = {
@@ -757,12 +783,79 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
             f'Upside/downside objectives: TP1 {ctx["tp1"]} · TP2 {ctx["tp2"]}',
             f'Risk/Reward: {ctx["rr"]}',
         ],
+        "hook_plan": [
+            f'\u0024{ctx["base"]} is lining up a {ctx["side"].lower()} on the {tf}: here is the plan',
+            f'{ctx["symbol"]} Perp · {ctx["style"].title()} · {tf}',
+            f'Why it stands out: {ctx["summary"]}',
+            f'Entry {ctx["entry"]} · SL {ctx["sl"]} ({ctx["sl_pct"] or "—"})',
+            f'TP1 {ctx["tp1"]} ({ctx["tp1_pct"] or "—"}) · TP2 {ctx["tp2"]} ({ctx["tp2_pct"] or "—"})',
+            f'Risk/Reward: {ctx["rr"]}',
+            'Would you take this setup or wait for confirmation?',
+        ],
+        "trade_card": [
+            f'🎯 \u0024{ctx["base"]} {ctx["side"]} · {ctx["style"].title()} · {tf}',
+            f'{ctx["symbol"]} Perp',
+            f'Entry  {ctx["entry"]}',
+            f'SL  {ctx["sl"]} ({ctx["sl_pct"] or "—"})',
+            f'TP1  {ctx["tp1"]} ({ctx["tp1_pct"] or "—"})',
+            f'TP2  {ctx["tp2"]} ({ctx["tp2_pct"] or "—"})',
+            f'⚖️ {ctx["rr"]}',
+        ],
+        "discussion": [
+            f'💬 \u0024{ctx["base"]}: Does this {ctx["side"].lower()} setup still make sense?',
+            f'{ctx["symbol"]} Perp · {ctx["style"].title()} · {tf}',
+            f'{ctx["summary"]}',
+            f'Entry {ctx["entry"]} · SL {ctx["sl"]} ({ctx["sl_pct"] or "—"})',
+            f'TP1 {ctx["tp1"]} ({ctx["tp1_pct"] or "—"}) · TP2 {ctx["tp2"]} ({ctx["tp2_pct"] or "—"})',
+            'Share your view below.',
+        ],
+        "how_read": [
+            f'🧠 How I read \u0024{ctx["base"]} on the {tf}',
+            f'{ctx["symbol"]} · {ctx["side"]} bias · {ctx["style"].title()}',
+            f'What the available analysis shows: {ctx["details"]}',
+            f'Entry zone {ctx["entry"]} · Invalidation {ctx["sl"]}',
+            f'Targets {ctx["tp1"]} → {ctx["tp2"]}',
+            'What would make you skip this setup?',
+        ],
+        "long_short_poll": [
+            f'🗳️ \u0024{ctx["base"]} right now: Long or Short?',
+            f'Current signal bias: {ctx["side"]} · {ctx["style"].title()} · {tf}',
+            f'Analysis: {ctx["summary"]}',
+            f'Plan: {ctx["side"]} at {ctx["entry"]} · SL {ctx["sl"]} · TP1 {ctx["tp1"]}',
+            'Vote in the comments: 🟢 Long, 🔴 Short, or sitting out?',
+        ],
+        "if_then": [
+            f'🔀 \u0024{ctx["base"]}: two checkpoints on the {tf}',
+            (f'✅ If the {tf} candle confirms LONG above the entry area {ctx["entry"]} → follow the signal plan.'
+             if ctx["side"] == "LONG" else
+             f'✅ If the {tf} candle confirms SHORT below the entry area {ctx["entry"]} → follow the signal plan.'),
+            f'❌ If price reaches the invalidation / SL at {ctx["sl"]} → setup invalid; respect the stop.',
+            f'Targets: TP1 {ctx["tp1"]} · TP2 {ctx["tp2"]}',
+            'Which scenario are you watching?',
+        ],
+        "risk_lesson": [
+            f'⚠️ One rule for every {ctx["symbol"]} {ctx["side"].lower()} setup',
+            'Define the stop-loss and risk before thinking about the target.',
+            f'Today’s plan: Entry {ctx["entry"]} · SL {ctx["sl"]} ({ctx["sl_pct"] or "—"})',
+            f'Target: TP1 {ctx["tp1"]} · Risk/Reward {ctx["rr"]}',
+            'Never risk more than your own trading plan allows.',
+        ],
+        "pretrade_checklist": [
+            f'📝 Pre-trade checklist · \u0024{ctx["base"]} {ctx["side"]}',
+            f'☑️ Strategy: {ctx["style"]}',
+            f'☑️ Wait for {tf} candle confirmation',
+            f'☑️ Entry level defined: {ctx["entry"]}',
+            f'☑️ Invalidation / stop defined: {ctx["sl"]}',
+            f'☑️ Target planned: TP1 {ctx["tp1"]} · TP2 {ctx["tp2"]}',
+            f'Risk/Reward: {ctx["rr"]}',
+        ],
     }
     lines = list(lines_by_template[template_id])
+    # Keep a coin-specific ticker hashtag on every format; add at most two relevant tags.
     tags = {
-        "none": [],
+        "none": [f"#{b}"],
         "light": [f"#{b}"],
-        "standard": [f"#{b}", "#CryptoTrading", f"#{ctx['style'].title().replace(' ', '')}"],
+        "standard": [f"#{b}", "#CryptoTrading"],
         "extended": [f"#{b}", "#CryptoTrading", f"#{ctx['style'].title().replace(' ', '')}"],
     }
     selected_hashtags = hashtag_mode if hashtag_mode in tags else meta["hashtags"]
@@ -777,6 +870,43 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
     else:
         lines.extend(tag_lines)
     return "\n".join(line for line in lines if line or (template_id == "classic" and tag_lines)).strip()
+
+
+def render_closed_trade_post(payload: Dict[str, Any], hashtag_mode: str = "template") -> str:
+    """Render a result recap only from a durable, verified closed-trade payload."""
+    symbol = str(payload.get("symbol") or "MARKET").upper().replace("/", "").replace(":USDT", "")
+    base = symbol[:-4] if symbol.endswith("USDT") else symbol
+    side = str(payload.get("side") or "").upper()
+    pnl = float(payload.get("realized_pnl") or 0)
+    entry = payload.get("entry", "—")
+    exit_price = payload.get("average_close_price") or payload.get("close_price") or "—"
+    reason = str(payload.get("close_reason") or payload.get("exit_reason") or payload.get("close_type") or "").lower()
+    milestones = payload.get("milestones") if isinstance(payload.get("milestones"), dict) else {}
+    tp1_hit = bool(payload.get("tp1_hit") or milestones.get("tp1"))
+    if tp1_hit or "tp1" in reason:
+        result = "TP1 hit"
+    elif pnl < 0 and ("sl" in reason or "stop" in reason):
+        result = "closed at SL"
+    elif pnl > 0:
+        result = "closed in profit"
+    elif pnl < 0:
+        result = "closed in loss"
+    else:
+        result = "closed at breakeven"
+    lines = [
+        f'{"✅" if pnl > 0 else "❌" if pnl < 0 else "➖"} \u0024{base} trade closed: {result}',
+        f'{side} · Entry {entry} → Average close {exit_price}',
+        f'Realized result: {pnl:+.2f} USDT',
+        'Result recorded from the closed position. Past results do not guarantee future performance.',
+    ]
+    mode = hashtag_mode if hashtag_mode in ("none", "light", "standard", "extended") else "light"
+    tags = [f"#{base}"]
+    if mode in ("standard", "extended"):
+        tags.append("#CryptoTrading")
+    if mode == "extended" and side in ("LONG", "SHORT"):
+        tags.append(f"#{side.title()}")
+    lines.extend(tags[:3])
+    return "\n".join(lines)
 
 
 def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, str]:
@@ -919,7 +1049,7 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                           "swing": "1h", "hybrid": "15m"}.get(style_name, "15m")).upper()
 
                 template_mode = str(settings.get("post_template_mode") or "default")
-                enabled_templates = [x for x in (settings.get("enabled_post_templates") or []) if x in _SIGNAL_TEMPLATE_IDS]
+                enabled_templates = [x for x in (settings.get("enabled_post_templates") or []) if x in _SIGNAL_ONLY_TEMPLATE_IDS]
                 if not enabled_templates:
                     enabled_templates = ["classic"]
                 if template_mode == "random":
@@ -937,10 +1067,9 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                 pnl = float(payload["realized_pnl"])
                 exit_price = payload.get("average_close_price") or payload.get("close_price") or "—"
                 result_label = "PROFIT" if pnl > 0 else "LOSS" if pnl < 0 else "BREAKEVEN"
-                text = (f"{symbol} · {side} TRADE CLOSED\n"
-                        f"{result_label} RESULT · {pnl:+.2f} USDT\n"
-                        f"Entry: {payload.get('entry', '—')} · Average Close Price: {exit_price}\n"
-                        f"Trade outcome recorded from the closed position. Manage risk; past results do not guarantee future performance.")
+                text = render_closed_trade_post(
+                    payload, hashtag_mode=str(settings.get("hashtag_mode") or "template")
+                )
             else:
                 pnl = float(payload.get("unrealized_pnl") or 0)
                 result_label = "IN PROFIT" if pnl > 0 else "IN LOSS" if pnl < 0 else "NEAR ENTRY"
