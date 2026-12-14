@@ -91,68 +91,93 @@ def _hit(side, price, target, is_stop=False):
     return price >= target if side == "LONG" else price <= target
 
 
-def record_scan(signals, prices):
-    """Register unique scan signals and update existing outcomes using scan prices."""
+def record_scan(signals, prices, scan_id=None):
+    """Register unique scan signals and update outcomes; scan_id makes UI fallback idempotent."""
     with _LOCK:
         state = _load()
         if not state.get("enabled"):
-            return
+            return {"enabled": False, "received": 0, "added": 0, "duplicates": 0, "rejected": 0}
+
+        scan_token = str(scan_id) if scan_id is not None else None
+        if scan_token and state.get("last_scan_id") == scan_token:
+            return state.get("last_scan_result") or {
+                "enabled": True, "received": 0, "added": 0, "duplicates": 0, "rejected": 0
+            }
+
         records = state.get("records") or []
         now = _now()
         now_iso = now.isoformat()
         price_map = prices if isinstance(prices, dict) else {}
+        signal_list = list(signals or [])
+        received = len(signal_list)
+        added = duplicates = rejected = 0
+        changed = False
 
-        for signal in (signals or []):
-            symbol = str(signal.get("symbol") or "").upper().replace("/", "").replace("-", "")
-            side = str(signal.get("side") or "").upper()
-            entry = _float(signal.get("entry"))
-            stop = _float(signal.get("stop_loss") or signal.get("sl"))
-            tp1 = _float(signal.get("tp1"))
-            tp2 = _float(signal.get("tp2"))
-            tp3 = _float(signal.get("tp3"))
+        for signal in signal_list:
+            if not isinstance(signal, dict):
+                rejected += 1
+                continue
+            symbol = str(signal.get("symbol") or signal.get("coin") or "").upper().replace("/", "").replace("-", "")
+            side = str(signal.get("side") or signal.get("direction") or "").upper()
+            entry = _float(signal.get("entry") or signal.get("entry_price"))
+            stop = _float(signal.get("stop_loss")) or _float(signal.get("sl"))
+            tp1 = _float(signal.get("tp1")) or _float(signal.get("take_profit_1"))
+            tp2 = _float(signal.get("tp2")) or _float(signal.get("take_profit_2"))
+            tp3 = _float(signal.get("tp3")) or _float(signal.get("take_profit_3"))
             if not symbol or side not in ("LONG", "SHORT") or not entry or not stop or not tp1:
+                rejected += 1
                 continue
-            candidate = {
-                "symbol": symbol, "side": side,
-                "style": str((signal.get("styles") or [signal.get("style") or "day"])[0]).lower(),
-            }
+            styles = signal.get("styles")
+            if isinstance(styles, (list, tuple)) and styles:
+                style = styles[0]
+            else:
+                style = signal.get("style") or signal.get("trade_style") or "day"
+            candidate = {"symbol": symbol, "side": side, "style": str(style).lower()}
             if any(_same_setup(row, candidate, now) for row in reversed(records)):
+                duplicates += 1
                 continue
+            try:
+                score = int(float(signal.get("score") or 0))
+            except (TypeError, ValueError):
+                score = 0
             records.append({
                 "id": uuid.uuid4().hex,
                 "symbol": symbol, "side": side, "style": candidate["style"],
-                "score": int(signal.get("score") or 0),
+                "score": score,
                 "entry": entry, "sl": stop, "tp1": tp1, "tp2": tp2, "tp3": tp3,
                 "created_at": now_iso, "updated_at": now_iso,
                 "milestones": {"tp1": False, "tp2": False, "tp3": False, "sl": False},
                 "final_status": "RUNNING",
             })
+            added += 1
+            changed = True
 
         for row in records:
             if row.get("final_status") != "RUNNING":
                 continue
             price = _float(price_map.get(row.get("symbol")))
-            if price is None:
-                continue
-            milestones = row.setdefault("milestones", {})
-            side = row.get("side")
-            for key in ("tp1", "tp2", "tp3"):
-                target = _float(row.get(key))
-                if target and not milestones.get(key) and _hit(side, price, target):
-                    milestones[key] = True
+            if price is not None:
+                milestones = row.setdefault("milestones", {})
+                side = row.get("side")
+                row_changed = False
+                for key in ("tp1", "tp2", "tp3"):
+                    target = _float(row.get(key))
+                    if target and not milestones.get(key) and _hit(side, price, target):
+                        milestones[key] = True
+                        row_changed = True
+                stop = _float(row.get("sl"))
+                if stop and not milestones.get("sl") and _hit(side, price, stop, is_stop=True):
+                    milestones["sl"] = True
+                    row["final_status"] = "SL_HIT"
+                    row_changed = True
+                elif milestones.get("tp3") or milestones.get("tp2"):
+                    if row.get("final_status") != "FULL_PROFIT":
+                        row["final_status"] = "FULL_PROFIT"
+                        row_changed = True
+                if row_changed:
                     row["updated_at"] = now_iso
-            stop = _float(row.get("sl"))
-            if stop and not milestones.get("sl") and _hit(side, price, stop, is_stop=True):
-                milestones["sl"] = True
-                row["updated_at"] = now_iso
-                row["final_status"] = "SL_HIT"
-            elif milestones.get("tp3") or milestones.get("tp2"):
-                row["final_status"] = "FULL_PROFIT"
-                row["updated_at"] = now_iso
-            # TP1 remains a milestone, not a terminal outcome; the signal stays
-            # under observation until TP2/TP3, SL, or expiry.
+                    changed = True
 
-        # Bound retention and expire stale open signals without fabricating a win/loss.
         expiry = {"scalp": 24, "day": 72, "hybrid": 72, "swing": 168}
         for row in records:
             if row.get("final_status") == "RUNNING":
@@ -161,8 +186,20 @@ def record_scan(signals, prices):
                 if created and now - created > timedelta(hours=hours):
                     row["final_status"] = "EXPIRED"
                     row["updated_at"] = now_iso
-        _save(state)
+                    changed = True
 
+        result = {
+            "enabled": True, "received": received, "added": added,
+            "duplicates": duplicates, "rejected": rejected,
+        }
+        if scan_token:
+            state["last_scan_id"] = scan_token
+            state["last_scan_at"] = now_iso
+            state["last_scan_result"] = result
+            changed = True
+        if changed:
+            _save(state)
+        return result
 
 def summary(period="today"):
     with _LOCK:
@@ -198,4 +235,6 @@ def summary(period="today"):
             "full_rate": round(full * 100 / total, 1) if total else 0,
             "sl_rate": round(sl * 100 / total, 1) if total else 0,
             "recent": list(reversed(rows[-30:])),
+            "last_scan": state.get("last_scan_result"),
+            "last_scan_at": state.get("last_scan_at"),
         }
