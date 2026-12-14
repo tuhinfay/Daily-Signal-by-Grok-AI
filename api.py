@@ -226,7 +226,7 @@ async def require_dashboard_password(request, call_next):
         return await call_next(request)
     if _valid_session(request.cookies.get(_SESSION_COOKIE, "")):
         return await call_next(request)
-    if request.url.path == "/broadcast" or request.url.path.startswith("/api/broadcast/"):
+    if request.url.path in ("/broadcast", "/api/broadcast/data"):
         token = request.query_params.get("token") or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
         if broadcast_manager.token_valid(token):
             return await call_next(request)
