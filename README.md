@@ -1475,3 +1475,13 @@ The Auto Trade panel is arranged into seven groups: Bot & Strategy, Signal Filte
 | Opposite-side hedge | OFF | Requires intentional Hedge Mode configuration |
 
 Saved user settings are preserved when the app restarts; new defaults fill only missing settings. Every setting remains manually editable. Limit orders can remain pending if price never reaches the requested price; this version does not automatically convert an unfilled limit order into a market order. Test entry behavior and protection on Demo before enabling Live execution.
+
+## Live Broadcast Studio and expanded Signal Analytics
+
+- Account → Live Broadcast Studio is separate from the trading panels. Broadcast is OFF by default and exposes read-only Signals, Running Trades and Closed Trades data only while enabled.
+- Generate/rotate the read-only broadcast token in the Account panel. Treat the token like a password: anyone holding it can view the broadcast feed. Turning Broadcast OFF immediately blocks token access; rotating the token invalidates the previous token.
+- Open the Broadcast Screen from the Account panel. In OBS, add a Browser Source and use the generated /broadcast?token=... URL. OBS/video encoding should run on a separate PC where possible; the trading VPS only serves the small JSON feed. The broadcast screen refreshes data every 2 seconds and supports Signals/Running/Closed/All views, grid/focus layout and optional rotation.
+- The broadcast page uses a Binance Futures-inspired dark trading layout with Daily Signal branding. It is not an official Binance interface and does not send or manage exchange orders.
+- Account Management is collapsed by default; expand it to access the USDT amount input, Add Funds, Remove Funds and Clear All Trade & Account Data.
+- Signal Analytics includes unique-coin counts, filters for period/strategy/direction/outcome/symbol/entry timeframe/score/drawdown, per-$ notional TP1/TP2/TP3 outcome scenarios, signal gaps, average target/SL hit times and a no-SL shadow follow-through view.
+- Analytics ROI assumes one full notional amount per signal and a single selected target exit. It is a hypothetical price-move calculation, not exchange PnL: leverage, fees, funding, spread and slippage are excluded. No-SL statistics use observed scan snapshots, can miss intrainterval extremes and are not a tick-level backtest. New milestone timestamps are captured from this update onward; older records may have incomplete timing data.
