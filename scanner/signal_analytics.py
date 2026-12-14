@@ -179,8 +179,11 @@ def record_scan(signals, prices, scan_id=None):
                     if not milestones.get("tp1"):
                         row["final_status"] = "SL_HIT"
                     row_changed = True
-                elif milestones.get("tp3") or milestones.get("tp2"):
-                    if row.get("final_status") != "FULL_PROFIT":
+                elif (milestones.get("tp3") or milestones.get("tp2")):
+                    stop_at = (row.get("milestone_times") or {}).get("sl")
+                    target_times = [((row.get("milestone_times") or {}).get(k)) for k in ("tp2", "tp3")]
+                    target_times = [x for x in target_times if x]
+                    if target_times and (not stop_at or min(target_times) <= stop_at) and row.get("final_status") != "FULL_PROFIT":
                         row["final_status"] = "FULL_PROFIT"
                         row_changed = True
                 entry = _float(row.get("entry"))
@@ -199,11 +202,13 @@ def record_scan(signals, prices, scan_id=None):
 
         expiry = {"scalp": 24, "day": 72, "hybrid": 72, "swing": 168}
         for row in records:
-            if row.get("final_status") == "RUNNING":
+            if not row.get("tracking_complete"):
                 created = _parse(row.get("created_at"))
                 hours = expiry.get(row.get("style"), 72)
                 if created and now - created > timedelta(hours=hours):
-                    row["final_status"] = "EXPIRED"
+                    row["tracking_complete"] = True
+                    if row.get("final_status") == "RUNNING":
+                        row["final_status"] = "EXPIRED"
                     row["updated_at"] = now_iso
                     changed = True
 
@@ -303,7 +308,7 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             roi[target_key]={"signals":count,"wins":target_wins,"pnl_usdt":round(pnl,6),
                 "roi_pct":round(pnl/(amount*count)*100,4) if count else 0,"notional_usdt":round(amount*count,4)}
         # No-SL shadow path continues observing price after SL; snapshots may miss intrainterval extremes.
-        no_sl=[r for r in rows if not (r.get("milestones") or {}).get("sl")]
+        no_sl=list(rows)
         no_sl_mfe=[float(r.get("max_favorable_pct") or 0) for r in no_sl]
         no_sl_dd=[float(r.get("max_adverse_pct") or 0) for r in no_sl]
         no_sl_tp1=sum(bool((r.get("milestones") or {}).get("tp1")) for r in rows)
