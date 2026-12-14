@@ -26,6 +26,7 @@ from scanner import signal_analytics
 from scanner import exchange_manager
 from scanner import execution_manager
 from scanner import social_publishing
+from scanner import broadcast as broadcast_manager
 exchange_manager.load_local_env()  # Load local credentials before APP_USERNAME / APP_PASSWORD are read.
 import config
 
@@ -225,6 +226,10 @@ async def require_dashboard_password(request, call_next):
         return await call_next(request)
     if _valid_session(request.cookies.get(_SESSION_COOKIE, "")):
         return await call_next(request)
+    if request.url.path == "/broadcast" or request.url.path.startswith("/api/broadcast/"):
+        token = request.query_params.get("token") or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        if broadcast_manager.token_valid(token):
+            return await call_next(request)
     from fastapi.responses import HTMLResponse, JSONResponse
     if request.url.path == "/":
         return HTMLResponse(LOGIN_PAGE, headers={"Cache-Control":"no-store"})
@@ -4835,14 +4840,17 @@ def api_v5_forward_validation(start: Optional[str] = None):
 def api_signal_analytics(
     period: str = Query("today"), style: str = Query("all"),
     side: str = Query("all"), outcome: str = Query("all"),
-    drawdown: str = Query("all"),
+    drawdown: str = Query("all"), symbol: str = Query("all"),
+    timeframe: str = Query("all"), min_score: Optional[int] = Query(None),
+    max_score: Optional[int] = Query(None), amount: float = Query(1.0, ge=0.01, le=1000000),
 ):
     allowed = {
-        "period": ("today", "yesterday", "7d", "30d", "all"),
+        "period": ("today", "yesterday", "7d", "30d", "90d", "all"),
         "style": ("all", "scalp", "day", "swing"),
         "side": ("all", "LONG", "SHORT"),
         "outcome": ("all", "win", "loss", "running", "expired"),
         "drawdown": ("all", "zero", "0-0.5", "0.5-1", "1-2", "2-5", "5+"),
+        "timeframe": ("all", "5m", "15m", "1h", "4h", "1d"),
     }
     return signal_analytics.summary(
         period if period in allowed["period"] else "today",
@@ -4850,6 +4858,8 @@ def api_signal_analytics(
         side if side in allowed["side"] else "all",
         outcome if outcome in allowed["outcome"] else "all",
         drawdown if drawdown in allowed["drawdown"] else "all",
+        symbol=symbol, timeframe=timeframe if timeframe in allowed["timeframe"] else "all",
+        min_score=min_score, max_score=max_score, amount=amount,
     )
 
 
@@ -4861,6 +4871,56 @@ def update_signal_analytics_settings(body: Dict[str, Any]):
 @app.delete("/api/signal-analytics")
 def clear_signal_analytics():
     return signal_analytics.clear()
+
+
+@app.get("/api/broadcast/settings")
+def api_broadcast_settings():
+    return broadcast_manager.get_settings()
+
+
+@app.post("/api/broadcast/settings")
+def update_broadcast_settings(body: Dict[str, Any]):
+    return broadcast_manager.set_enabled(bool(body.get("enabled", False)))
+
+
+@app.post("/api/broadcast/token")
+def create_broadcast_token():
+    return broadcast_manager.rotate_token()
+
+
+@app.get("/broadcast")
+def broadcast_screen():
+    return FileResponse(os.path.join(os.path.dirname(__file__), "broadcast.html"),
+                        media_type="text/html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/broadcast/data")
+def api_broadcast_data():
+    settings = broadcast_manager.get_settings()
+    if not settings.get("enabled"):
+        return JSONResponse({"ok": False, "error": "Broadcast is disabled"}, status_code=403)
+    prices = _cache.get("prices") or {}
+    def public_trade(t):
+        item = dict(t or {})
+        symbol = str(item.get("symbol") or "").upper().replace("/", "").split(":")[0]
+        return {
+            "symbol": symbol, "side": item.get("side"), "strategy": item.get("strategy") or item.get("style"),
+            "entry": item.get("entry_price") or item.get("entry"), "current_price": prices.get(symbol) or item.get("current_price") or item.get("mark_price"),
+            "mark_price": item.get("mark_price"), "leverage": item.get("leverage") or item.get("effective_leverage"),
+            "position_value": item.get("position_value") or item.get("notional"), "margin": item.get("margin"),
+            "unrealized_pnl": item.get("unrealized_pnl") or item.get("pnl"), "realized_pnl": item.get("realized_pnl"),
+            "pnl_pct": item.get("pnl_pct") or item.get("roe_pct"), "stop_loss": item.get("stop_loss") or item.get("sl"),
+            "tp1": item.get("tp1"), "tp2": item.get("tp2"), "duration": item.get("duration"),
+            "status": item.get("status"), "closed_at": item.get("closed_at"),
+        }
+    opened = [public_trade(t) for t in _trades.values() if t.get("status") == "OPEN"]
+    closed = [public_trade(t) for t in _trades.values() if t.get("status") == "CLOSED"]
+    signals = []
+    for item in (_cache.get("signals") or []):
+        signals.append({"symbol": item.get("symbol"), "side": item.get("side"), "strategy": item.get("trade_style") or item.get("style"),
+            "entry": item.get("entry"), "current_price": prices.get(str(item.get("symbol") or "").upper()) or item.get("market_price"),
+            "stop_loss": item.get("stop_loss"), "tp1": item.get("tp1"), "tp2": item.get("tp2")})
+    return {"signals": signals, "open": opened, "closed": closed, "updated_at": datetime.now(timezone.utc).isoformat()}
 
 
 @app.get("/api/account")
@@ -6093,7 +6153,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 .modal .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .modal .btns{display:flex;gap:8px;margin-top:12px}
 .modal .btns .btn{flex:1;padding:12px}
- .hint{font-size:11px;color:var(--mut);margin-top:4px}.fund-tools{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.fund-tools label{display:block;color:var(--mut);font-size:11px;margin-bottom:6px}.fund-tools input{width:100%;padding:11px;border-radius:9px;background:#080e1a;border:1px solid var(--line);color:var(--text);font-size:14px}.fund-tools .actions{margin-top:8px}.share-bg{display:none;position:fixed;inset:0;background:#000b;z-index:120;align-items:center;justify-content:center;padding:14px}.share-modal{width:min(100%,480px);max-height:94vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}.share-modal h3{font-size:15px;margin-bottom:10px}.share-preview{background:#070b14;border-radius:12px;padding:8px;text-align:center}.share-preview canvas{display:block;width:100%;height:auto;border-radius:8px}.share-modal .actions{display:flex;gap:7px;margin-top:10px}.share-modal .btn{flex:1}.history-trade{padding:12px 0;border-bottom:1px solid var(--line)}.history-trade:last-child{border-bottom:0}.history-trade .vals{margin-top:8px;column-gap:10px;row-gap:8px}.history-trade .vals .trade-time{min-width:0}.history-trade .vals .trade-time strong{font-size:12px;letter-spacing:0}.history-trade .vals>div:last-child{min-width:0;padding:0;border:0;border-radius:0;background:transparent}.history-trade .vals>div:last-child strong{color:var(--text)}.order-preview{margin-top:10px;padding:13px 14px;background:linear-gradient(135deg,#101d31,#0b1424 70%);border:1px solid #263b58;border-radius:11px;color:#eaf2ff;font-size:11px;font-weight:800;line-height:1.65;letter-spacing:.025em;overflow-wrap:anywhere;box-shadow:inset 0 1px rgba(255,255,255,.035)}.liq-preview{margin-top:7px;padding:10px 12px;border:1px solid rgba(34,211,238,.18);border-radius:10px;background:linear-gradient(135deg,rgba(10,30,46,.85),rgba(8,14,26,.95));font-size:10px;line-height:1.5;color:#9db7cb}.scale-preview{margin-top:8px;border:1px solid var(--line);border-radius:9px;overflow:hidden}.scale-row{display:grid;grid-template-columns:30px repeat(4,minmax(0,1fr));gap:4px;padding:8px 6px;border-bottom:1px solid var(--line);font-size:9px;overflow-wrap:anywhere}.scale-row:last-child{border:0}.scale-head{color:var(--cyan);font-weight:800;background:#101827}
+ .account-tools{margin-top:10px;border-top:1px solid var(--line);padding-top:9px}.account-tools summary,.broadcast-summary,.analytics-advanced summary,.analytics-advanced-results summary{cursor:pointer;font-size:11px;font-weight:800;color:var(--text);padding:8px 2px}.account-tools .fund-tools{margin-top:6px}.broadcast-account-panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}.broadcast-summary{display:flex;align-items:center;gap:9px;list-style:none}.broadcast-summary b{flex:1}.broadcast-controls{padding:8px 0}.broadcast-controls input:not([type=checkbox]){width:100%;margin:8px 0;padding:9px;background:#080e1a;border:1px solid var(--line);color:var(--text);border-radius:7px}.broadcast-switch{display:flex;align-items:center;gap:8px;font-weight:800;font-size:12px}.analytics-filter-primary,.analytics-filter-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:8px}.analytics-filter-primary select,.analytics-filter-primary input,.analytics-filter-grid select,.analytics-filter-grid input{min-width:0;width:100%;padding:8px;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:7px;font-size:11px}.analytics-advanced,.analytics-advanced-results{border:1px solid var(--line);border-radius:8px;padding:7px;margin:8px 0}.analytics-advanced-results{margin-top:10px}.analytics-roi-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:7px 0}.analytics-roi-grid .metric small{display:block;color:var(--mut);font-size:10px;margin-top:4px}.analytics-subhead{font-size:11px;font-weight:800;color:var(--yellow);margin:12px 0 6px}@media(max-width:520px){.analytics-filter-primary,.analytics-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.analytics-roi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}.hint{font-size:11px;color:var(--mut);margin-top:4px}.fund-tools{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.fund-tools label{display:block;color:var(--mut);font-size:11px;margin-bottom:6px}.fund-tools input{width:100%;padding:11px;border-radius:9px;background:#080e1a;border:1px solid var(--line);color:var(--text);font-size:14px}.fund-tools .actions{margin-top:8px}.share-bg{display:none;position:fixed;inset:0;background:#000b;z-index:120;align-items:center;justify-content:center;padding:14px}.share-modal{width:min(100%,480px);max-height:94vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}.share-modal h3{font-size:15px;margin-bottom:10px}.share-preview{background:#070b14;border-radius:12px;padding:8px;text-align:center}.share-preview canvas{display:block;width:100%;height:auto;border-radius:8px}.share-modal .actions{display:flex;gap:7px;margin-top:10px}.share-modal .btn{flex:1}.history-trade{padding:12px 0;border-bottom:1px solid var(--line)}.history-trade:last-child{border-bottom:0}.history-trade .vals{margin-top:8px;column-gap:10px;row-gap:8px}.history-trade .vals .trade-time{min-width:0}.history-trade .vals .trade-time strong{font-size:12px;letter-spacing:0}.history-trade .vals>div:last-child{min-width:0;padding:0;border:0;border-radius:0;background:transparent}.history-trade .vals>div:last-child strong{color:var(--text)}.order-preview{margin-top:10px;padding:13px 14px;background:linear-gradient(135deg,#101d31,#0b1424 70%);border:1px solid #263b58;border-radius:11px;color:#eaf2ff;font-size:11px;font-weight:800;line-height:1.65;letter-spacing:.025em;overflow-wrap:anywhere;box-shadow:inset 0 1px rgba(255,255,255,.035)}.liq-preview{margin-top:7px;padding:10px 12px;border:1px solid rgba(34,211,238,.18);border-radius:10px;background:linear-gradient(135deg,rgba(10,30,46,.85),rgba(8,14,26,.95));font-size:10px;line-height:1.5;color:#9db7cb}.scale-preview{margin-top:8px;border:1px solid var(--line);border-radius:9px;overflow:hidden}.scale-row{display:grid;grid-template-columns:30px repeat(4,minmax(0,1fr));gap:4px;padding:8px 6px;border-bottom:1px solid var(--line);font-size:9px;overflow-wrap:anywhere}.scale-row:last-child{border:0}.scale-head{color:var(--cyan);font-weight:800;background:#101827}
 .sec{padding:10px 12px 4px;font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em;font-weight:700}
 .mv-head{display:flex;align-items:center;justify-content:flex-end;gap:8px;width:100%;box-sizing:border-box;margin:0 0 8px}.mv-controls{display:flex;align-items:center;gap:6px;margin-left:auto;flex:0 0 auto}.mv-advanced-all{height:34px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--muted);font-size:12px;font-weight:700;cursor:pointer}.mv-advanced-all[aria-pressed="true"]{color:var(--cyan);border-color:var(--cyan);background:rgba(34,211,238,.08)}.mv-advanced-all[aria-pressed="true"]{color:var(--cyan);border-color:var(--cyan);background:rgba(34,211,238,.08)}.mv-advanced-toggle{width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--muted);cursor:pointer;flex:0 0 auto}.mv-advanced-toggle[aria-pressed="true"]{color:var(--cyan);border-color:var(--cyan);background:rgba(34,211,238,.08)}
 .mv{display:flex;gap:8px;overflow-x:auto;padding:0 12px 10px}
@@ -6289,12 +6349,25 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <summary style="cursor:pointer;font-weight:700">Starting Balance · Account History</summary>
       <div style="padding:12px 0"><em>Starting Balance</em><strong id="aStart">—</strong></div>
     </details>
-    <div class="actions"><button class="btn bad" onclick="clearAllAccountData()">Clear All Trade & Account Data</button></div>
-    <div class="fund-tools">
-      <input id="fundAmount" type="number" min="0.01" step="any" placeholder="Enter USDT amount">
-      <div class="actions"><button class="btn good" onclick="adjustFunds('add')">＋ Add Funds</button><button class="btn bad" onclick="adjustFunds('remove')">− Remove Funds</button></div>
-    </div>
+    <details class="account-tools">
+      <summary>Account Management · Expand</summary>
+      <div class="fund-tools">
+        <input id="fundAmount" type="number" min="0.01" step="any" placeholder="Enter USDT amount">
+        <div class="actions"><button class="btn good" onclick="adjustFunds('add')">＋ Add Funds</button><button class="btn bad" onclick="adjustFunds('remove')">− Remove Funds</button></div>
+        <button class="btn bad" style="margin-top:9px" onclick="clearAllAccountData()">Clear All Trade & Account Data</button>
+      </div>
+    </details>
   </div>
+  <details class="card broadcast-account-panel" id="broadcastPanel" style="margin:10px">
+    <summary class="broadcast-summary"><span>▣</span><b>Live Broadcast Studio</b><span id="broadcastState" class="tag">OFF</span><span class="muted">⌄</span></summary>
+    <div class="broadcast-controls">
+      <label class="broadcast-switch"><input type="checkbox" id="broadcastEnabled" onchange="setBroadcastEnabled(this.checked)"> Enable Live Broadcast</label>
+      <div class="hint">Default OFF. Read-only feed for Signals, Running Trades and Closed Trades. Video encoding stays on your OBS device, not the trading VPS.</div>
+      <div class="actions"><button class="btn" onclick="openBroadcastStudio()">Open Broadcast Screen</button><button class="btn dim" onclick="createBroadcastToken()">Generate / Rotate API Token</button></div>
+      <div id="broadcastTokenWrap" style="display:none"><input id="broadcastTokenValue" readonly><button class="btn dim" onclick="copyBroadcastToken()">Copy Token</button></div>
+      <div class="hint" id="broadcastHelp">Create a token, enable broadcast, then use the generated URL in OBS Browser Source or another logged-in browser.</div>
+    </div>
+  </details>
   <details class="card" id="signalAnalyticsPanel" style="margin:10px" ontoggle="if(this.open)loadSignalAnalytics()">
     <summary style="cursor:pointer;display:flex;align-items:center;gap:9px;font-weight:800;list-style:none">
       <span style="font-size:18px;color:var(--cyan)">▥</span>
@@ -6303,17 +6376,26 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <span style="color:var(--mut)">⌄</span>
     </summary>
     <div style="padding-top:12px">
-      <div class="actions" style="margin:0 0 8px">
-        <select id="signalAnalyticsPeriod" onchange="loadSignalAnalytics()" aria-label="Period"><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="7d">7 Days</option><option value="30d">30 Days</option><option value="all">All Time</option></select>
+      <div class="analytics-filter-primary">
+        <select id="signalAnalyticsPeriod" onchange="loadSignalAnalytics()" aria-label="Period"><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="7d">7 Days</option><option value="30d">30 Days</option><option value="90d">90 Days</option><option value="all">All Time</option></select>
         <select id="signalAnalyticsStyle" onchange="loadSignalAnalytics()" aria-label="Strategy"><option value="all">All Strategies</option><option value="scalp">Scalping</option><option value="day">Day</option><option value="swing">Swing</option></select>
-        <select id="signalAnalyticsSide" onchange="loadSignalAnalytics()" aria-label="Direction"><option value="all">LONG + SHORT</option><option value="LONG">LONG</option><option value="SHORT">SHORT</option></select>
-        <select id="signalAnalyticsOutcome" onchange="loadSignalAnalytics()" aria-label="Result"><option value="all">All Results</option><option value="win">Win</option><option value="loss">Loss</option><option value="running">Running</option><option value="expired">Expired</option></select>
-        <select id="signalAnalyticsDrawdown" onchange="loadSignalAnalytics()" aria-label="Drawdown"><option value="all">All Drawdowns</option><option value="zero">0%</option><option value="0-0.5">0–0.5%</option><option value="0.5-1">0.5–1%</option><option value="1-2">1–2%</option><option value="2-5">2–5%</option><option value="5+">5%+</option></select>
+        <input id="signalAnalyticsAmount" type="number" min="0.01" step="any" value="1" aria-label="Notional per signal" title="USDT notional per signal" onchange="loadSignalAnalytics()">
       </div>
+      <details class="analytics-advanced"><summary>Advanced Filters · Direction, outcome, coin, timeframe, score & drawdown</summary>
+        <div class="analytics-filter-grid">
+          <select id="signalAnalyticsSide" onchange="loadSignalAnalytics()"><option value="all">LONG + SHORT</option><option value="LONG">LONG</option><option value="SHORT">SHORT</option></select>
+          <select id="signalAnalyticsOutcome" onchange="loadSignalAnalytics()"><option value="all">All Results</option><option value="win">Win</option><option value="loss">Loss</option><option value="running">Running</option><option value="expired">Expired</option></select>
+          <select id="signalAnalyticsTimeframe" onchange="loadSignalAnalytics()"><option value="all">All Entry TF</option><option value="5m">5M</option><option value="15m">15M</option><option value="1h">1H</option><option value="4h">4H</option><option value="1d">1D</option></select>
+          <select id="signalAnalyticsDrawdown" onchange="loadSignalAnalytics()"><option value="all">All Drawdowns</option><option value="zero">0%</option><option value="0-0.5">0–0.5%</option><option value="0.5-1">0.5–1%</option><option value="1-2">1–2%</option><option value="2-5">2–5%</option><option value="5+">5%+</option></select>
+          <input id="signalAnalyticsSymbol" placeholder="Coin / symbol (e.g. BTC)" onchange="loadSignalAnalytics()">
+          <input id="signalAnalyticsMinScore" type="number" min="0" max="100" placeholder="Min score" onchange="loadSignalAnalytics()">
+          <input id="signalAnalyticsMaxScore" type="number" min="0" max="100" placeholder="Max score" onchange="loadSignalAnalytics()">
+        </div>
+      </details>
       <div class="stats" id="signalAnalyticsStats"></div>
       <div class="note" id="signalAnalyticsNote">Signals are tracked independently. Repeated same-coin/same-direction/same-style scan refreshes within 90 minutes are deduplicated.</div>
       <div id="signalAnalyticsDiag" style="font-size:11px;color:var(--mut);margin:6px 0 10px">Waiting for scan diagnostics...</div>
-      <div id="signalAnalyticsRecent"></div>
+      <details class="analytics-advanced-results"><summary>Advanced Statistics · ROI, no-SL analysis & signal timing</summary><div id="signalAnalyticsAdvancedStats"></div></details><div id="signalAnalyticsRecent"></div>
       <div class="actions">
         <button class="btn dim" id="signalAnalyticsToggle" onclick="toggleSignalAnalytics()">Disable Tracking</button>
         <button class="btn bad" onclick="clearSignalAnalytics()">Clear Analytics Data</button>
@@ -7744,19 +7826,24 @@ async function clearAllAccountData(){
 let signalAnalyticsEnabled=true;
 function analyticsEsc(v){return String(v??'').replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 async function loadSignalAnalytics(){
- const ids=['Period','Style','Side','Outcome','Drawdown'],keys=['period','style','side','outcome','drawdown'],params=new URLSearchParams();
- ids.forEach((id,i)=>{const el=document.getElementById('signalAnalytics'+id);params.set(keys[i],el?el.value:'all');});
+ const keys=['period','style','side','outcome','drawdown','symbol','timeframe','min_score','max_score','amount'];
+ const ids=['Period','Style','Side','Outcome','Drawdown','Symbol','Timeframe','MinScore','MaxScore','Amount'],params=new URLSearchParams();
+ ids.forEach((id,i)=>{const el=document.getElementById('signalAnalytics'+id);if(el&&String(el.value).trim()!=='')params.set(keys[i],el.value);});
  try{
-  const d=await(await fetch('/api/signal-analytics?'+params.toString())).json();
-  signalAnalyticsEnabled=!!d.enabled;
+  const response=await fetch('/api/signal-analytics?'+params.toString());if(!response.ok)throw new Error('Analytics request failed');
+  const d=await response.json();signalAnalyticsEnabled=!!d.enabled;
   const status=document.getElementById('signalAnalyticsStatus'),toggle=document.getElementById('signalAnalyticsToggle');
   if(status){status.textContent=d.enabled?'TRACKING ON':'TRACKING OFF';status.className='tag '+(d.enabled?'up':'dn');}
   if(toggle)toggle.textContent=d.enabled?'Disable Tracking':'Enable Tracking';
-  const cells=[['Total Signals',d.total],['Win',d.wins],['Loss',d.losses],['Win Ratio',String(d.win_ratio||0)+'%'],['TP1 Hit',d.tp1_hit],['TP2 Hit',d.tp2_hit],['TP3 Hit',d.tp3_hit],['Full Profit',d.full_profit],['Running',d.running],['Expired',d.expired],['0% Drawdown',d.zero_drawdown],['Avg / Max DD',String(d.avg_drawdown||0)+'% / '+String(d.max_drawdown||0)+'%']];
+  const money=v=>(Number(v||0)>=0?'+':'')+Number(v||0).toFixed(4)+' USDT';
+  const cells=[['Total Signals',d.total],['Unique Coins',d.unique_coins],['Win',d.wins],['Loss',d.losses],['Win Ratio',String(d.win_ratio||0)+'%'],['TP1 Hit',d.tp1_hit],['TP2 Hit',d.tp2_hit],['TP3 Hit',d.tp3_hit],['SL Hit',d.sl_hit],['Full Profit',d.full_profit],['Running',d.running],['Avg / Max DD',String(d.avg_drawdown||0)+'% / '+String(d.max_drawdown||0)+'%']];
   const root=document.getElementById('signalAnalyticsStats');
   if(root)root.innerHTML=cells.map(([label,value])=>'<div class="metric"><label>'+label+'</label><b>'+analyticsEsc(value??0)+'</b></div>').join('');
+  const roi=d.roi_per_target||{},gap=d.signal_gap||{},times=d.hit_time_minutes||{},ns=d.no_sl||{};
+  const adv=document.getElementById('signalAnalyticsAdvancedStats');
+  if(adv)adv.innerHTML='<div class="analytics-subhead">Hypothetical PNL · '+analyticsEsc(d.filters.amount)+' USDT notional per signal</div><div class="analytics-roi-grid">'+['tp1','tp2','tp3'].map(k=>'<div class="metric"><label>'+k.toUpperCase()+' Exit · '+(roi[k]?.signals||0)+' resolved</label><b class="'+(Number(roi[k]?.pnl_usdt||0)>=0?'up':'dn')+'">'+money(roi[k]?.pnl_usdt)+'</b><small>ROI '+Number(roi[k]?.roi_pct||0).toFixed(3)+'%</small></div>').join('')+'</div><div class="analytics-subhead">Signal Frequency & Target Timing</div><div class="analytics-roi-grid"><div class="metric"><label>Average Signal Gap</label><b>'+(gap.average_minutes??'—')+' min</b></div><div class="metric"><label>Min / Max Gap</label><b>'+(gap.minimum_minutes??'—')+' / '+(gap.maximum_minutes??'—')+' min</b></div><div class="metric"><label>Avg Time to TP1</label><b>'+(times.tp1??'—')+' min</b></div><div class="metric"><label>Avg Time to TP2 / TP3</label><b>'+(times.tp2??'—')+' / '+(times.tp3??'—')+' min</b></div><div class="metric"><label>Avg Time to SL</label><b>'+(times.sl??'—')+' min</b></div><div class="metric"><label>Scan intervals measured</label><b>'+(gap.interval_count||0)+'</b></div></div><div class="analytics-subhead">No-SL Shadow Analysis · observed follow-through</div><div class="analytics-roi-grid"><div class="metric"><label>TP1 Wins / Rate</label><b>'+ns.tp1_wins+' / '+ns.win_rate+'%</b></div><div class="metric"><label>TP2 / TP3 Hits</label><b>'+ns.tp2_hits+' / '+ns.tp3_hits+'</b></div><div class="metric"><label>Avg / Max Drawdown</label><b>'+ns.average_drawdown+'% / '+ns.maximum_drawdown+'%</b></div><div class="metric"><label>Avg / Max Favorable Move</label><b>'+ns.average_favorable_move+'% / '+ns.maximum_favorable_move+'%</b></div></div><div class="hint">No-SL figures are a shadow simulation from recorded scan snapshots, not tick-by-tick backtesting. ROI scenarios assume one full $ amount per signal and a single target exit; fees, funding, slippage and leverage are excluded.</div>';
   const note=document.getElementById('signalAnalyticsNote');
-  if(note)note.textContent='Win = TP1 reached. Loss = SL reached before TP1. Win Ratio = Win ÷ (Win + Loss); Running and Expired are excluded. TP milestone counts can overlap.';
+  if(note)note.textContent='Win = TP1 observed before SL. Loss = SL observed before TP1. TP milestone totals can overlap; running/expired are not included in resolved win ratio.';
   const diag=document.getElementById('signalAnalyticsDiag'),last=d.last_scan;
   if(diag)diag.textContent=last?('Last scan: '+Number(last.received||0)+' received · '+Number(last.added||0)+' recorded · '+Number(last.duplicates||0)+' duplicate · '+Number(last.rejected||0)+' invalid'):'Waiting for a completed scan';
   const recent=document.getElementById('signalAnalyticsRecent');
@@ -7772,10 +7859,25 @@ async function clearSignalAnalytics(){
  try{const r=await fetch('/api/signal-analytics',{method:'DELETE'});if(!r.ok)throw new Error('Clear failed');await loadSignalAnalytics();toast('Signal Analytics history cleared');}
  catch(e){toast(e.message||'Could not clear analytics');}
 }
+async function loadBroadcastSettings(){
+ try{const d=await(await fetch('/api/broadcast/settings')).json();const box=document.getElementById('broadcastEnabled'),state=document.getElementById('broadcastState');if(box)box.checked=!!d.enabled;if(state){state.textContent=d.enabled?'ON':'OFF';state.className='tag '+(d.enabled?'up':'dn');}}
+ catch(e){}
+}
+async function setBroadcastEnabled(enabled){
+ try{const r=await fetch('/api/broadcast/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw new Error('Could not change broadcast state');await loadBroadcastSettings();toast(enabled?'Broadcast enabled':'Broadcast disabled');}
+ catch(e){const box=document.getElementById('broadcastEnabled');if(box)box.checked=!enabled;toast(e.message||'Broadcast setting failed');}
+}
+async function createBroadcastToken(){
+ try{const r=await fetch('/api/broadcast/token',{method:'POST'}),d=await r.json();if(!r.ok||!d.token)throw new Error('Token generation failed');window._broadcastToken=d.token;const wrap=document.getElementById('broadcastTokenWrap'),field=document.getElementById('broadcastTokenValue');if(wrap)wrap.style.display='block';if(field)field.value=d.token;toast('Read-only broadcast token created. Copy it now; it will not be shown again.');}
+ catch(e){toast(e.message||'Token generation failed');}
+}
+async function copyBroadcastToken(){if(!window._broadcastToken)return;try{await navigator.clipboard.writeText(window._broadcastToken);toast('Token copied');}catch(e){toast('Copy failed');}}
+function openBroadcastStudio(){const token=window._broadcastToken;if(!token){toast('Generate an API token first');return;}const url=location.origin+'/broadcast?token='+encodeURIComponent(token);window.open(url,'dailySignalBroadcast','noopener,noreferrer');}
 async function loadAccount(){const a=await(await fetch('/api/account')).json();setAcc(a);renderStats(a.stats,accStats);sOpen.textContent=a.open_trades||0;const panel=document.getElementById('signalAnalyticsPanel');if(panel&&panel.open)loadSignalAnalytics();}
 async function adjustFunds(action){const input=document.getElementById('fundAmount'),amount=Number(input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}const label=action==='add'?'Add':'Remove';if(!confirm(label+' $'+fmt(amount)+' USDT '+(action==='add'?'to':'from')+' paper account?'))return;try{const r=await fetch('/api/account/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Balance adjustment failed');return;}setAcc(d.account);const account=await(await fetch('/api/account')).json();renderStats(account.stats,accStats);input.value='';toast(label+'ed $'+fmt(amount)+' USDT');loadTrades();}catch(e){toast('Balance adjustment failed: '+(e.message||'network error'));}}
 async function checkAlerts(){try{const d=await(await fetch('/api/alerts')).json();if(d.count>0){const msg=d.alerts.map(t=>`${t.hit} ${t.symbol} ${t.pnl_pct||0}%`).join(' · ');alertBar.textContent='ALERT · '+msg;alertBar.style.display='block';d.alerts.forEach(t=>{const key=t.id+t.hit;if(!spokenAlerts.has(key)){spokenAlerts.add(key);speak(`${t.symbol.replace('USDT','')} ${t.hit} hit. PnL ${t.pnl_pct} percent`);beep(4);}});}else alertBar.style.display='none';}catch(e){}}
 loadBotSettings();
+loadBroadcastSettings();
 collapseSocialAccountPanels();
 setTimeout(()=>{loadExchanges();loadSocialPublishingSettings();},250);
 // Movers Advanced runs only after an explicit Top 20 or All Coins button click.
