@@ -6363,7 +6363,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <div class="broadcast-controls">
       <label class="broadcast-switch"><input type="checkbox" id="broadcastEnabled" onchange="setBroadcastEnabled(this.checked)"> Enable Live Broadcast</label>
       <div class="hint">Default OFF. Read-only feed for Signals, Running Trades and Closed Trades. Video encoding stays on your OBS device, not the trading VPS.</div>
-      <div class="actions"><button class="btn" onclick="openBroadcastStudio()">Open Broadcast Screen</button><button class="btn dim" onclick="createBroadcastToken()">Generate / Rotate API Token</button></div>
+      <div class="actions"><button class="btn" onclick="openBroadcastStudio()">Open Broadcast Screen</button><button class="btn dim" onclick="copyBroadcastUrl()">Copy Broadcast URL</button><button class="btn dim" onclick="createBroadcastToken()">Generate / Rotate API Token</button></div>
       <div id="broadcastTokenWrap" style="display:none"><input id="broadcastTokenValue" readonly><button class="btn dim" onclick="copyBroadcastToken()">Copy Token</button></div>
       <div class="hint" id="broadcastHelp">Create a token, enable broadcast, then use the generated URL in OBS Browser Source or another logged-in browser.</div>
     </div>
@@ -7872,7 +7872,9 @@ async function createBroadcastToken(){
  catch(e){toast(e.message||'Token generation failed');}
 }
 async function copyBroadcastToken(){if(!window._broadcastToken)return;try{await navigator.clipboard.writeText(window._broadcastToken);toast('Token copied');}catch(e){toast('Copy failed');}}
-function openBroadcastStudio(){const token=window._broadcastToken;if(!token){toast('Generate an API token first');return;}const url=location.origin+'/broadcast?token='+encodeURIComponent(token);window.open(url,'dailySignalBroadcast','noopener,noreferrer');}
+function broadcastUrl(){const token=window._broadcastToken;return token?location.origin+'/broadcast?token='+encodeURIComponent(token):'';}
+async function copyBroadcastUrl(){const url=broadcastUrl();if(!url){toast('Generate an API token first');return;}try{await navigator.clipboard.writeText(url);toast('Broadcast URL copied');}catch(e){toast('Copy failed');}}
+function openBroadcastStudio(){const url=broadcastUrl();if(!url){toast('Generate an API token first');return;}window.open(url,'dailySignalBroadcast','noopener,noreferrer');}
 async function loadAccount(){const a=await(await fetch('/api/account')).json();setAcc(a);renderStats(a.stats,accStats);sOpen.textContent=a.open_trades||0;const panel=document.getElementById('signalAnalyticsPanel');if(panel&&panel.open)loadSignalAnalytics();}
 async function adjustFunds(action){const input=document.getElementById('fundAmount'),amount=Number(input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}const label=action==='add'?'Add':'Remove';if(!confirm(label+' $'+fmt(amount)+' USDT '+(action==='add'?'to':'from')+' paper account?'))return;try{const r=await fetch('/api/account/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Balance adjustment failed');return;}setAcc(d.account);const account=await(await fetch('/api/account')).json();renderStats(account.stats,accStats);input.value='';toast(label+'ed $'+fmt(amount)+' USDT');loadTrades();}catch(e){toast('Balance adjustment failed: '+(e.message||'network error'));}}
 async function checkAlerts(){try{const d=await(await fetch('/api/alerts')).json();if(d.count>0){const msg=d.alerts.map(t=>`${t.hit} ${t.symbol} ${t.pnl_pct||0}%`).join(' · ');alertBar.textContent='ALERT · '+msg;alertBar.style.display='block';d.alerts.forEach(t=>{const key=t.id+t.hit;if(!spokenAlerts.has(key)){spokenAlerts.add(key);speak(`${t.symbol.replace('USDT','')} ${t.hit} hit. PnL ${t.pnl_pct} percent`);beep(4);}});}else alertBar.style.display='none';}catch(e){}}
