@@ -4831,9 +4831,25 @@ def api_v5_forward_validation(start: Optional[str] = None):
 
 
 @app.get("/api/signal-analytics")
-def api_signal_analytics(period: str = Query("today")):
-    selected = period if period in ("today", "7d", "30d", "all") else "today"
-    return signal_analytics.summary(selected)
+def api_signal_analytics(
+    period: str = Query("today"), style: str = Query("all"),
+    side: str = Query("all"), outcome: str = Query("all"),
+    drawdown: str = Query("all"),
+):
+    allowed = {
+        "period": ("today", "yesterday", "7d", "30d", "all"),
+        "style": ("all", "scalp", "day", "swing"),
+        "side": ("all", "LONG", "SHORT"),
+        "outcome": ("all", "win", "loss", "running", "expired"),
+        "drawdown": ("all", "zero", "0-0.5", "0.5-1", "1-2", "2-5", "5+"),
+    }
+    return signal_analytics.summary(
+        period if period in allowed["period"] else "today",
+        style if style in allowed["style"] else "all",
+        side if side in allowed["side"] else "all",
+        outcome if outcome in allowed["outcome"] else "all",
+        drawdown if drawdown in allowed["drawdown"] else "all",
+    )
 
 
 @app.post("/api/signal-analytics/settings")
@@ -6286,11 +6302,12 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <span style="color:var(--mut)">⌄</span>
     </summary>
     <div style="padding-top:12px">
-      <div class="actions" style="margin:0 0 10px">
-        <button class="btn dim" onclick="loadSignalAnalytics('today')">Today</button>
-        <button class="btn dim" onclick="loadSignalAnalytics('7d')">7 Days</button>
-        <button class="btn dim" onclick="loadSignalAnalytics('30d')">30 Days</button>
-        <button class="btn dim" onclick="loadSignalAnalytics('all')">All Time</button>
+      <div class="actions" style="margin:0 0 8px">
+        <select id="signalAnalyticsPeriod" onchange="loadSignalAnalytics()" aria-label="Period"><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="7d">7 Days</option><option value="30d">30 Days</option><option value="all">All Time</option></select>
+        <select id="signalAnalyticsStyle" onchange="loadSignalAnalytics()" aria-label="Strategy"><option value="all">All Strategies</option><option value="scalp">Scalping</option><option value="day">Day</option><option value="swing">Swing</option></select>
+        <select id="signalAnalyticsSide" onchange="loadSignalAnalytics()" aria-label="Direction"><option value="all">LONG + SHORT</option><option value="LONG">LONG</option><option value="SHORT">SHORT</option></select>
+        <select id="signalAnalyticsOutcome" onchange="loadSignalAnalytics()" aria-label="Result"><option value="all">All Results</option><option value="win">Win</option><option value="loss">Loss</option><option value="running">Running</option><option value="expired">Expired</option></select>
+        <select id="signalAnalyticsDrawdown" onchange="loadSignalAnalytics()" aria-label="Drawdown"><option value="all">All Drawdowns</option><option value="zero">0%</option><option value="0-0.5">0–0.5%</option><option value="0.5-1">0.5–1%</option><option value="1-2">1–2%</option><option value="2-5">2–5%</option><option value="5+">5%+</option></select>
       </div>
       <div class="stats" id="signalAnalyticsStats"></div>
       <div class="note" id="signalAnalyticsNote">Signals are tracked independently. Repeated same-coin/same-direction/same-style scan refreshes within 90 minutes are deduplicated.</div>
@@ -7711,28 +7728,26 @@ async function clearAllAccountData(){
     toast('All paper-trade data cleared');loadAccount();loadTrades();
   }catch(e){toast('Clear failed: '+(e.message||'network error'));}
 }
-let signalAnalyticsPeriod='today',signalAnalyticsEnabled=true;
+let signalAnalyticsEnabled=true;
 function analyticsEsc(v){return String(v??'').replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
-async function loadSignalAnalytics(period){
- if(period)signalAnalyticsPeriod=period;
+async function loadSignalAnalytics(){
+ const ids=['Period','Style','Side','Outcome','Drawdown'],keys=['period','style','side','outcome','drawdown'],params=new URLSearchParams();
+ ids.forEach((id,i)=>{const el=document.getElementById('signalAnalytics'+id);params.set(keys[i],el?el.value:'all');});
  try{
-  const d=await(await fetch('/api/signal-analytics?period='+encodeURIComponent(signalAnalyticsPeriod))).json();
+  const d=await(await fetch('/api/signal-analytics?'+params.toString())).json();
   signalAnalyticsEnabled=!!d.enabled;
   const status=document.getElementById('signalAnalyticsStatus'),toggle=document.getElementById('signalAnalyticsToggle');
   if(status){status.textContent=d.enabled?'TRACKING ON':'TRACKING OFF';status.className='tag '+(d.enabled?'up':'dn');}
   if(toggle)toggle.textContent=d.enabled?'Disable Tracking':'Enable Tracking';
-  const cells=[['Total Signals',d.total],['Unique Coins',d.unique_coins],['TP1 Hit',d.tp1_hit],['TP2 Hit',d.tp2_hit],['TP3 Hit',d.tp3_hit],['Full Profit',d.full_profit],['SL Hit',d.sl_hit],['Running',d.running],['Expired',d.expired]];
+  const cells=[['Total Signals',d.total],['Win',d.wins],['Loss',d.losses],['Win Ratio',String(d.win_ratio||0)+'%'],['TP1 Hit',d.tp1_hit],['TP2 Hit',d.tp2_hit],['TP3 Hit',d.tp3_hit],['Full Profit',d.full_profit],['Running',d.running],['Expired',d.expired],['0% Drawdown',d.zero_drawdown],['Avg / Max DD',String(d.avg_drawdown||0)+'% / '+String(d.max_drawdown||0)+'%']];
   const root=document.getElementById('signalAnalyticsStats');
-  if(root)root.innerHTML=cells.map(([label,value])=>'<div class="metric"><label>'+label+'</label><b>'+Number(value||0)+'</b></div>').join('');
+  if(root)root.innerHTML=cells.map(([label,value])=>'<div class="metric"><label>'+label+'</label><b>'+analyticsEsc(value??0)+'</b></div>').join('');
   const note=document.getElementById('signalAnalyticsNote');
-  if(note)note.textContent='TP1 rate '+Number(d.tp1_rate||0)+'% · Full profit rate '+Number(d.full_rate||0)+'% · SL rate '+Number(d.sl_rate||0)+'%. TP milestones may overlap (a signal can hit TP1 and later SL).';
+  if(note)note.textContent='Win = TP1 reached. Loss = SL reached before TP1. Win Ratio = Win ÷ (Win + Loss); Running and Expired are excluded. TP milestone counts can overlap.';
   const diag=document.getElementById('signalAnalyticsDiag'),last=d.last_scan;
   if(diag)diag.textContent=last?('Last scan: '+Number(last.received||0)+' received · '+Number(last.added||0)+' recorded · '+Number(last.duplicates||0)+' duplicate · '+Number(last.rejected||0)+' invalid'):'Waiting for a completed scan';
   const recent=document.getElementById('signalAnalyticsRecent');
-  if(recent){
-   const rows=d.recent||[];
-   recent.innerHTML=rows.length?rows.slice(0,12).map(r=>'<div class="list-row"><span><b>'+analyticsEsc(r.symbol)+'</b> <small>'+analyticsEsc(r.side)+' · '+analyticsEsc(r.style)+' · '+analyticsEsc(r.score)+'</small></span><b>'+analyticsEsc(r.final_status||'RUNNING')+'</b></div>').join(''):'<div class="empty">No tracked signals yet. New qualifying signals will appear here.</div>';
-  }
+  if(recent){const rows=d.recent||[];recent.innerHTML=rows.length?rows.slice(0,12).map(r=>'<div class="list-row"><span><b>'+analyticsEsc(r.symbol)+'</b> <small>'+analyticsEsc(r.side)+' · '+analyticsEsc(r.style)+' · DD '+Number(r.max_adverse_pct||0)+'%</small></span><b>'+analyticsEsc(r.result||r.final_status||'RUNNING')+'</b></div>').join(''):'<div class="empty">No tracked signals match these filters.</div>';}
  }catch(e){const root=document.getElementById('signalAnalyticsRecent');if(root)root.textContent='Analytics data temporarily unavailable.';}
 }
 async function toggleSignalAnalytics(){

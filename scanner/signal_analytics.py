@@ -149,6 +149,8 @@ def record_scan(signals, prices, scan_id=None):
                 "score": score,
                 "entry": entry, "sl": stop, "tp1": tp1, "tp2": tp2, "tp3": tp3,
                 "created_at": now_iso, "updated_at": now_iso,
+                "entry_timeframe": str(signal.get("entry_timeframe") or signal.get("timeframe") or ""),
+                "max_adverse_pct": 0.0, "max_favorable_pct": 0.0,
                 "milestones": {"tp1": False, "tp2": False, "tp3": False, "sl": False},
                 "final_status": "RUNNING",
             })
@@ -177,6 +179,16 @@ def record_scan(signals, prices, scan_id=None):
                     if row.get("final_status") != "FULL_PROFIT":
                         row["final_status"] = "FULL_PROFIT"
                         row_changed = True
+                entry = _float(row.get("entry"))
+                if entry and price is not None:
+                    favorable = (price - entry) / entry * 100 if side == "LONG" else (entry - price) / entry * 100
+                    adverse = max(0.0, -favorable)
+                    if adverse > float(row.get("max_adverse_pct") or 0):
+                        row["max_adverse_pct"] = round(adverse, 4)
+                        row_changed = True
+                    if favorable > float(row.get("max_favorable_pct") or 0):
+                        row["max_favorable_pct"] = round(favorable, 4)
+                        row_changed = True
                 if row_changed:
                     row["updated_at"] = now_iso
                     changed = True
@@ -204,13 +216,19 @@ def record_scan(signals, prices, scan_id=None):
             _save(state)
         return result
 
-def summary(period="today"):
+def summary(period="today", style="all", side="all", outcome="all", drawdown="all"):
     with _LOCK:
         state = _load()
         now = _now()
+        yesterday_end = None
         if period == "today":
             dhaka_now = now.astimezone(ZoneInfo("Asia/Dhaka"))
             cutoff = dhaka_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+        elif period == "yesterday":
+            dhaka_now = now.astimezone(ZoneInfo("Asia/Dhaka"))
+            today_start = dhaka_now.replace(hour=0, minute=0, second=0, microsecond=0)
+            cutoff = (today_start - timedelta(days=1)).astimezone(timezone.utc)
+            yesterday_end = today_start.astimezone(timezone.utc)
         else:
             windows = {"7d": timedelta(days=7), "30d": timedelta(days=30), "all": None}
             window = windows.get(period, windows["7d"])
@@ -218,8 +236,35 @@ def summary(period="today"):
         rows = []
         for row in state.get("records") or []:
             created = _parse(row.get("created_at"))
-            if created and (cutoff is None or created >= cutoff):
-                rows.append(row)
+            if not created:
+                continue
+            if period == "yesterday":
+                if not (cutoff <= created < yesterday_end):
+                    continue
+            elif cutoff is not None and created < cutoff:
+                continue
+            row_style = str(row.get("style") or "day").lower()
+            row_side = str(row.get("side") or "").upper()
+            milestones = row.get("milestones") or {}
+            won = bool(milestones.get("tp1"))
+            lost = bool(milestones.get("sl")) and not won
+            status = str(row.get("final_status") or "RUNNING").upper()
+            if style != "all" and row_style != style: continue
+            if side != "all" and row_side != side: continue
+            if outcome == "win" and not won: continue
+            if outcome == "loss" and not lost: continue
+            if outcome == "running" and status != "RUNNING": continue
+            if outcome == "expired" and status != "EXPIRED": continue
+            dd = float(row.get("max_adverse_pct") or 0)
+            if drawdown == "zero" and dd > 0: continue
+            if drawdown == "0-0.5" and not (0 < dd <= 0.5): continue
+            if drawdown == "0.5-1" and not (0.5 < dd <= 1): continue
+            if drawdown == "1-2" and not (1 < dd <= 2): continue
+            if drawdown == "2-5" and not (2 < dd <= 5): continue
+            if drawdown == "5+" and dd <= 5: continue
+            item = dict(row)
+            item["result"] = "WIN" if won else ("LOSS" if lost else status)
+            rows.append(item)
         milestones = [r.get("milestones") or {} for r in rows]
         total = len(rows)
         tp1 = sum(bool(m.get("tp1")) for m in milestones)
@@ -227,17 +272,26 @@ def summary(period="today"):
         tp3 = sum(bool(m.get("tp3")) for m in milestones)
         full = sum(bool(m.get("tp2") or m.get("tp3")) for m in milestones)
         sl = sum(bool(m.get("sl")) for m in milestones)
+        wins = sum(r.get("result") == "WIN" for r in rows)
+        losses = sum(r.get("result") == "LOSS" for r in rows)
         running = sum(r.get("final_status") == "RUNNING" for r in rows)
         expired = sum(r.get("final_status") == "EXPIRED" for r in rows)
+        drawdowns = [float(r.get("max_adverse_pct") or 0) for r in rows]
+        resolved = wins + losses
         return {
             "enabled": bool(state.get("enabled", True)), "period": period,
+            "filters": {"style": style, "side": side, "outcome": outcome, "drawdown": drawdown},
             "total": total, "unique_coins": len({r.get("symbol") for r in rows}),
-            "tp1_hit": tp1, "tp2_hit": tp2, "tp3_hit": tp3,
+            "wins": wins, "losses": losses,
+            "win_ratio": round(wins * 100 / resolved, 1) if resolved else 0,
+            "resolved": resolved, "tp1_hit": tp1, "tp2_hit": tp2, "tp3_hit": tp3,
             "full_profit": full, "sl_hit": sl, "running": running, "expired": expired,
             "tp1_rate": round(tp1 * 100 / total, 1) if total else 0,
             "full_rate": round(full * 100 / total, 1) if total else 0,
             "sl_rate": round(sl * 100 / total, 1) if total else 0,
+            "zero_drawdown": sum(dd == 0 for dd in drawdowns),
+            "avg_drawdown": round(sum(drawdowns) / len(drawdowns), 3) if drawdowns else 0,
+            "max_drawdown": round(max(drawdowns), 3) if drawdowns else 0,
             "recent": list(reversed(rows[-30:])),
-            "last_scan": state.get("last_scan_result"),
-            "last_scan_at": state.get("last_scan_at"),
+            "last_scan": state.get("last_scan_result"), "last_scan_at": state.get("last_scan_at"),
         }
