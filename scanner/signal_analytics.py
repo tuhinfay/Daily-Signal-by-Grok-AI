@@ -152,13 +152,14 @@ def record_scan(signals, prices, scan_id=None):
                 "entry_timeframe": str(signal.get("entry_timeframe") or signal.get("timeframe") or ""),
                 "max_adverse_pct": 0.0, "max_favorable_pct": 0.0,
                 "milestones": {"tp1": False, "tp2": False, "tp3": False, "sl": False},
+                "milestone_times": {}, "tracking_complete": False,
                 "final_status": "RUNNING",
             })
             added += 1
             changed = True
 
         for row in records:
-            if row.get("final_status") != "RUNNING":
+            if row.get("tracking_complete"):
                 continue
             price = _float(price_map.get(row.get("symbol")))
             if price is not None:
@@ -169,11 +170,14 @@ def record_scan(signals, prices, scan_id=None):
                     target = _float(row.get(key))
                     if target and not milestones.get(key) and _hit(side, price, target):
                         milestones[key] = True
+                        row.setdefault("milestone_times", {}).setdefault(key, now_iso)
                         row_changed = True
                 stop = _float(row.get("sl"))
                 if stop and not milestones.get("sl") and _hit(side, price, stop, is_stop=True):
                     milestones["sl"] = True
-                    row["final_status"] = "SL_HIT"
+                    row.setdefault("milestone_times", {}).setdefault("sl", now_iso)
+                    if not milestones.get("tp1"):
+                        row["final_status"] = "SL_HIT"
                     row_changed = True
                 elif milestones.get("tp3") or milestones.get("tp2"):
                     if row.get("final_status") != "FULL_PROFIT":
@@ -216,82 +220,126 @@ def record_scan(signals, prices, scan_id=None):
             _save(state)
         return result
 
-def summary(period="today", style="all", side="all", outcome="all", drawdown="all"):
+def _minutes_between(start, end):
+    a, b = _parse(start), _parse(end)
+    if not a or not b: return None
+    return max(0.0, (b-a).total_seconds()/60.0)
+
+
+def summary(period="today", style="all", side="all", outcome="all", drawdown="all",
+            symbol="all", timeframe="all", min_score=None, max_score=None, amount=1.0):
     with _LOCK:
-        state = _load()
-        now = _now()
-        yesterday_end = None
-        if period == "today":
-            dhaka_now = now.astimezone(ZoneInfo("Asia/Dhaka"))
-            cutoff = dhaka_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-        elif period == "yesterday":
-            dhaka_now = now.astimezone(ZoneInfo("Asia/Dhaka"))
-            today_start = dhaka_now.replace(hour=0, minute=0, second=0, microsecond=0)
-            cutoff = (today_start - timedelta(days=1)).astimezone(timezone.utc)
-            yesterday_end = today_start.astimezone(timezone.utc)
+        state=_load(); now=_now(); yesterday_end=None
+        if period=="today":
+            dhaka=now.astimezone(ZoneInfo("Asia/Dhaka"))
+            cutoff=dhaka.replace(hour=0,minute=0,second=0,microsecond=0).astimezone(timezone.utc)
+        elif period=="yesterday":
+            dhaka=now.astimezone(ZoneInfo("Asia/Dhaka"))
+            today=dhaka.replace(hour=0,minute=0,second=0,microsecond=0)
+            cutoff=(today-timedelta(days=1)).astimezone(timezone.utc); yesterday_end=today.astimezone(timezone.utc)
         else:
-            windows = {"7d": timedelta(days=7), "30d": timedelta(days=30), "all": None}
-            window = windows.get(period, windows["7d"])
-            cutoff = now - window if window else None
-        rows = []
+            window={"7d":timedelta(days=7),"30d":timedelta(days=30),"90d":timedelta(days=90),"all":None}.get(period,timedelta(days=7))
+            cutoff=now-window if window else None
+        symbol_filter=str(symbol or "all").upper().replace("/","").replace("-","")
+        tf_filter=str(timeframe or "all").lower()
+        try: amount=min(1000000.0,max(0.01,float(amount)))
+        except (TypeError,ValueError): amount=1.0
+        try: min_score=int(min_score) if min_score not in (None,"") else None
+        except (TypeError,ValueError): min_score=None
+        try: max_score=int(max_score) if max_score not in (None,"") else None
+        except (TypeError,ValueError): max_score=None
+        rows=[]
         for row in state.get("records") or []:
-            created = _parse(row.get("created_at"))
-            if not created:
-                continue
-            if period == "yesterday":
-                if not (cutoff <= created < yesterday_end):
-                    continue
-            elif cutoff is not None and created < cutoff:
-                continue
-            row_style = str(row.get("style") or "day").lower()
-            row_side = str(row.get("side") or "").upper()
-            milestones = row.get("milestones") or {}
-            won = bool(milestones.get("tp1"))
-            lost = bool(milestones.get("sl")) and not won
-            status = str(row.get("final_status") or "RUNNING").upper()
-            if style != "all" and row_style != style: continue
-            if side != "all" and row_side != side: continue
-            if outcome == "win" and not won: continue
-            if outcome == "loss" and not lost: continue
-            if outcome == "running" and status != "RUNNING": continue
-            if outcome == "expired" and status != "EXPIRED": continue
-            dd = float(row.get("max_adverse_pct") or 0)
-            if drawdown == "zero" and dd > 0: continue
-            if drawdown == "0-0.5" and not (0 < dd <= 0.5): continue
-            if drawdown == "0.5-1" and not (0.5 < dd <= 1): continue
-            if drawdown == "1-2" and not (1 < dd <= 2): continue
-            if drawdown == "2-5" and not (2 < dd <= 5): continue
-            if drawdown == "5+" and dd <= 5: continue
-            item = dict(row)
-            item["result"] = "WIN" if won else ("LOSS" if lost else status)
-            rows.append(item)
-        milestones = [r.get("milestones") or {} for r in rows]
-        total = len(rows)
-        tp1 = sum(bool(m.get("tp1")) for m in milestones)
-        tp2 = sum(bool(m.get("tp2")) for m in milestones)
-        tp3 = sum(bool(m.get("tp3")) for m in milestones)
-        full = sum(bool(m.get("tp2") or m.get("tp3")) for m in milestones)
-        sl = sum(bool(m.get("sl")) for m in milestones)
-        wins = sum(r.get("result") == "WIN" for r in rows)
-        losses = sum(r.get("result") == "LOSS" for r in rows)
-        running = sum(r.get("final_status") == "RUNNING" for r in rows)
-        expired = sum(r.get("final_status") == "EXPIRED" for r in rows)
-        drawdowns = [float(r.get("max_adverse_pct") or 0) for r in rows]
-        resolved = wins + losses
+            created=_parse(row.get("created_at"))
+            if not created: continue
+            if period=="yesterday":
+                if not (cutoff<=created<yesterday_end): continue
+            elif cutoff is not None and created<cutoff: continue
+            rs=str(row.get("style") or "day").lower(); sd=str(row.get("side") or "").upper()
+            sym=str(row.get("symbol") or "").upper(); tf=str(row.get("entry_timeframe") or "").lower()
+            score=int(row.get("score") or 0); times=row.get("milestone_times") or {}
+            tp1_at,sl_at=times.get("tp1"),times.get("sl")
+            won=bool(tp1_at and (not sl_at or tp1_at<=sl_at))
+            lost=bool(sl_at and (not tp1_at or sl_at<tp1_at))
+            status=str(row.get("final_status") or "RUNNING").upper()
+            if style!="all" and rs!=style: continue
+            if side!="all" and sd!=side: continue
+            if symbol_filter!="ALL" and symbol_filter not in sym: continue
+            if tf_filter!="all" and tf!=tf_filter: continue
+            if min_score is not None and score<min_score: continue
+            if max_score is not None and score>max_score: continue
+            if outcome=="win" and not won: continue
+            if outcome=="loss" and not lost: continue
+            if outcome=="running" and status!="RUNNING": continue
+            if outcome=="expired" and status!="EXPIRED": continue
+            dd=float(row.get("max_adverse_pct") or 0)
+            if drawdown=="zero" and dd>0: continue
+            if drawdown=="0-0.5" and not (0<dd<=0.5): continue
+            if drawdown=="0.5-1" and not (0.5<dd<=1): continue
+            if drawdown=="1-2" and not (1<dd<=2): continue
+            if drawdown=="2-5" and not (2<dd<=5): continue
+            if drawdown=="5+" and dd<=5: continue
+            item=dict(row); item["result"]="WIN" if won else ("LOSS" if lost else status); rows.append(item)
+        ms=[r.get("milestones") or {} for r in rows]; total=len(rows)
+        tp1=sum(bool(m.get("tp1")) for m in ms); tp2=sum(bool(m.get("tp2")) for m in ms)
+        tp3=sum(bool(m.get("tp3")) for m in ms); full=sum(bool(m.get("tp2") or m.get("tp3")) for m in ms)
+        sl=sum(bool(m.get("sl")) for m in ms); wins=sum(r["result"]=="WIN" for r in rows)
+        losses=sum(r["result"]=="LOSS" for r in rows); running=sum(r.get("final_status")=="RUNNING" for r in rows)
+        expired=sum(r.get("final_status")=="EXPIRED" for r in rows)
+        dd_values=[float(r.get("max_adverse_pct") or 0) for r in rows]; resolved=wins+losses
+        roi={}
+        for target_key in ("tp1","tp2","tp3"):
+            pnl=0.0; count=target_wins=0
+            for row in rows:
+                times=row.get("milestone_times") or {}; ta,sa=times.get(target_key),times.get("sl")
+                entry,target,stop=_float(row.get("entry")),_float(row.get(target_key)),_float(row.get("sl"))
+                if not entry: continue
+                if ta and (not sa or ta<=sa) and target:
+                    pct=((target-entry)/entry*100)*(1 if row.get("side")=="LONG" else -1)
+                    pnl+=amount*pct/100; count+=1; target_wins+=1
+                elif sa and (not ta or sa<ta) and stop:
+                    pct=((stop-entry)/entry*100)*(1 if row.get("side")=="LONG" else -1)
+                    pnl+=amount*pct/100; count+=1
+            roi[target_key]={"signals":count,"wins":target_wins,"pnl_usdt":round(pnl,6),
+                "roi_pct":round(pnl/(amount*count)*100,4) if count else 0,"notional_usdt":round(amount*count,4)}
+        # No-SL shadow path continues observing price after SL; snapshots may miss intrainterval extremes.
+        no_sl=[r for r in rows if not (r.get("milestones") or {}).get("sl")]
+        no_sl_mfe=[float(r.get("max_favorable_pct") or 0) for r in no_sl]
+        no_sl_dd=[float(r.get("max_adverse_pct") or 0) for r in no_sl]
+        no_sl_tp1=sum(bool((r.get("milestones") or {}).get("tp1")) for r in rows)
+        no_sl_tp2=sum(bool((r.get("milestones") or {}).get("tp2")) for r in rows)
+        no_sl_tp3=sum(bool((r.get("milestones") or {}).get("tp3")) for r in rows)
+        ordered=sorted(rows,key=lambda r:_parse(r.get("created_at")) or now)
+        gaps=[_minutes_between(ordered[i-1].get("created_at"),ordered[i].get("created_at")) for i in range(1,len(ordered))]
+        gaps=[x for x in gaps if x is not None]
+        hit_times={k:[] for k in ("tp1","tp2","tp3","sl")}
+        for row in rows:
+            times=row.get("milestone_times") or {}
+            for key in hit_times:
+                mins=_minutes_between(row.get("created_at"),times.get(key))
+                if mins is not None: hit_times[key].append(mins)
+        avg_times={k:round(sum(v)/len(v),1) if v else None for k,v in hit_times.items()}
         return {
-            "enabled": bool(state.get("enabled", True)), "period": period,
-            "filters": {"style": style, "side": side, "outcome": outcome, "drawdown": drawdown},
-            "total": total, "unique_coins": len({r.get("symbol") for r in rows}),
-            "wins": wins, "losses": losses,
-            "win_ratio": round(wins * 100 / resolved, 1) if resolved else 0,
-            "resolved": resolved, "tp1_hit": tp1, "tp2_hit": tp2, "tp3_hit": tp3,
-            "full_profit": full, "sl_hit": sl, "running": running, "expired": expired,
-            "tp1_rate": round(tp1 * 100 / total, 1) if total else 0,
-            "full_rate": round(full * 100 / total, 1) if total else 0,
-            "sl_rate": round(sl * 100 / total, 1) if total else 0,
-            "zero_drawdown": sum(dd == 0 for dd in drawdowns),
-            "avg_drawdown": round(sum(drawdowns) / len(drawdowns), 3) if drawdowns else 0,
-            "max_drawdown": round(max(drawdowns), 3) if drawdowns else 0,
-            "recent": list(reversed(rows[-30:])),
-            "last_scan": state.get("last_scan_result"), "last_scan_at": state.get("last_scan_at"),
+            "enabled":bool(state.get("enabled",True)),"period":period,
+            "filters":{"style":style,"side":side,"outcome":outcome,"drawdown":drawdown,"symbol":symbol_filter,
+                "timeframe":tf_filter,"min_score":min_score,"max_score":max_score,"amount":amount},
+            "total":total,"unique_coins":len({r.get("symbol") for r in rows}),"wins":wins,"losses":losses,
+            "win_ratio":round(wins*100/resolved,1) if resolved else 0,"resolved":resolved,
+            "tp1_hit":tp1,"tp2_hit":tp2,"tp3_hit":tp3,"full_profit":full,"sl_hit":sl,"running":running,"expired":expired,
+            "tp1_rate":round(tp1*100/total,1) if total else 0,"full_rate":round(full*100/total,1) if total else 0,
+            "sl_rate":round(sl*100/total,1) if total else 0,
+            "zero_drawdown":sum(x==0 for x in dd_values),
+            "avg_drawdown":round(sum(dd_values)/len(dd_values),3) if dd_values else 0,
+            "max_drawdown":round(max(dd_values),3) if dd_values else 0,"roi_per_target":roi,
+            "signal_gap":{"average_minutes":round(sum(gaps)/len(gaps),1) if gaps else None,
+                "minimum_minutes":round(min(gaps),1) if gaps else None,"maximum_minutes":round(max(gaps),1) if gaps else None,
+                "interval_count":len(gaps)},"hit_time_minutes":avg_times,
+            "no_sl":{"signals":total,"tp1_wins":no_sl_tp1,"tp2_hits":no_sl_tp2,"tp3_hits":no_sl_tp3,
+                "win_rate":round(no_sl_tp1*100/total,1) if total else 0,
+                "average_drawdown":round(sum(no_sl_dd)/len(no_sl_dd),3) if no_sl_dd else 0,
+                "maximum_drawdown":round(max(no_sl_dd),3) if no_sl_dd else 0,
+                "average_favorable_move":round(sum(no_sl_mfe)/len(no_sl_mfe),3) if no_sl_mfe else 0,
+                "maximum_favorable_move":round(max(no_sl_mfe),3) if no_sl_mfe else 0,"without_sl_hit":len(no_sl)},
+            "recent":list(reversed(rows[-30:])),"last_scan":state.get("last_scan_result"),"last_scan_at":state.get("last_scan_at"),
         }
+
