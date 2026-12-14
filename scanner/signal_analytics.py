@@ -315,6 +315,7 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
                 "roi_pct":round(pnl/(amount*count)*100,4) if count else 0,"notional_usdt":round(amount*count,4)}
         # No-SL shadow path continues observing price after SL; snapshots may miss intrainterval extremes.
         no_sl=list(rows)
+        actual_no_sl=[r for r in rows if not (r.get("milestones") or {}).get("sl")]
         no_sl_mfe=[float(r.get("max_favorable_pct") or 0) for r in no_sl]
         no_sl_dd=[float(r.get("max_adverse_pct") or 0) for r in no_sl]
         no_sl_tp1=sum(bool((r.get("milestones") or {}).get("tp1")) for r in rows)
@@ -350,7 +351,7 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
                 "average_drawdown":round(sum(no_sl_dd)/len(no_sl_dd),3) if no_sl_dd else 0,
                 "maximum_drawdown":round(max(no_sl_dd),3) if no_sl_dd else 0,
                 "average_favorable_move":round(sum(no_sl_mfe)/len(no_sl_mfe),3) if no_sl_mfe else 0,
-                "maximum_favorable_move":round(max(no_sl_mfe),3) if no_sl_mfe else 0,"without_sl_hit":len(no_sl)},
+                "maximum_favorable_move":round(max(no_sl_mfe),3) if no_sl_mfe else 0,"without_sl_hit":len(actual_no_sl)},
             "recent":list(reversed(rows[-30:])),"last_scan":state.get("last_scan_result"),"last_scan_at":state.get("last_scan_at"),
         }
 
