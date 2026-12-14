@@ -8,18 +8,21 @@ from scanner import signal_analytics
 class TestSignalAnalytics(unittest.TestCase):
     def setUp(self):
         self.store = {}
-        self.get_meta_patch = patch.object(
-            signal_analytics.db, "get_meta",
-            side_effect=lambda key, default="": self.store.get(key, default),
-        )
-        self.set_meta_patch = patch.object(
-            signal_analytics.db, "set_meta",
-            side_effect=lambda key, value: self.store.__setitem__(key, value),
-        )
-        self.get_meta_patch.start()
-        self.set_meta_patch.start()
-        self.addCleanup(self.get_meta_patch.stop)
-        self.addCleanup(self.set_meta_patch.stop)
+        self.state = {"enabled": True, "records": []}
+
+        def load_state():
+            return json.loads(json.dumps(self.state))
+
+        def save_state(state):
+            self.state.clear()
+            self.state.update(json.loads(json.dumps(state)))
+
+        self.load_patch = patch.object(signal_analytics, "_load", side_effect=load_state)
+        self.save_patch = patch.object(signal_analytics, "_save", side_effect=save_state)
+        self.load_patch.start()
+        self.save_patch.start()
+        self.addCleanup(self.load_patch.stop)
+        self.addCleanup(self.save_patch.stop)
 
     def test_scan_tracking_records_and_deduplicates(self):
         signal = {
@@ -46,8 +49,7 @@ class TestSignalAnalytics(unittest.TestCase):
         third = signal_analytics.record_scan([signal], {"BTCUSDT": 100}, scan_id="scan-2")
         self.assertEqual(third["added"], 0)
         self.assertEqual(third["duplicates"], 1)
-        saved = json.loads(self.store["experimental_signal_analytics_v1"])
-        self.assertEqual(len(saved["records"]), 1)
+        self.assertEqual(len(self.state["records"]), 1)
 
     def test_scan_tracking_updates_tp1_then_sl(self):
         signal = {
