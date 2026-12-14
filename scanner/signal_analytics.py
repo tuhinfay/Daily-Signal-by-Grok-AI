@@ -104,7 +104,10 @@ def record_scan(signals, prices, scan_id=None):
                 "enabled": True, "received": 0, "added": 0, "duplicates": 0, "rejected": 0
             }
 
-        records = state.get("records") or []
+        records = state.get("records")
+        if not isinstance(records, list):
+            records = []
+            state["records"] = records
         now = _now()
         now_iso = now.isoformat()
         price_map = prices if isinstance(prices, dict) else {}
