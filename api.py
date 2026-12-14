@@ -3525,8 +3525,10 @@ def run_scan(top_n: int = 12):
                 db.save_trade(position)
         _cache["signals"] = signals
         _cache["prices"] = prices
+        scan_marker = _cache.get("scan_started_at")
+        _cache["signal_analytics_scan_id"] = str(scan_marker) if scan_marker is not None else None
         try:
-            signal_analytics.record_scan(signals, prices)
+            signal_analytics.record_scan(signals, prices, scan_id=scan_marker)
         except Exception as analytics_exc:
             print("[signal-analytics] scan update skipped:", str(analytics_exc)[:180])
         for public_signal in signals:
@@ -4458,6 +4460,16 @@ async def api_signal_indicators():
 
 @app.get("/api/signals")
 def api_signals(style: str = Query("all")):
+    # Recovery path: if a scan completed while tracking was off or the scan hook
+    # failed, the first signal-page request records that completed cached scan once.
+    analytics_scan_id = _cache.get("signal_analytics_scan_id")
+    if analytics_scan_id and _cache.get("signals"):
+        try:
+            signal_analytics.record_scan(
+                _cache["signals"], _cache.get("prices") or {}, scan_id=analytics_scan_id
+            )
+        except Exception as analytics_exc:
+            print("[signal-analytics] API fallback update skipped:", str(analytics_exc)[:180])
     open_keys = {(t["symbol"], t["side"]) for t in _trades.values() if t.get("status") == "OPEN"}
     out = []
     for s in _cache["signals"]:
@@ -6191,6 +6203,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       </div>
       <div class="stats" id="signalAnalyticsStats"></div>
       <div class="note" id="signalAnalyticsNote">Signals are tracked independently. Repeated same-coin/same-direction/same-style scan refreshes within 90 minutes are deduplicated.</div>
+      <div id="signalAnalyticsDiag" style="font-size:11px;color:var(--mut);margin:6px 0 10px">Waiting for scan diagnostics...</div>
       <div id="signalAnalyticsRecent"></div>
       <div class="actions">
         <button class="btn dim" id="signalAnalyticsToggle" onclick="toggleSignalAnalytics()">Disable Tracking</button>
@@ -7622,6 +7635,8 @@ async function loadSignalAnalytics(period){
   if(root)root.innerHTML=cells.map(([label,value])=>'<div class="metric"><label>'+label+'</label><b>'+Number(value||0)+'</b></div>').join('');
   const note=document.getElementById('signalAnalyticsNote');
   if(note)note.textContent='TP1 rate '+Number(d.tp1_rate||0)+'% · Full profit rate '+Number(d.full_rate||0)+'% · SL rate '+Number(d.sl_rate||0)+'%. TP milestones may overlap (a signal can hit TP1 and later SL).';
+  const diag=document.getElementById('signalAnalyticsDiag'),last=d.last_scan;
+  if(diag)diag.textContent=last?('Last scan: '+Number(last.received||0)+' received · '+Number(last.added||0)+' recorded · '+Number(last.duplicates||0)+' duplicate · '+Number(last.rejected||0)+' invalid'):'Waiting for a completed scan';
   const recent=document.getElementById('signalAnalyticsRecent');
   if(recent){
    const rows=d.recent||[];
