@@ -4910,7 +4910,7 @@ def api_broadcast_data():
             "position_value": item.get("position_value") or item.get("notional"), "margin": item.get("margin"),
             "unrealized_pnl": item.get("unrealized_pnl") or item.get("pnl"), "realized_pnl": item.get("realized_pnl"),
             "pnl_pct": item.get("pnl_pct") or item.get("roe_pct"), "stop_loss": item.get("stop_loss") or item.get("sl"),
-            "tp1": item.get("tp1"), "tp2": item.get("tp2"), "duration": item.get("duration"),
+            "tp1": item.get("tp1"), "tp2": item.get("tp2"), "tp3": item.get("tp3"), "duration": item.get("duration"),
             "status": item.get("status"), "closed_at": item.get("closed_at"),
         }
     opened = [public_trade(t) for t in _trades.values() if t.get("status") == "OPEN"]
