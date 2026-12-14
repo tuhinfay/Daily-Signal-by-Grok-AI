@@ -26,7 +26,7 @@ class TestSocialPostTemplates(unittest.TestCase):
         text = social_publishing.render_signal_post(self.signal, "classic")
         self.assertIn("BTCUSDT 🟢 LONG SIGNAL · DAY", text)
         self.assertIn("🎯 Entry: 100000 (Follow 15M Candle)", text)
-        self.assertIn("⚖️ Risk/Reward: TP1 1.4 · TP2 1:3.0", text)
+        self.assertIn("⚖️ Risk/Reward: TP1 1:1.4 · TP2 1:3.0", text)
         self.assertTrue(text.endswith("#BTC"))
 
     def test_twenty_templates_are_registered(self):
