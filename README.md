@@ -1424,3 +1424,54 @@ Public market-data adapters do not require API credentials. They define the CCXT
 5. Add the exchange to the UI/configuration only after demo-account order, fill, position, fee, close, and protection tests pass.
 
 Execution and market-data support are separate capabilities: registering a public price adapter does not enable order placement, and registering an execution adapter does not imply WebSocket price support.
+
+---
+
+## 19. Runtime memory, storage and Auto Trade defaults
+
+### RAM vs SSD
+
+Daily Signal keeps short-lived, frequently accessed data in RAM and writes durable account/application records to the configured database.
+
+| Data | Location | Retention / behavior |
+|---|---|---|
+| Active WebSocket connections and latest live ticker/indicator values | RAM | Replaced as new updates arrive; not an archive |
+| Current scan DataFrames and indicator working arrays | RAM | Temporary for the scan; released when references leave scope |
+| Cross-exchange snapshots and Marketlight responses | RAM | TTL cache, bounded to 200 symbols per cache |
+| Cross-exchange OI history | RAM | Samples at most once per 5 minutes; 25-hour window and 310-point hard cap per symbol |
+| Liquidation event buffers | RAM | 24-hour rolling window, maximum 12,000 events per venue |
+| Active in-process worker state and small queues | RAM | Bounded by worker/queue limits |
+| Account, trades, settings, Signal Analytics and publishing outbox | SQLite / configured PostgreSQL | Durable across process restarts |
+| Application logs | Configured process/service log destination | Depends on the host's log configuration |
+
+Historical candles fetched for analysis are temporary working data in the current implementation; the app does not create an unlimited all-market candle archive on disk. Backtest CSVs and exported research data should be stored on SSD when needed. Do not move live WebSocket objects or active indicator working arrays to disk.
+
+The application does not need a manual RAM-cleanup button. Python releases temporary objects when they are no longer referenced; bounded caches, rolling windows and worker limits prevent indefinite growth. Database writes remain transaction-based and should not be replaced with a write on every market tick.
+
+### Auto Trade groups and conservative defaults
+
+The Auto Trade panel is arranged into seven groups: Bot & Strategy, Signal Filters, Entry & Execution, Position & Risk, DCA & Scale, Exit & Protection, and Special & Advanced.
+
+| Setting | New-install default | Why |
+|---|---:|---|
+| Bot engine | OFF | No orders until explicitly enabled |
+| Strategy | Day | General intraday default |
+| Direction | Long + Short | No directional bias |
+| Minimum quality / score | A / 75 | Keeps the existing quality-first threshold |
+| Minimum TP1 R:R | 1.5 | Filters very low reward-to-risk setups |
+| Entry mode | Market Entry | Avoids unfilled limit orders by default |
+| Limit offset | 0.2% (only when Offset Limit is selected) | User-controlled alternative; not active in Market mode |
+| Position value | 50 USDT notional | Editable; this is position value, not margin |
+| Maximum open bot trades | 2 | Limits concurrent exposure |
+| Maximum trades per coin per day | 2 | Reduces repeated entries |
+| Coin cooldown | 60 minutes | Gives a coin time to reset after a close |
+| Daily loss guard | 2% | Pauses new entries after the configured bot loss threshold |
+| Standard trailing callback | 0.8% | Existing standard trailing behavior |
+| DCA | OFF | Avoids automatically increasing exposure |
+| DCA add-size multiplier | 1.0x | No martingale size escalation if DCA is deliberately enabled |
+| DCA maximum add orders | 2 (UI allows up to 100) | Conservative starting cap |
+| Profit lock / Smart Trailing / SL-TP overrides | OFF | Keeps signal-provided levels unless explicitly changed |
+| Opposite signal exit | ON | Allows the bot's existing opposite-signal protection |
+| Opposite-side hedge | OFF | Requires intentional Hedge Mode configuration |
+
+Saved user settings are preserved when the app restarts; new defaults fill only missing settings. Every setting remains manually editable. Limit orders can remain pending if price never reaches the requested price; this version does not automatically convert an unfilled limit order into a market order. Test entry behavior and protection on Demo before enabling Live execution.
