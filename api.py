@@ -6429,7 +6429,6 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       </details>
       <div class="stats" id="signalAnalyticsStats"></div>
       <div class="note" id="signalAnalyticsNote">Signals are tracked independently. Repeated same-coin/same-direction/same-style scan refreshes within 90 minutes are deduplicated.</div>
-      <div id="signalAnalyticsDiag" style="font-size:11px;color:var(--mut);margin:6px 0 10px">Waiting for scan diagnostics...</div>
       <div class="analytics-tabs"><span>OVERVIEW</span><span>PERFORMANCE</span><span>RISK & TIMING</span></div>
       <details class="analytics-advanced-results"><summary>Advanced Statistics · ROI, SL & no-SL analysis, risk and timing</summary><div id="signalAnalyticsAdvancedStats"></div></details>
       <details class="analytics-advanced-results"><summary>Tracking Diagnostics</summary><div id="signalAnalyticsDiag" class="analytics-diagnostic">Waiting for scan diagnostics...</div></details>
