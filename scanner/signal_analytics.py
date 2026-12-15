@@ -48,6 +48,31 @@ def _save(state):
     db.set_meta(_META_KEY, json.dumps(state, separators=(",", ":"), ensure_ascii=True))
 
 
+def _migrate_legacy_record(row):
+    """Split legacy combined milestones into actual and no-SL shadow paths."""
+    milestones = row.get("milestones") or {}
+    times = row.get("milestone_times") or {}
+    if "shadow_milestones" not in row:
+        row["shadow_milestones"] = dict(milestones)
+        row["shadow_milestone_times"] = dict(times)
+        row["shadow_max_adverse_pct"] = float(row.get("max_adverse_pct") or 0)
+        row["shadow_max_favorable_pct"] = float(row.get("max_favorable_pct") or 0)
+    if times.get("sl"):
+        sl_time = _parse(times.get("sl"))
+        if sl_time:
+            actual = dict(milestones)
+            actual_times = dict(times)
+            for key in ("tp1", "tp2", "tp3"):
+                target_time = _parse(times.get(key))
+                if target_time and target_time > sl_time:
+                    actual[key] = False
+                    actual_times.pop(key, None)
+            if actual != milestones or actual_times != times:
+                row["milestones"] = actual
+                row["milestone_times"] = actual_times
+    return row
+
+
 def set_enabled(enabled):
     with _LOCK:
         state = _load()
@@ -108,13 +133,19 @@ def record_scan(signals, prices, scan_id=None):
         if not isinstance(records, list):
             records = []
             state["records"] = records
+        migrated = False
+        for row in records:
+            if isinstance(row, dict):
+                before = json.dumps(row, sort_keys=True)
+                _migrate_legacy_record(row)
+                migrated = migrated or before != json.dumps(row, sort_keys=True)
         now = _now()
         now_iso = now.isoformat()
         price_map = prices if isinstance(prices, dict) else {}
         signal_list = list(signals or [])
         received = len(signal_list)
         added = duplicates = rejected = 0
-        changed = False
+        changed = migrated
 
         for signal in signal_list:
             if not isinstance(signal, dict):
@@ -264,6 +295,14 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             symbol="all", timeframe="all", min_score=None, max_score=None, amount=1.0, quality="all", milestone="all"):
     with _LOCK:
         state=_load(); now=_now(); yesterday_end=None
+        migrated = False
+        for row in state.get("records") or []:
+            if isinstance(row, dict):
+                before = json.dumps(row, sort_keys=True)
+                _migrate_legacy_record(row)
+                migrated = migrated or before != json.dumps(row, sort_keys=True)
+        if migrated:
+            _save(state)
         if period=="today":
             dhaka=now.astimezone(ZoneInfo("Asia/Dhaka"))
             cutoff=dhaka.replace(hour=0,minute=0,second=0,microsecond=0).astimezone(timezone.utc)
