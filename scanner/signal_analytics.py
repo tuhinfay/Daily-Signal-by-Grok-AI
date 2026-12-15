@@ -152,7 +152,10 @@ def record_scan(signals, prices, scan_id=None):
                 "entry_timeframe": str(signal.get("entry_timeframe") or signal.get("timeframe") or ""),
                 "max_adverse_pct": 0.0, "max_favorable_pct": 0.0,
                 "milestones": {"tp1": False, "tp2": False, "tp3": False, "sl": False},
-                "milestone_times": {}, "tracking_complete": False,
+                "milestone_times": {},
+                "shadow_milestones": {"tp1": False, "tp2": False, "tp3": False, "sl": False},
+                "shadow_milestone_times": {}, "shadow_max_adverse_pct": 0.0,
+                "shadow_max_favorable_pct": 0.0, "tracking_complete": False,
                 "final_status": "RUNNING",
             })
             added += 1
@@ -162,33 +165,48 @@ def record_scan(signals, prices, scan_id=None):
             if row.get("tracking_complete"):
                 continue
             price = _float(price_map.get(row.get("symbol")))
-            if price is not None:
-                milestones = row.setdefault("milestones", {})
-                side = row.get("side")
-                row_changed = False
+            if price is None:
+                continue
+            side = row.get("side")
+            entry = _float(row.get("entry"))
+            actual = row.setdefault("milestones", {})
+            actual_times = row.setdefault("milestone_times", {})
+            shadow = row.setdefault("shadow_milestones", {"tp1": False, "tp2": False, "tp3": False, "sl": False})
+            shadow_times = row.setdefault("shadow_milestone_times", {})
+            row_changed = False
+
+            # Shadow path deliberately keeps observing after the real SL.
+            for key in ("tp1", "tp2", "tp3"):
+                target = _float(row.get(key))
+                if target and not shadow.get(key) and _hit(side, price, target):
+                    shadow[key] = True
+                    shadow_times.setdefault(key, now_iso)
+                    row_changed = True
+            stop = _float(row.get("sl"))
+            if stop and not shadow.get("sl") and _hit(side, price, stop, is_stop=True):
+                shadow["sl"] = True
+                shadow_times.setdefault("sl", now_iso)
+                row_changed = True
+
+            # Actual outcome is frozen at SL. Later target touches belong only
+            # to the no-SL shadow simulation and must not inflate Basic stats.
+            if not actual.get("sl"):
                 for key in ("tp1", "tp2", "tp3"):
                     target = _float(row.get(key))
-                    if target and not milestones.get(key) and _hit(side, price, target):
-                        milestones[key] = True
-                        row.setdefault("milestone_times", {}).setdefault(key, now_iso)
+                    if target and not actual.get(key) and _hit(side, price, target):
+                        actual[key] = True
+                        actual_times.setdefault(key, now_iso)
                         row_changed = True
-                stop = _float(row.get("sl"))
-                if stop and not milestones.get("sl") and _hit(side, price, stop, is_stop=True):
-                    milestones["sl"] = True
-                    row.setdefault("milestone_times", {}).setdefault("sl", now_iso)
-                    target_times = [((row.get("milestone_times") or {}).get(k)) for k in ("tp2", "tp3")]
-                    target_times = [x for x in target_times if x]
+                if stop and not actual.get("sl") and _hit(side, price, stop, is_stop=True):
+                    actual["sl"] = True
+                    actual_times.setdefault("sl", now_iso)
+                    target_times = [actual_times.get(k) for k in ("tp2", "tp3") if actual_times.get(k)]
                     row["final_status"] = "FULL_PROFIT" if target_times else "SL_HIT"
                     row_changed = True
-                elif (milestones.get("tp3") or milestones.get("tp2")):
-                    stop_at = (row.get("milestone_times") or {}).get("sl")
-                    target_times = [((row.get("milestone_times") or {}).get(k)) for k in ("tp2", "tp3")]
-                    target_times = [x for x in target_times if x]
-                    if target_times and (not stop_at or min(target_times) <= stop_at) and row.get("final_status") != "FULL_PROFIT":
-                        row["final_status"] = "FULL_PROFIT"
-                        row_changed = True
-                entry = _float(row.get("entry"))
-                if entry and price is not None:
+                elif actual.get("tp2") or actual.get("tp3"):
+                    row["final_status"] = "FULL_PROFIT"
+
+                if entry:
                     favorable = (price - entry) / entry * 100 if side == "LONG" else (entry - price) / entry * 100
                     adverse = max(0.0, -favorable)
                     if adverse > float(row.get("max_adverse_pct") or 0):
@@ -197,9 +215,19 @@ def record_scan(signals, prices, scan_id=None):
                     if favorable > float(row.get("max_favorable_pct") or 0):
                         row["max_favorable_pct"] = round(favorable, 4)
                         row_changed = True
-                if row_changed:
-                    row["updated_at"] = now_iso
-                    changed = True
+
+            if entry:
+                shadow_favorable = (price - entry) / entry * 100 if side == "LONG" else (entry - price) / entry * 100
+                shadow_adverse = max(0.0, -shadow_favorable)
+                if shadow_adverse > float(row.get("shadow_max_adverse_pct") or 0):
+                    row["shadow_max_adverse_pct"] = round(shadow_adverse, 4)
+                    row_changed = True
+                if shadow_favorable > float(row.get("shadow_max_favorable_pct") or 0):
+                    row["shadow_max_favorable_pct"] = round(shadow_favorable, 4)
+                    row_changed = True
+            if row_changed:
+                row["updated_at"] = now_iso
+                changed = True
 
         expiry = {"scalp": 24, "day": 72, "hybrid": 72, "swing": 168}
         for row in records:
@@ -398,13 +426,12 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             best_hour = max(eligible_hours, key=lambda x: (x[1]["wins"]/(x[1]["wins"]+x[1]["losses"]), x[1]["signals"]))[0]
 
         # No-SL shadow path continues observing price after SL; snapshots may miss intrainterval extremes.
-        no_sl=list(rows)
         actual_no_sl=[r for r in rows if not (r.get("milestones") or {}).get("sl")]
-        no_sl_mfe=[float(r.get("max_favorable_pct") or 0) for r in no_sl]
-        no_sl_dd=[float(r.get("max_adverse_pct") or 0) for r in no_sl]
-        no_sl_tp1=sum(bool((r.get("milestones") or {}).get("tp1")) for r in rows)
-        no_sl_tp2=sum(bool((r.get("milestones") or {}).get("tp2")) for r in rows)
-        no_sl_tp3=sum(bool((r.get("milestones") or {}).get("tp3")) for r in rows)
+        no_sl_mfe=[float(r.get("shadow_max_favorable_pct") or 0) for r in rows]
+        no_sl_dd=[float(r.get("shadow_max_adverse_pct") or 0) for r in rows]
+        no_sl_tp1=sum(bool((r.get("shadow_milestones") or {}).get("tp1")) for r in rows)
+        no_sl_tp2=sum(bool((r.get("shadow_milestones") or {}).get("tp2")) for r in rows)
+        no_sl_tp3=sum(bool((r.get("shadow_milestones") or {}).get("tp3")) for r in rows)
         ordered=sorted(rows,key=lambda r:_parse(r.get("created_at")) or now)
         gaps=[_minutes_between(ordered[i-1].get("created_at"),ordered[i].get("created_at")) for i in range(1,len(ordered))]
         gaps=[x for x in gaps if x is not None]
