@@ -1,0 +1,245 @@
+"""Persistent shadow strategy analytics for primary/hedge signal evaluation.
+
+Independent from paper trades and exchange execution. Stores one row per accepted or
+rejected qualifying setup in a dedicated database table; no bounded JSON history.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from datetime import datetime, timezone, timedelta
+
+from scanner import db
+
+_TABLE = "signal_strategy_records"
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _iso(value):
+    return value.isoformat()
+
+
+def _price(value):
+    try:
+        result = float(value)
+        return result if result > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _ensure():
+    backend = db._detect_backend()
+    with db._lock:
+        if backend == "postgres":
+            with db._pg_conn() as conn:
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS signal_strategy_records (
+                        id TEXT PRIMARY KEY, symbol TEXT NOT NULL, role TEXT NOT NULL,
+                        side TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
+                        fingerprint TEXT NOT NULL, data JSONB NOT NULL
+                    )
+                """)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_signal_strategy_active ON signal_strategy_records(symbol, status)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_signal_strategy_created ON signal_strategy_records(created_at)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_signal_strategy_fingerprint ON signal_strategy_records(fingerprint, created_at)")
+                conn.commit()
+        else:
+            con = db._sqlite_conn()
+            con.executescript("""
+                CREATE TABLE IF NOT EXISTS signal_strategy_records (
+                    id TEXT PRIMARY KEY, symbol TEXT NOT NULL, role TEXT NOT NULL,
+                    side TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL, data TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_signal_strategy_active ON signal_strategy_records(symbol, status);
+                CREATE INDEX IF NOT EXISTS idx_signal_strategy_created ON signal_strategy_records(created_at);
+                CREATE INDEX IF NOT EXISTS idx_signal_strategy_fingerprint ON signal_strategy_records(fingerprint, created_at);
+            """)
+            con.commit()
+            con.close()
+
+
+def _decode(row):
+    if not row:
+        return None
+    data = row["data"]
+    if isinstance(data, str):
+        data = json.loads(data)
+    return data
+
+
+def _query(sql, params=()):
+    backend = db._detect_backend()
+    with db._lock:
+        if backend == "postgres":
+            with db._pg_conn() as conn:
+                rows = conn.execute(sql.replace("?", "%s"), params).fetchall()
+                return [_decode(r) for r in rows]
+        con = db._sqlite_conn()
+        rows = con.execute(sql, params).fetchall()
+        con.close()
+        return [_decode(r) for r in rows]
+
+
+def _write(row):
+    backend = db._detect_backend()
+    payload = json.dumps(row, separators=(",", ":"))
+    with db._lock:
+        if backend == "postgres":
+            with db._pg_conn() as conn:
+                conn.execute("""
+                    INSERT INTO signal_strategy_records
+                    (id,symbol,role,side,status,created_at,fingerprint,data)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
+                    ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,data=EXCLUDED.data
+                """, (row["id"],row["symbol"],row["role"],row["side"],row["status"],row["created_at"],row["fingerprint"],payload))
+                conn.commit()
+        else:
+            con = db._sqlite_conn()
+            con.execute("""
+                INSERT INTO signal_strategy_records
+                (id,symbol,role,side,status,created_at,fingerprint,data)
+                VALUES (?,?,?,?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET status=excluded.status,data=excluded.data
+            """, (row["id"],row["symbol"],row["role"],row["side"],row["status"],row["created_at"],row["fingerprint"],payload))
+            con.commit()
+            con.close()
+
+
+def _fingerprint(symbol, side, style, entry, stop, tp1):
+    raw = "|".join((symbol,side,style,f"{entry:.8f}",f"{stop:.8f}",f"{tp1:.8f}"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _hit(side, price, target, stop=False):
+    if not price or not target:
+        return False
+    if stop:
+        return price <= target if side == "LONG" else price >= target
+    return price >= target if side == "LONG" else price <= target
+
+
+def _pnl(row, exit_price):
+    entry = float(row["entry"])
+    move = ((exit_price-entry)/entry)*100
+    if row["side"] == "SHORT":
+        move = -move
+    return round(move / 100.0, 8)  # $1 USDT notional per accepted signal
+
+
+def _resolve(row, price, now):
+    if row.get("status") != "RUNNING":
+        return False
+    if _hit(row["side"], price, _price(row.get("tp1"))):
+        row.update(status="TP1", resolved_at=now, exit_price=price, pnl_usdt=_pnl(row, price))
+    elif _hit(row["side"], price, _price(row.get("sl")), stop=True):
+        row.update(status="SL", resolved_at=now, exit_price=price, pnl_usdt=_pnl(row, price))
+    else:
+        return False
+    _write(row)
+    return True
+
+
+def record_scan(signals, prices, scan_id=None):
+    """Update active shadow positions, then classify each unique qualifying setup."""
+    _ensure()
+    now = _iso(_now())
+    price_map = prices if isinstance(prices, dict) else {}
+    # Only active rows are fetched; history is never loaded into the scan loop.
+    active = _query("SELECT data FROM signal_strategy_records WHERE status='RUNNING'")
+    by_symbol = {}
+    for row in active:
+        by_symbol.setdefault(row["symbol"], []).append(row)
+    for symbol, rows in by_symbol.items():
+        price = _price(price_map.get(symbol))
+        if price is not None:
+            for row in rows:
+                _resolve(row, price, now)
+
+    received = added = hedges = rejected = duplicates = invalid = 0
+    for signal in signals or []:
+        received += 1
+        if not isinstance(signal, dict):
+            invalid += 1
+            continue
+        symbol = str(signal.get("symbol") or signal.get("coin") or "").upper().replace("/","").replace("-","")
+        side = str(signal.get("side") or signal.get("direction") or "").upper()
+        entry = _price(signal.get("entry") or signal.get("entry_price"))
+        stop = _price(signal.get("stop_loss") or signal.get("sl"))
+        tp1 = _price(signal.get("tp1") or signal.get("take_profit_1"))
+        if not symbol or side not in ("LONG","SHORT") or not entry or not stop or not tp1:
+            invalid += 1
+            continue
+        styles = signal.get("styles")
+        style = str((styles[0] if isinstance(styles,(list,tuple)) and styles else signal.get("style") or signal.get("trade_style") or "day")).lower()
+        fp = _fingerprint(symbol,side,style,entry,stop,tp1)
+        recent = _query("SELECT data FROM signal_strategy_records WHERE fingerprint=? AND created_at>=?", (fp,_iso(_now()-timedelta(minutes=90))))
+        if recent:
+            duplicates += 1
+            continue
+        current = _query("SELECT data FROM signal_strategy_records WHERE symbol=? AND status='RUNNING'", (symbol,))
+        primary = next((r for r in current if r["role"]=="PRIMARY"),None)
+        hedge = next((r for r in current if r["role"]=="HEDGE"),None)
+        if primary is None:
+            role, status = "PRIMARY", "RUNNING"
+            added += 1
+        elif side == primary["side"]:
+            role, status = "REJECTED", "REJECTED"
+            rejected += 1
+        elif hedge is None:
+            role, status = "HEDGE", "RUNNING"
+            hedges += 1
+        else:
+            role, status = "REJECTED", "REJECTED"
+            rejected += 1
+        row = {
+            "id":uuid.uuid4().hex,"symbol":symbol,"role":role,"side":side,"style":style,
+            "status":status,"created_at":now,"fingerprint":fp,"entry":entry,"sl":stop,
+            "tp1":tp1,"tp2":_price(signal.get("tp2")),"tp3":_price(signal.get("tp3")),
+            "resolved_at":None,"exit_price":None,"pnl_usdt":0.0,
+            "notional_usdt":1.0,"scan_id":str(scan_id) if scan_id is not None else None,
+        }
+        _write(row)
+        # If price is already through a level, resolve immediately.
+        current_price = _price(price_map.get(symbol))
+        if status=="RUNNING" and current_price is not None:
+            _resolve(row,current_price,now)
+    return {"received":received,"primary_added":added,"hedge_added":hedges,
+            "rejected":rejected,"duplicates":duplicates,"invalid":invalid}
+
+
+def summary():
+    _ensure()
+    rows = _query("SELECT data FROM signal_strategy_records")
+    def group(items):
+        resolved=[r for r in items if r.get("status") in ("TP1","SL")]
+        wins=sum(r["status"]=="TP1" for r in resolved)
+        losses=sum(r["status"]=="SL" for r in resolved)
+        pnl=round(sum(float(r.get("pnl_usdt") or 0) for r in resolved),8)
+        return {"signals":len(items),"resolved":len(resolved),"running":sum(r.get("status")=="RUNNING" for r in items),
+                "wins":wins,"losses":losses,"win_rate":round(wins/len(resolved)*100,2) if resolved else 0,
+                "pnl_usdt":pnl,"rejected":sum(r.get("status")=="REJECTED" for r in items)}
+    primary=[r for r in rows if r.get("role")=="PRIMARY"]
+    hedge=[r for r in rows if r.get("role")=="HEDGE"]
+    rejected=[r for r in rows if r.get("role")=="REJECTED"]
+    combined=primary+hedge
+    return {"ok":True,"basis":"1 USDT notional per accepted signal; gross price-move PnL, excludes fees/funding/slippage",
+            "primary":group(primary),"hedge":group(hedge),"rejected":group(rejected),
+            "combined":group(combined),"total_events":len(rows)}
+
+
+def clear():
+    _ensure()
+    backend=db._detect_backend()
+    with db._lock:
+        if backend=="postgres":
+            with db._pg_conn() as conn:
+                conn.execute("DELETE FROM signal_strategy_records")
+                conn.commit()
+        else:
+            con=db._sqlite_conn(); con.execute("DELETE FROM signal_strategy_records"); con.commit(); con.close()
+    return {"ok":True}

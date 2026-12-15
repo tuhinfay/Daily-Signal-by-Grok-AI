@@ -3566,6 +3566,11 @@ def run_scan(top_n: int = 12):
             signal_analytics.record_scan(signals, prices, scan_id=scan_marker)
         except Exception as analytics_exc:
             print("[signal-analytics] scan update skipped:", str(analytics_exc)[:180])
+        try:
+            from scanner import signal_strategy_analytics
+            signal_strategy_analytics.record_scan(signals, prices, scan_id=scan_marker)
+        except Exception as strategy_exc:
+            print("[signal-strategy-analytics] scan update skipped:", str(strategy_exc)[:180])
         for public_signal in signals:
             try: social_publishing.enqueue_auto_event("signal", public_signal)
             except Exception as social_exc: print("[social-publishing] signal post skipped:", str(social_exc)[:180])
@@ -4876,6 +4881,26 @@ def update_signal_analytics_settings(body: Dict[str, Any]):
 @app.delete("/api/signal-analytics")
 def clear_signal_analytics():
     return signal_analytics.clear()
+
+
+@app.get("/api/signal-strategy-analytics")
+def api_signal_strategy_analytics():
+    from scanner import signal_strategy_analytics
+    try:
+        return signal_strategy_analytics.summary()
+    except Exception as exc:
+        print("[signal-strategy-analytics] summary unavailable:", str(exc)[:180])
+        return JSONResponse({"ok": False, "error": "Strategy analytics unavailable"}, status_code=503)
+
+
+@app.delete("/api/signal-strategy-analytics")
+def clear_signal_strategy_analytics():
+    from scanner import signal_strategy_analytics
+    try:
+        return signal_strategy_analytics.clear()
+    except Exception as exc:
+        print("[signal-strategy-analytics] clear failed:", str(exc)[:180])
+        return JSONResponse({"ok": False, "error": "Could not clear strategy analytics"}, status_code=503)
 
 
 @app.get("/api/broadcast/settings")
@@ -6438,6 +6463,11 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="note" id="signalAnalyticsNote">Signals are tracked independently. Repeated same-coin/same-direction/same-style scan refreshes within 90 minutes are deduplicated.</div>
       <details class="analytics-advanced-results"><summary>Advanced Statistics · ROI, SL & no-SL analysis, risk and timing</summary><div id="signalAnalyticsAdvancedStats"></div></details>
       <details class="analytics-advanced-results"><summary>Tracking Diagnostics</summary><div id="signalAnalyticsDiag" class="analytics-diagnostic">Waiting for scan diagnostics...</div></details>
+      <details class="analytics-advanced-results" id="signalStrategyComparison"><summary>Primary vs Hedge Strategy · Persistent Shadow Tracking</summary>
+        <div id="signalStrategyStats" class="analytics-roi-grid"><div class="hint">Loading strategy comparison...</div></div>
+        <div class="hint">One active Primary per coin; one opposite-direction Hedge is allowed while Primary is active. Same-direction repeats and extra Hedge setups are counted as Rejected. Each accepted signal uses 1 USDT notional; gross price-move PnL excludes fees, funding and slippage. This is shadow analysis only, not exchange execution.</div>
+        <div class="actions"><button class="btn dim" onclick="loadSignalStrategyAnalytics()">Refresh Strategy Stats</button><button class="btn bad" onclick="clearSignalStrategyAnalytics()">Clear Strategy History</button></div>
+      </details>
       <div id="signalAnalyticsRecent"></div>
       <div class="actions">
         <button class="btn dim" id="signalAnalyticsToggle" onclick="toggleSignalAnalytics()">Disable Tracking</button>
@@ -7874,7 +7904,7 @@ async function loadSignalAnalytics(){
  ids.forEach((id,i)=>{const el=document.getElementById('signalAnalytics'+id);if(el&&String(el.value).trim()!=='')params.set(keys[i],el.value);});
  try{
   const response=await fetch('/api/signal-analytics?'+params.toString());if(!response.ok)throw new Error('Analytics request failed');
-  const d=await response.json();signalAnalyticsEnabled=!!d.enabled;
+  const d=await response.json();signalAnalyticsEnabled=!!d.enabled;loadSignalStrategyAnalytics();
   const status=document.getElementById('signalAnalyticsStatus'),toggle=document.getElementById('signalAnalyticsToggle');
   if(status){status.textContent=d.enabled?'TRACKING ON':'TRACKING OFF';status.className='tag '+(d.enabled?'up':'dn');}
   if(toggle)toggle.textContent=d.enabled?'Disable Tracking':'Enable Tracking';
@@ -7893,6 +7923,19 @@ async function loadSignalAnalytics(){
   const recent=document.getElementById('signalAnalyticsRecent');
   if(recent){const rows=d.recent||[];recent.innerHTML=rows.length?rows.slice(0,12).map(r=>'<div class="list-row"><span><b>'+analyticsEsc(r.symbol)+'</b> <small>'+analyticsEsc(r.side)+' · '+analyticsEsc(r.style)+' · DD '+Number(r.max_adverse_pct||0)+'%</small></span><b>'+analyticsEsc(r.result||r.final_status||'RUNNING')+'</b></div>').join(''):'<div class="empty">No tracked signals match these filters.</div>';}
  }catch(e){const root=document.getElementById('signalAnalyticsRecent');if(root)root.textContent='Analytics data temporarily unavailable.';}
+}
+async function loadSignalStrategyAnalytics(){
+ const root=document.getElementById('signalStrategyStats');if(!root)return;
+ try{
+  const r=await fetch('/api/signal-strategy-analytics');if(!r.ok)throw new Error('Request failed');
+  const d=await r.json();const groups=[['Primary · No Hedge',d.primary],['Hedge Only',d.hedge],['Rejected Setups',d.rejected],['Combined · Primary + Hedge',d.combined]];
+  root.innerHTML=groups.map(([name,g])=>'<div class="metric"><label>'+name+'</label><b>'+Number(g.signals||0)+' signals · '+Number(g.win_rate||0)+'% WR</b><small>'+g.wins+' TP1 · '+g.losses+' SL · '+g.running+' running · '+g.rejected+' rejected</small><small>Gross PNL: '+(Number(g.pnl_usdt||0)>=0?'+':'')+Number(g.pnl_usdt||0).toFixed(6)+' USDT</small></div>').join('');
+ }catch(e){root.innerHTML='<div class="hint">Strategy analytics temporarily unavailable.</div>';}
+}
+async function clearSignalStrategyAnalytics(){
+ if(!confirm('Clear only Primary/Hedge strategy analytics history? Existing Signal Analytics, My Trades and exchange data will remain unchanged.'))return;
+ try{const r=await fetch('/api/signal-strategy-analytics',{method:'DELETE'});if(!r.ok)throw new Error('Clear failed');await loadSignalStrategyAnalytics();toast('Strategy history cleared');}
+ catch(e){toast(e.message||'Could not clear strategy history');}
 }
 async function toggleSignalAnalytics(){
  try{const r=await fetch('/api/signal-analytics/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!signalAnalyticsEnabled})});if(!r.ok)throw new Error('Settings update failed');await loadSignalAnalytics();}
