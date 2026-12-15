@@ -331,13 +331,17 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             rs=str(row.get("style") or "day").lower(); sd=str(row.get("side") or "").upper()
             sym=str(row.get("symbol") or "").upper(); tf=str(row.get("entry_timeframe") or "").lower()
             score=int(row.get("score") or 0); times=row.get("milestone_times") or {}
-            tp1_at,sl_at=times.get("tp1"),times.get("sl")
+            sl_at=times.get("sl")
             milestones=row.get("milestones") or {}
-            if tp1_at or sl_at:
-                won=bool(tp1_at and (not sl_at or tp1_at<=sl_at))
-                lost=bool(sl_at and (not tp1_at or sl_at<tp1_at))
+            tp_hits=[times.get(key) for key in ("tp1","tp2","tp3") if times.get(key)]
+            first_tp=min((_parse(value) for value in tp_hits if _parse(value)), default=None)
+            sl_dt=_parse(sl_at) if sl_at else None
+            if first_tp or sl_dt:
+                # Any actual TP reached before (or on the same observed scan as) SL is a win.
+                won=bool(first_tp and (not sl_dt or first_tp<=sl_dt))
+                lost=bool(sl_dt and (not first_tp or sl_dt<first_tp))
             else:
-                won=bool(milestones.get("tp1"))
+                won=any(bool(milestones.get(key)) for key in ("tp1","tp2","tp3"))
                 lost=bool(milestones.get("sl")) and not won
             status=str(row.get("final_status") or "RUNNING").upper()
             if style!="all" and rs!=style: continue
