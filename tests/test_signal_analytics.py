@@ -26,8 +26,8 @@ class TestSignalAnalytics(unittest.TestCase):
 
     def test_legacy_post_sl_milestones_are_moved_to_shadow_only(self):
         created = signal_analytics._now().isoformat()
-        sl_time = (signal_analytics._now()).isoformat()
-        tp1_time = (signal_analytics._now()).isoformat()
+        sl_time = "2026-12-15T00:00:00+00:00"
+        tp1_time = "2026-12-15T00:01:00+00:00"
         self.state["records"] = [{
             "id": "legacy", "symbol": "BTCUSDT", "side": "LONG", "style": "day",
             "entry": 100, "sl": 95, "tp1": 105, "tp2": 110, "tp3": 115,
