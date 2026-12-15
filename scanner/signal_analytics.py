@@ -355,8 +355,12 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             milestone_filter = str(milestone or "all").lower()
             if milestone_filter != "all":
                 hit_map = row.get("milestones") or {}
+                hit_times = row.get("milestone_times") or {}
                 if milestone_filter == "full":
                     if not (hit_map.get("tp2") or hit_map.get("tp3")): continue
+                elif milestone_filter == "tp1_sl":
+                    tp1_at, sl_at = _parse(hit_times.get("tp1")), _parse(hit_times.get("sl"))
+                    if not (hit_map.get("tp1") and hit_map.get("sl") and tp1_at and sl_at and tp1_at < sl_at): continue
                 elif milestone_filter in {"tp1", "tp2", "tp3", "sl"} and not hit_map.get(milestone_filter): continue
             if outcome=="win" and not won: continue
             if outcome=="loss" and not lost: continue
@@ -414,16 +418,49 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
                      "roi_pct": round(sl_pnl/(amount*sl_count)*100, 4) if sl_count else 0,
                      "notional_usdt": round(amount*sl_count, 4)}
 
-        # Compact risk-adjusted core metrics use a consistent TP1-or-SL exit model.
+        # Net PNL / expected value retain the conservative TP1-or-SL scenario.
+        # Average R instead uses the highest actual TP milestone observed before SL.
         resolved_pnls = []
-        r_wins = []
-        r_losses = []
+        r_values = []
         side_stats = {"LONG": {"signals": 0, "wins": 0, "losses": 0},
                       "SHORT": {"signals": 0, "wins": 0, "losses": 0}}
         streak = 0
         max_win_streak = max_loss_streak = 0
         best_streak = worst_streak = 0
-        for row in sorted(rows, key=lambda r: _parse(r.get("created_at")) or now):
+
+        def observed_r(row):
+            entry, stop = _float(row.get("entry")), _float(row.get("sl"))
+            if not entry or not stop:
+                return None
+            risk_pct = abs(entry-stop)/entry*100
+            if not risk_pct:
+                return None
+            if row.get("result") == "LOSS":
+                return -1.0
+            hit_map = row.get("milestones") or {}
+            hit_times = row.get("milestone_times") or {}
+            sl_at = _parse(hit_times.get("sl"))
+            reached = []
+            for key in ("tp1", "tp2", "tp3"):
+                if not hit_map.get(key):
+                    continue
+                tp_at = _parse(hit_times.get(key))
+                # Legacy rows without event timestamps retain their milestone flag;
+                # timestamped rows must have reached TP no later than the SL.
+                if sl_at and tp_at and tp_at > sl_at:
+                    continue
+                if sl_at and not tp_at:
+                    continue
+                reached.append(key)
+            target_key = reached[-1] if reached else ("tp1" if row.get("result") == "WIN" else None)
+            target = _float(row.get(target_key)) if target_key else None
+            if not target:
+                return None
+            reward_pct = abs(target-entry)/entry*100
+            return reward_pct/risk_pct
+
+        ordered_resolved = sorted(rows, key=lambda r: _parse(r.get("created_at")) or now)
+        for row in ordered_resolved:
             result = row.get("result")
             if result not in ("WIN", "LOSS"):
                 continue
@@ -434,20 +471,16 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             if result == "WIN" and target:
                 reward_pct = abs(target-entry)/entry*100
                 pnl = amount * reward_pct / 100
-                r_value = reward_pct/risk_pct if risk_pct else 0
-                r_wins.append(r_value)
-                if streak >= 0:
-                    streak += 1
-                else:
-                    streak = 1
-                max_win_streak = max(max_win_streak, streak)
             else:
                 pnl = -amount * risk_pct / 100
-                r_losses.append(abs(pnl))
-                if streak <= 0:
-                    streak -= 1
-                else:
-                    streak = -1
+            r_value = observed_r(row)
+            if r_value is not None:
+                r_values.append(r_value)
+            if result == "WIN":
+                streak = streak + 1 if streak >= 0 else 1
+                max_win_streak = max(max_win_streak, streak)
+            else:
+                streak = streak - 1 if streak <= 0 else -1
                 max_loss_streak = max(max_loss_streak, abs(streak))
             resolved_pnls.append(pnl)
             side_key = row.get("side") if row.get("side") in side_stats else None
@@ -458,20 +491,37 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
         gross_loss = abs(sum(x for x in resolved_pnls if x < 0))
         net_pnl = sum(resolved_pnls)
         expected_value = net_pnl/len(resolved_pnls) if resolved_pnls else 0
-        r_values = r_wins + [-1.0 for _ in r_losses]
         entry_hours = {}
         for row in rows:
             created = _parse(row.get("created_at"))
-            if created:
-                hour = created.astimezone(ZoneInfo("Asia/Dhaka")).hour
-                bucket = entry_hours.setdefault(hour, {"signals": 0, "wins": 0, "losses": 0})
-                bucket["signals"] += 1
-                if row.get("result") == "WIN": bucket["wins"] += 1
-                elif row.get("result") == "LOSS": bucket["losses"] += 1
-        best_hour = None
+            if not created:
+                continue
+            hour = created.astimezone(ZoneInfo("Asia/Dhaka")).hour
+            bucket = entry_hours.setdefault(hour, {"signals": 0, "wins": 0, "losses": 0, "r_values": []})
+            bucket["signals"] += 1
+            if row.get("result") == "WIN":
+                bucket["wins"] += 1
+            elif row.get("result") == "LOSS":
+                bucket["losses"] += 1
+            r_value = observed_r(row)
+            if r_value is not None:
+                bucket["r_values"].append(r_value)
+        top_entry_hours = []
         eligible_hours = [(h, v) for h, v in entry_hours.items() if v["wins"] + v["losses"] >= 2]
-        if eligible_hours:
-            best_hour = max(eligible_hours, key=lambda x: (x[1]["wins"]/(x[1]["wins"]+x[1]["losses"]), x[1]["signals"]))[0]
+        eligible_hours.sort(key=lambda x: (
+            x[1]["wins"]/(x[1]["wins"]+x[1]["losses"]),
+            sum(x[1]["r_values"])/len(x[1]["r_values"]) if x[1]["r_values"] else -999,
+            x[1]["wins"]+x[1]["losses"],
+        ), reverse=True)
+        for hour, bucket in eligible_hours[:4]:
+            resolved_hour = bucket["wins"] + bucket["losses"]
+            top_entry_hours.append({
+                "hour": hour, "signals": bucket["signals"], "resolved": resolved_hour,
+                "wins": bucket["wins"], "losses": bucket["losses"],
+                "win_rate": round(bucket["wins"]*100/resolved_hour, 1),
+                "average_r": round(sum(bucket["r_values"])/len(bucket["r_values"]), 3) if bucket["r_values"] else None,
+            })
+        best_hour = top_entry_hours[0]["hour"] if top_entry_hours else None
 
         # No-SL shadow path continues observing price after SL; snapshots may miss intrainterval extremes.
         actual_no_sl=[r for r in rows if not (r.get("milestones") or {}).get("sl")]
@@ -509,7 +559,7 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
                 "expected_value_usdt":round(expected_value,6),"average_pnl_usdt":round(expected_value,6),
                 "average_r":round(sum(r_values)/len(r_values),3) if r_values else 0,
                 "max_win_streak":max_win_streak,"max_loss_streak":max_loss_streak,
-                "best_entry_hour_dhaka":best_hour,"entry_hour_sample_count":sum(v["signals"] for v in entry_hours.values()),
+                "best_entry_hour_dhaka":best_hour,"top_entry_hours_dhaka":top_entry_hours,"entry_hour_sample_count":sum(v["signals"] for v in entry_hours.values()),
                 "long":side_stats["LONG"],"short":side_stats["SHORT"]},
             "signal_gap":{"average_minutes":round(sum(gaps)/len(gaps),1) if gaps else None,
                 "minimum_minutes":round(min(gaps),1) if gaps else None,"maximum_minutes":round(max(gaps),1) if gaps else None,
