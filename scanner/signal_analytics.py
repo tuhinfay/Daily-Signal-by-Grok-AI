@@ -146,7 +146,7 @@ def record_scan(signals, prices, scan_id=None):
             records.append({
                 "id": uuid.uuid4().hex,
                 "symbol": symbol, "side": side, "style": candidate["style"],
-                "score": score,
+                "score": score, "quality": str(signal.get("quality") or "").upper(),
                 "entry": entry, "sl": stop, "tp1": tp1, "tp2": tp2, "tp3": tp3,
                 "created_at": now_iso, "updated_at": now_iso,
                 "entry_timeframe": str(signal.get("entry_timeframe") or signal.get("timeframe") or ""),
@@ -233,7 +233,7 @@ def _minutes_between(start, end):
 
 
 def summary(period="today", style="all", side="all", outcome="all", drawdown="all",
-            symbol="all", timeframe="all", min_score=None, max_score=None, amount=1.0):
+            symbol="all", timeframe="all", min_score=None, max_score=None, amount=1.0, quality="all", milestone="all"):
     with _LOCK:
         state=_load(); now=_now(); yesterday_end=None
         if period=="today":
@@ -279,6 +279,14 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             if tf_filter!="all" and tf!=tf_filter: continue
             if min_score is not None and score<min_score: continue
             if max_score is not None and score>max_score: continue
+            quality_filter = str(quality or "all").upper()
+            if quality_filter != "ALL" and str(row.get("quality") or "UNKNOWN").upper() != quality_filter: continue
+            milestone_filter = str(milestone or "all").lower()
+            if milestone_filter != "all":
+                hit_map = row.get("milestones") or {}
+                if milestone_filter == "full":
+                    if not (hit_map.get("tp2") or hit_map.get("tp3")): continue
+                elif milestone_filter in {"tp1", "tp2", "tp3", "sl"} and not hit_map.get(milestone_filter): continue
             if outcome=="win" and not won: continue
             if outcome=="loss" and not lost: continue
             if outcome=="running" and status!="RUNNING": continue
@@ -410,7 +418,8 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
         return {
             "enabled":bool(state.get("enabled",True)),"period":period,
             "filters":{"style":style,"side":side,"outcome":outcome,"drawdown":drawdown,"symbol":symbol_filter,
-                "timeframe":tf_filter,"min_score":min_score,"max_score":max_score,"amount":amount},
+                "timeframe":tf_filter,"min_score":min_score,"max_score":max_score,"amount":amount,
+                "quality":str(quality or "all").upper(),"milestone":str(milestone or "all").lower()},
             "total":total,"unique_coins":len({r.get("symbol") for r in rows}),"wins":wins,"losses":losses,
             "win_ratio":round(wins*100/resolved,1) if resolved else 0,"resolved":resolved,
             "tp1_hit":tp1,"tp2_hit":tp2,"tp3_hit":tp3,"full_profit":full,"sl_hit":sl,"running":running,"expired":expired,
