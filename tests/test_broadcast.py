@@ -24,6 +24,19 @@ class BroadcastTests(unittest.TestCase):
         self.assertFalse(broadcast.get_settings()["enabled"])
         self.assertFalse(broadcast.token_valid("anything"))
 
+    def test_multiple_destination_profiles_have_independent_tokens_and_rotation(self):
+        first = broadcast.create_profile("YouTube", "YouTube", "signals_running", 60)
+        second = broadcast.create_profile("OBS", "OBS", "all", 0)
+        broadcast.set_enabled(True)
+        self.assertTrue(broadcast.token_valid(first["token"]))
+        self.assertTrue(broadcast.token_valid(second["token"]))
+        self.assertEqual(second["profile"]["rotation_seconds"], 0)
+        rotated = broadcast.update_profile(first["profile"]["id"], rotate=True)
+        self.assertFalse(broadcast.token_valid(first["token"]))
+        self.assertTrue(broadcast.token_valid(rotated["token"]))
+        broadcast.revoke_profile(second["profile"]["id"])
+        self.assertFalse(broadcast.token_valid(second["token"]))
+
     def test_token_only_works_when_enabled_and_rotation_revokes_old_token(self):
         token1 = broadcast.rotate_token()["token"]
         self.assertFalse(broadcast.token_valid(token1))
