@@ -46,7 +46,7 @@ def get_settings():
     return {"enabled": bool(state.get("enabled", False)),
             "token_configured": bool(profiles),
             "profiles": [{"id": p.get("id"), "label": p.get("label"), "platform": p.get("platform"),
-                          "content": p.get("content", "all"), "rotation_seconds": int(p.get("rotation_seconds") or 30),
+                          "content": p.get("content", "all"), "rotation_seconds": int(p.get("rotation_seconds", 30)),
                           "enabled": bool(p.get("enabled", True))}
                          for p in profiles],
             "updated_at": state.get("updated_at")}
@@ -104,7 +104,7 @@ def update_profile(profile_id, **changes):
             profile["content"] = changes["content"]
         if "rotation_seconds" in changes:
             try:
-                profile["rotation_seconds"] = max(5, min(300, int(changes["rotation_seconds"])))
+                profile["rotation_seconds"] = max(0, min(300, int(changes["rotation_seconds"])))
             except (TypeError, ValueError):
                 pass
         if "enabled" in changes:
