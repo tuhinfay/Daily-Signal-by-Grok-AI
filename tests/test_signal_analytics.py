@@ -101,6 +101,7 @@ class TestSignalAnalytics(unittest.TestCase):
             "entry": 100,
             "sl": 95,
             "tp1": 105,
+            "tp2": 110,
             "style": "day",
         }
 
@@ -134,6 +135,9 @@ class TestSignalAnalyticsFilters(unittest.TestCase):
         self.patch=patch.object(signal_analytics,"_load",side_effect=lambda:json.loads(json.dumps(self.state)))
         self.patch.start()
         self.addCleanup(self.patch.stop)
+        self.save_patch=patch.object(signal_analytics,"_save")
+        self.save_patch.start()
+        self.addCleanup(self.save_patch.stop)
 
     def test_win_loss_ratio_and_filters(self):
         result=signal_analytics.summary("all")
