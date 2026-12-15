@@ -6403,7 +6403,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <select id="broadcastProfileRotation"><option value="0">Rotation OFF</option><option value="5">5 sec</option><option value="10">10 sec</option><option value="15">15 sec</option><option value="20">20 sec</option><option value="30" selected>30 sec</option><option value="45">45 sec</option><option value="60">1 min</option><option value="90">1.5 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select>
       </div>
       <div class="actions"><button class="btn" onclick="createBroadcastProfile()">＋ Create Destination Token</button><button class="btn dim" onclick="openBroadcastStudio()">Open Screen</button></div>
-      <div id="broadcastTokenWrap" style="display:none" class="broadcast-token-result"><input id="broadcastTokenValue" readonly><div class="actions"><button class="btn dim" onclick="copyBroadcastToken()">Copy Token</button><button class="btn dim" onclick="copyBroadcastUrl()">Copy URL</button></div></div>
+      <div id="broadcastTokenWrap" style="display:none" class="broadcast-token-result"><label>API Token</label><input id="broadcastTokenValue" readonly><div class="actions"><button class="btn dim" onclick="copyBroadcastToken()">Copy Token</button></div><label style="display:block;margin-top:9px">Broadcast URL</label><input id="broadcastUrlValue" readonly><div class="actions"><button class="btn dim" onclick="copyBroadcastUrl()">Copy URL</button></div></div>
       <div id="broadcastProfiles" class="broadcast-profiles"></div>
       <div class="hint" id="broadcastHelp">Each destination has its own read-only token and content scope. Tokens are stored as hashes; save the generated URL securely because it is shown only once.</div>
     </div>
@@ -6436,7 +6436,6 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       </details>
       <div class="stats" id="signalAnalyticsStats"></div>
       <div class="note" id="signalAnalyticsNote">Signals are tracked independently. Repeated same-coin/same-direction/same-style scan refreshes within 90 minutes are deduplicated.</div>
-      <div class="analytics-tabs"><span>OVERVIEW</span><span>PERFORMANCE</span><span>RISK & TIMING</span></div>
       <details class="analytics-advanced-results"><summary>Advanced Statistics · ROI, SL & no-SL analysis, risk and timing</summary><div id="signalAnalyticsAdvancedStats"></div></details>
       <details class="analytics-advanced-results"><summary>Tracking Diagnostics</summary><div id="signalAnalyticsDiag" class="analytics-diagnostic">Waiting for scan diagnostics...</div></details>
       <div id="signalAnalyticsRecent"></div>
@@ -7911,23 +7910,23 @@ async function setBroadcastEnabled(enabled){
  try{const r=await fetch('/api/broadcast/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw new Error('Could not change broadcast state');await loadBroadcastSettings();toast(enabled?'Broadcast enabled':'Broadcast disabled');}
  catch(e){const box=document.getElementById('broadcastEnabled');if(box)box.checked=!enabled;toast(e.message||'Broadcast setting failed');}
 }
-async function copyTextCompat(value){
+async function copyTextCompat(value,fallbackId){
  const textValue=String(value||'');if(!textValue)return false;
  try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(textValue);return true;}}catch(e){}
  const field=document.createElement('textarea');field.value=textValue;field.setAttribute('readonly','');field.style.position='fixed';field.style.opacity='0';field.style.left='-9999px';document.body.appendChild(field);field.focus();field.select();field.setSelectionRange(0,field.value.length);
  let ok=false;try{ok=document.execCommand('copy');}catch(e){}field.remove();
- if(!ok){const manual=document.getElementById('broadcastTokenValue');if(manual){manual.value=textValue;manual.focus();manual.select();}return false;}return true;
+ if(!ok){const manual=document.getElementById(fallbackId||'broadcastTokenValue');if(manual){manual.value=textValue;manual.focus();manual.select();}return false;}return true;
 }
 async function createBroadcastProfile(){
  try{const body={label:document.getElementById('broadcastProfileLabel')?.value||'Broadcast',platform:document.getElementById('broadcastProfilePlatform')?.value||'General',content:document.getElementById('broadcastProfileContent')?.value||'all',rotation_seconds:Number(document.getElementById('broadcastProfileRotation')?.value||30)};
  const r=await fetch('/api/broadcast/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();if(!r.ok||!d.token)throw new Error(d.error||'Token creation failed');
  window._broadcastToken=d.token;const wrap=document.getElementById('broadcastTokenWrap'),field=document.getElementById('broadcastTokenValue');if(wrap)wrap.style.display='block';if(field)field.value=d.token;
- const copied=await copyTextCompat(broadcastUrl());toast(copied?'Destination URL created and copied':'URL created. Copy it from the field below.');await loadBroadcastProfiles();
+ const url=broadcastUrl(),urlField=document.getElementById('broadcastUrlValue');if(urlField)urlField.value=url;const copied=await copyTextCompat(url,'broadcastUrlValue');toast(copied?'Destination URL created and copied':'URL created. Copy it from the URL field below.');await loadBroadcastProfiles();
  }catch(e){toast(e.message||'Token generation failed');}
 }
-async function copyBroadcastToken(){if(!window._broadcastToken){toast('Create or rotate a destination token first');return;}toast(await copyTextCompat(window._broadcastToken)?'Token copied':'Select the token field and copy manually');}
+async function copyBroadcastToken(){if(!window._broadcastToken){toast('Create or rotate a destination token first');return;}toast(await copyTextCompat(window._broadcastToken,'broadcastTokenValue')?'Token copied':'Select the token field and copy manually');}
 function broadcastUrl(){const token=window._broadcastToken;return token?location.origin+'/broadcast?token='+encodeURIComponent(token):'';}
-async function copyBroadcastUrl(){const url=broadcastUrl();if(!url){toast('Create a destination token first');return;}toast(await copyTextCompat(url)?'Broadcast URL copied':'Select the URL/token field and copy manually');}
+async function copyBroadcastUrl(){const url=broadcastUrl();if(!url){toast('Create a destination token first');return;}const field=document.getElementById('broadcastUrlValue');if(field)field.value=url;toast(await copyTextCompat(url,'broadcastUrlValue')?'Broadcast URL copied':'Select the URL field and copy manually');}
 function openBroadcastStudio(){const url=broadcastUrl();if(!url){toast('Create a destination token first');return;}window.open(url,'dailySignalBroadcast','noopener,noreferrer');}
 async function loadBroadcastProfiles(){
  try{const d=await(await fetch('/api/broadcast/profiles')).json(),root=document.getElementById('broadcastProfiles');if(!root)return;
@@ -7935,7 +7934,7 @@ async function loadBroadcastProfiles(){
  }catch(e){}
 }
 async function rotateBroadcastProfile(id){
- try{const r=await fetch('/api/broadcast/profiles/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({rotate:true})}),d=await r.json();if(!r.ok||!d.token)throw new Error(d.error||'Token rotation failed');window._broadcastToken=d.token;const wrap=document.getElementById('broadcastTokenWrap'),field=document.getElementById('broadcastTokenValue');if(wrap)wrap.style.display='block';if(field)field.value=d.token;const copied=await copyTextCompat(broadcastUrl());toast(copied?'New destination URL copied':'New token generated. Copy it below.');await loadBroadcastProfiles();}catch(e){toast(e.message||'Rotation failed');}
+ try{const r=await fetch('/api/broadcast/profiles/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({rotate:true})}),d=await r.json();if(!r.ok||!d.token)throw new Error(d.error||'Token rotation failed');window._broadcastToken=d.token;const wrap=document.getElementById('broadcastTokenWrap'),field=document.getElementById('broadcastTokenValue');if(wrap)wrap.style.display='block';if(field)field.value=d.token;const url=broadcastUrl(),urlField=document.getElementById('broadcastUrlValue');if(urlField)urlField.value=url;const copied=await copyTextCompat(url,'broadcastUrlValue');toast(copied?'New destination URL copied':'New token generated. Copy it below.');await loadBroadcastProfiles();}catch(e){toast(e.message||'Rotation failed');}
 }
 async function revokeBroadcastProfile(id){if(!confirm('Remove this broadcast destination? Its token will stop working immediately.'))return;try{const r=await fetch('/api/broadcast/profiles/'+encodeURIComponent(id),{method:'DELETE'});if(!r.ok)throw new Error('Could not remove destination');await loadBroadcastProfiles();toast('Destination removed');}catch(e){toast(e.message||'Remove failed');}}
 async function loadAccount(){const a=await(await fetch('/api/account')).json();setAcc(a);renderStats(a.stats,accStats);sOpen.textContent=a.open_trades||0;const panel=document.getElementById('signalAnalyticsPanel');if(panel&&panel.open)loadSignalAnalytics();}
