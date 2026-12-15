@@ -137,7 +137,18 @@ def rotate_token():
     profiles = _profiles(state)
     default = next((p for p in profiles if p.get("id") == "default"), None)
     if default is None:
-        return create_profile("Main Broadcast", "General", "all", 30)
+        created = create_profile("Main Broadcast", "General", "all", 30)
+        migrated = _load()
+        migrated_profiles = _profiles(migrated)
+        created_hash = _hash(created["token"])
+        for profile in migrated_profiles:
+            if secrets.compare_digest(str(profile.get("token_hash") or ""), created_hash):
+                profile["id"] = "default"
+                break
+        migrated["profiles"] = migrated_profiles
+        _save(migrated)
+        created["profile"]["id"] = "default"
+        return created
     token = _new_token()
     default["token_hash"] = _hash(token)
     state["updated_at"] = _now()
