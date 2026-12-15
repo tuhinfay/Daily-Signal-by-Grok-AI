@@ -100,9 +100,9 @@ class TestSignalAnalytics(unittest.TestCase):
 class TestSignalAnalyticsFilters(unittest.TestCase):
     def setUp(self):
         self.state={"enabled":True,"records":[
-            {"id":"1","symbol":"BTCUSDT","side":"LONG","style":"scalp","created_at":signal_analytics._now().isoformat(),"final_status":"FULL_PROFIT","max_adverse_pct":0.0,"milestones":{"tp1":True,"tp2":True,"tp3":False,"sl":False}},
-            {"id":"2","symbol":"ETHUSDT","side":"SHORT","style":"day","created_at":signal_analytics._now().isoformat(),"final_status":"SL_HIT","max_adverse_pct":0.7,"milestones":{"tp1":False,"tp2":False,"tp3":False,"sl":True}},
-            {"id":"3","symbol":"SOLUSDT","side":"LONG","style":"swing","created_at":signal_analytics._now().isoformat(),"final_status":"RUNNING","max_adverse_pct":1.4,"milestones":{"tp1":False,"tp2":False,"tp3":False,"sl":False}},
+            {"id":"1","symbol":"BTCUSDT","side":"LONG","style":"scalp","created_at":signal_analytics._now().isoformat(),"final_status":"FULL_PROFIT","quality":"A+","max_adverse_pct":0.0,"milestones":{"tp1":True,"tp2":True,"tp3":False,"sl":False}},
+            {"id":"2","symbol":"ETHUSDT","side":"SHORT","style":"day","created_at":signal_analytics._now().isoformat(),"final_status":"SL_HIT","quality":"B","max_adverse_pct":0.7,"milestones":{"tp1":False,"tp2":False,"tp3":False,"sl":True}},
+            {"id":"3","symbol":"SOLUSDT","side":"LONG","style":"swing","created_at":signal_analytics._now().isoformat(),"final_status":"RUNNING","quality":"A","max_adverse_pct":1.4,"milestones":{"tp1":False,"tp2":False,"tp3":False,"sl":False}},
         ]}
         self.patch=patch.object(signal_analytics,"_load",side_effect=lambda:json.loads(json.dumps(self.state)))
         self.patch.start()
@@ -116,6 +116,9 @@ class TestSignalAnalyticsFilters(unittest.TestCase):
         self.assertEqual(signal_analytics.summary("all",side="SHORT")["losses"],1)
         self.assertEqual(signal_analytics.summary("all",outcome="running")["total"],1)
         self.assertEqual(signal_analytics.summary("all",drawdown="zero")["total"],1)
+        self.assertEqual(signal_analytics.summary("all",quality="A+")["total"],1)
+        self.assertEqual(signal_analytics.summary("all",milestone="tp2")["total"],1)
+        self.assertEqual(signal_analytics.summary("all",milestone="sl")["total"],1)
 
 
 if __name__ == "__main__":
