@@ -62,7 +62,8 @@ class TestSignalAnalytics(unittest.TestCase):
         result = signal_analytics.summary("all", amount=1)
         self.assertEqual(result["wins"], 0)
         self.assertEqual(result["losses"], 1)
-        self.assertEqual(result["no_sl"]["tp1_wins"], 1)
+        self.assertEqual(result["tp1_hit"], 0)  # post-SL TP1 must not enter actual Basic stats
+        self.assertEqual(result["no_sl"]["tp1_wins"], 1)  # shadow path still observes it
         self.assertEqual(result["no_sl"]["maximum_drawdown"], 6.0)
         self.assertEqual(result["no_sl"]["maximum_favorable_move"], 6.0)
         self.assertAlmostEqual(result["roi_per_target"]["tp1"]["pnl_usdt"], -0.05, places=5)
@@ -90,8 +91,13 @@ class TestSignalAnalytics(unittest.TestCase):
         self.assertEqual(after_tp1["running"], 1)
 
         signal_analytics.record_scan([], {"ETHUSDT": 94}, scan_id="scan-c")
+        # Later target touches are shadow-only after the real SL has closed the signal.
+        signal_analytics.record_scan([], {"ETHUSDT": 111}, scan_id="scan-d")
         after_sl = signal_analytics.summary("all")
         self.assertEqual(after_sl["sl_hit"], 1)
+        self.assertEqual(after_sl["tp1_hit"], 1)
+        self.assertEqual(after_sl["tp2_hit"], 0)
+        self.assertEqual(after_sl["no_sl"]["tp2_hits"], 1)
         self.assertEqual(after_sl["running"], 0)
         self.assertEqual(after_sl["recent"][0]["final_status"], "SL_HIT")
 
