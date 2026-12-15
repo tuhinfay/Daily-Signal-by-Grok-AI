@@ -7918,7 +7918,7 @@ async function copyTextCompat(value,fallbackId){
  if(!ok){const manual=document.getElementById(fallbackId||'broadcastTokenValue');if(manual){manual.value=textValue;manual.focus();manual.select();}return false;}return true;
 }
 async function createBroadcastProfile(){
- try{const body={label:document.getElementById('broadcastProfileLabel')?.value||'Broadcast',platform:document.getElementById('broadcastProfilePlatform')?.value||'General',content:document.getElementById('broadcastProfileContent')?.value||'all',rotation_seconds:Number(document.getElementById('broadcastProfileRotation')?.value||30)};
+ try{const body={label:document.getElementById('broadcastProfileLabel')?.value||'Broadcast',platform:document.getElementById('broadcastProfilePlatform')?.value||'General',content:document.getElementById('broadcastProfileContent')?.value||'all',rotation_seconds:Number(document.getElementById('broadcastProfileRotation')?.value??30)};
  const r=await fetch('/api/broadcast/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();if(!r.ok||!d.token)throw new Error(d.error||'Token creation failed');
  window._broadcastToken=d.token;const wrap=document.getElementById('broadcastTokenWrap'),field=document.getElementById('broadcastTokenValue');if(wrap)wrap.style.display='block';if(field)field.value=d.token;
  const url=broadcastUrl(),urlField=document.getElementById('broadcastUrlValue');if(urlField)urlField.value=url;const copied=await copyTextCompat(url,'broadcastUrlValue');toast(copied?'Destination URL created and copied':'URL created. Copy it from the URL field below.');await loadBroadcastProfiles();
@@ -7930,7 +7930,7 @@ async function copyBroadcastUrl(){const url=broadcastUrl();if(!url){toast('Creat
 function openBroadcastStudio(){const url=broadcastUrl();if(!url){toast('Create a destination token first');return;}window.open(url,'dailySignalBroadcast','noopener,noreferrer');}
 async function loadBroadcastProfiles(){
  try{const d=await(await fetch('/api/broadcast/profiles')).json(),root=document.getElementById('broadcastProfiles');if(!root)return;
- root.innerHTML=(d.profiles||[]).map(p=>'<div class="broadcast-profile"><span><b>'+analyticsEsc(p.label)+'</b><small>'+analyticsEsc(p.platform)+' · '+analyticsEsc(p.content)+' · '+Number(p.rotation_seconds||30)+'s</small></span><span class="broadcast-profile-actions"><button class="btn dim" onclick="rotateBroadcastProfile(\''+p.id+'\')">Rotate</button><button class="btn bad" onclick="revokeBroadcastProfile(\''+p.id+'\')">Remove</button></span></div>').join('')||'<div class="hint">No destination tokens yet.</div>';
+ root.innerHTML=(d.profiles||[]).map(p=>'<div class="broadcast-profile"><span><b>'+analyticsEsc(p.label)+'</b><small>'+analyticsEsc(p.platform)+' · '+analyticsEsc(p.content)+' · '+Number(p.rotation_seconds??30)+'s</small></span><span class="broadcast-profile-actions"><button class="btn dim" onclick="rotateBroadcastProfile(\''+p.id+'\')">Rotate</button><button class="btn bad" onclick="revokeBroadcastProfile(\''+p.id+'\')">Remove</button></span></div>').join('')||'<div class="hint">No destination tokens yet.</div>';
  }catch(e){}
 }
 async function rotateBroadcastProfile(id){
