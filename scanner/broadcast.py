@@ -76,7 +76,7 @@ def create_profile(label="Broadcast", platform="General", content="all", rotatio
     if content not in allowed:
         content = "all"
     try:
-        rotation_seconds = max(5, min(300, int(rotation_seconds)))
+        rotation_seconds = max(0, min(300, int(rotation_seconds)))
     except (TypeError, ValueError):
         rotation_seconds = 30
     token = _new_token()
