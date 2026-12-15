@@ -7879,7 +7879,7 @@ async function loadSignalAnalytics(){
   if(toggle)toggle.textContent=d.enabled?'Disable Tracking':'Enable Tracking';
   const money=v=>(Number(v||0)>=0?'+':'')+Number(v||0).toFixed(4)+' USDT';
   const perf=d.performance||{};
-  const cells=[['Signals',d.total],['Win Rate',String(d.win_ratio||0)+'%'],['Wins',d.wins],['Losses',d.losses],['TP1 Hit',d.tp1_hit],['SL Hit',d.sl_hit],['Net PNL',Number(perf.net_pnl_usdt||0).toFixed(4)+' USDT'],['Profit Factor',perf.profit_factor===null?'—':perf.profit_factor],['Unique Coins',d.unique_coins],['Running',d.running],['0% Drawdown',d.zero_drawdown],['Avg / Max DD',String(d.avg_drawdown||0)+'% / '+String(d.max_drawdown||0)+'%']];
+  const cells=[['Signals',d.total],['Win Rate',String(d.win_ratio||0)+'%'],['Wins',d.wins],['Losses',d.losses],['TP1 Hit',d.tp1_hit],['TP2 Hit',d.tp2_hit],['TP3 Hit',d.tp3_hit],['SL Hit',d.sl_hit],['Full Profit',d.full_profit],['Net PNL',Number(perf.net_pnl_usdt||0).toFixed(4)+' USDT'],['Profit Factor',perf.profit_factor===null?'—':perf.profit_factor],['Unique Coins',d.unique_coins],['Running',d.running],['0% Drawdown',d.zero_drawdown],['Avg / Max DD',String(d.avg_drawdown||0)+'% / '+String(d.max_drawdown||0)+'%']];
   const root=document.getElementById('signalAnalyticsStats');
   if(root)root.innerHTML=cells.map(([label,value])=>'<div class="metric"><label>'+label+'</label><b>'+analyticsEsc(value??0)+'</b></div>').join('');
   const roi=d.roi_per_target||{},gap=d.signal_gap||{},times=d.hit_time_minutes||{},ns=d.no_sl||{};
