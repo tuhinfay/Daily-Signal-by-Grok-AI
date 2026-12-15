@@ -24,6 +24,27 @@ class TestSignalAnalytics(unittest.TestCase):
         self.addCleanup(self.load_patch.stop)
         self.addCleanup(self.save_patch.stop)
 
+    def test_legacy_post_sl_milestones_are_moved_to_shadow_only(self):
+        created = signal_analytics._now().isoformat()
+        sl_time = (signal_analytics._now()).isoformat()
+        tp1_time = (signal_analytics._now()).isoformat()
+        self.state["records"] = [{
+            "id": "legacy", "symbol": "BTCUSDT", "side": "LONG", "style": "day",
+            "entry": 100, "sl": 95, "tp1": 105, "tp2": 110, "tp3": 115,
+            "created_at": created, "updated_at": created, "final_status": "SL_HIT",
+            "max_adverse_pct": 6.0, "max_favorable_pct": 6.0,
+            "milestones": {"tp1": True, "tp2": True, "tp3": False, "sl": True},
+            "milestone_times": {"sl": sl_time, "tp1": tp1_time, "tp2": tp1_time},
+        }]
+        result = signal_analytics.summary("all")
+        self.assertEqual(result["wins"], 0)
+        self.assertEqual(result["losses"], 1)
+        self.assertEqual(result["tp1_hit"], 0)
+        self.assertEqual(result["tp2_hit"], 0)
+        self.assertEqual(result["no_sl"]["tp1_wins"], 1)
+        self.assertEqual(result["no_sl"]["tp2_hits"], 1)
+        self.assertTrue(self.state["records"][0]["shadow_milestones"]["tp1"])
+
     def test_scan_tracking_records_and_deduplicates(self):
         signal = {
             "symbol": "BTCUSDT",
