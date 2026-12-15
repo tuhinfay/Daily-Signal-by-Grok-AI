@@ -66,6 +66,10 @@ class TestSignalAnalytics(unittest.TestCase):
         self.assertEqual(result["no_sl"]["maximum_drawdown"], 6.0)
         self.assertEqual(result["no_sl"]["maximum_favorable_move"], 6.0)
         self.assertAlmostEqual(result["roi_per_target"]["tp1"]["pnl_usdt"], -0.05, places=5)
+        self.assertEqual(result["roi_per_target"]["sl"]["signals"], 1)
+        self.assertAlmostEqual(result["roi_per_target"]["sl"]["pnl_usdt"], -0.05, places=5)
+        self.assertIn("profit_factor", result["performance"])
+        self.assertIn("expected_value_usdt", result["performance"])
 
 
     def test_scan_tracking_updates_tp1_then_sl(self):
