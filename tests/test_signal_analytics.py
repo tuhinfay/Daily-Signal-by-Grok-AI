@@ -24,6 +24,19 @@ class TestSignalAnalytics(unittest.TestCase):
         self.addCleanup(self.load_patch.stop)
         self.addCleanup(self.save_patch.stop)
 
+    def test_any_target_before_sl_counts_as_win(self):
+        created = "2026-12-15T00:00:00+00:00"
+        self.state["records"] = [{
+            "id": "tp2-only", "symbol": "BTCUSDT", "side": "LONG", "style": "day",
+            "entry": 100, "sl": 95, "tp1": 105, "tp2": 110, "tp3": 115,
+            "created_at": created, "updated_at": created, "final_status": "SL_HIT",
+            "milestones": {"tp1": False, "tp2": True, "tp3": False, "sl": True},
+            "milestone_times": {"tp2": "2026-12-15T00:01:00+00:00", "sl": "2026-12-15T00:02:00+00:00"},
+        }]
+        result = signal_analytics.summary("all")
+        self.assertEqual(result["wins"], 1)
+        self.assertEqual(result["losses"], 0)
+
     def test_legacy_post_sl_milestones_are_moved_to_shadow_only(self):
         created = signal_analytics._now().isoformat()
         sl_time = "2026-12-15T00:00:00+00:00"
