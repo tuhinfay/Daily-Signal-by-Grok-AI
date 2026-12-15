@@ -4843,6 +4843,7 @@ def api_signal_analytics(
     drawdown: str = Query("all"), symbol: str = Query("all"),
     timeframe: str = Query("all"), min_score: Optional[int] = Query(None),
     max_score: Optional[int] = Query(None), amount: float = Query(1.0, ge=0.01, le=1000000),
+    quality: str = Query("all"), milestone: str = Query("all"),
 ):
     allowed = {
         "period": ("today", "yesterday", "7d", "30d", "90d", "all"),
@@ -4851,6 +4852,8 @@ def api_signal_analytics(
         "outcome": ("all", "win", "loss", "running", "expired"),
         "drawdown": ("all", "zero", "0-0.5", "0.5-1", "1-2", "2-5", "5+"),
         "timeframe": ("all", "5m", "15m", "1h", "4h", "1d"),
+        "quality": ("all", "A+", "A", "B", "C", "UNKNOWN"),
+        "milestone": ("all", "tp1", "tp2", "tp3", "sl", "full"),
     }
     return signal_analytics.summary(
         period if period in allowed["period"] else "today",
@@ -4860,6 +4863,8 @@ def api_signal_analytics(
         drawdown if drawdown in allowed["drawdown"] else "all",
         symbol=symbol, timeframe=timeframe if timeframe in allowed["timeframe"] else "all",
         min_score=min_score, max_score=max_score, amount=amount,
+        quality=quality if quality in allowed["quality"] else "all",
+        milestone=milestone if milestone in allowed["milestone"] else "all",
     )
 
 
@@ -6425,6 +6430,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <input id="signalAnalyticsSymbol" placeholder="Coin / symbol (e.g. BTC)" onchange="loadSignalAnalytics()">
           <input id="signalAnalyticsMinScore" type="number" min="0" max="100" placeholder="Min score" onchange="loadSignalAnalytics()">
           <input id="signalAnalyticsMaxScore" type="number" min="0" max="100" placeholder="Max score" onchange="loadSignalAnalytics()">
+          <select id="signalAnalyticsQuality" onchange="loadSignalAnalytics()"><option value="all">All Grades</option><option value="A+">A+ Grade</option><option value="A">A Grade</option><option value="B">B Grade</option><option value="C">C Grade</option><option value="UNKNOWN">Unrated</option></select>
+          <select id="signalAnalyticsMilestone" onchange="loadSignalAnalytics()"><option value="all">Any Milestone</option><option value="tp1">TP1 Hit</option><option value="tp2">TP2 Hit</option><option value="tp3">TP3 Hit</option><option value="sl">SL Hit</option><option value="full">Full Profit</option></select>
         </div>
       </details>
       <div class="stats" id="signalAnalyticsStats"></div>
@@ -7862,8 +7869,8 @@ async function clearAllAccountData(){
 let signalAnalyticsEnabled=true;
 function analyticsEsc(v){return String(v??'').replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 async function loadSignalAnalytics(){
- const keys=['period','style','side','outcome','drawdown','symbol','timeframe','min_score','max_score'];
- const ids=['Period','Style','Side','Outcome','Drawdown','Symbol','Timeframe','MinScore','MaxScore'],params=new URLSearchParams();
+ const keys=['period','style','side','outcome','drawdown','symbol','timeframe','min_score','max_score','quality','milestone'];
+ const ids=['Period','Style','Side','Outcome','Drawdown','Symbol','Timeframe','MinScore','MaxScore','Quality','Milestone'],params=new URLSearchParams();
  ids.forEach((id,i)=>{const el=document.getElementById('signalAnalytics'+id);if(el&&String(el.value).trim()!=='')params.set(keys[i],el.value);});
  try{
   const response=await fetch('/api/signal-analytics?'+params.toString());if(!response.ok)throw new Error('Analytics request failed');
