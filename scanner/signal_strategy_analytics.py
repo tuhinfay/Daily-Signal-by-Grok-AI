@@ -134,10 +134,12 @@ def _pnl(row, exit_price):
 def _resolve(row, price, now):
     if row.get("status") != "RUNNING":
         return False
-    if _hit(row["side"], price, _price(row.get("tp1"))):
-        row.update(status="TP1", resolved_at=now, exit_price=price, pnl_usdt=_pnl(row, price))
-    elif _hit(row["side"], price, _price(row.get("sl")), stop=True):
-        row.update(status="SL", resolved_at=now, exit_price=price, pnl_usdt=_pnl(row, price))
+    tp1 = _price(row.get("tp1"))
+    stop = _price(row.get("sl"))
+    if _hit(row["side"], price, tp1):
+        row.update(status="TP1", resolved_at=now, exit_price=tp1, pnl_usdt=_pnl(row, tp1))
+    elif _hit(row["side"], price, stop, stop=True):
+        row.update(status="SL", resolved_at=now, exit_price=stop, pnl_usdt=_pnl(row, stop))
     else:
         return False
     _write(row)
