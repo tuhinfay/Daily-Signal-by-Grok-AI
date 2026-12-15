@@ -372,6 +372,11 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
         sl=sum(bool(m.get("sl")) for m in ms); wins=sum(r["result"]=="WIN" for r in rows)
         losses=sum(r["result"]=="LOSS" for r in rows); running=sum(r.get("final_status")=="RUNNING" for r in rows)
         expired=sum(r.get("final_status")=="EXPIRED" for r in rows)
+        tp1_then_sl=sum(bool((r.get("milestones") or {}).get("tp1")) and bool((r.get("milestones") or {}).get("sl"))
+                        and bool((r.get("milestone_times") or {}).get("tp1"))
+                        and bool((r.get("milestone_times") or {}).get("sl"))
+                        and _parse((r.get("milestone_times") or {}).get("tp1")) < _parse((r.get("milestone_times") or {}).get("sl"))
+                        for r in rows)
         dd_values=[float(r.get("max_adverse_pct") or 0) for r in rows]; resolved=wins+losses
         roi={}
         for target_key in ("tp1","tp2","tp3"):
@@ -488,7 +493,8 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
                 "quality":str(quality or "all").upper(),"milestone":str(milestone or "all").lower()},
             "total":total,"unique_coins":len({r.get("symbol") for r in rows}),"wins":wins,"losses":losses,
             "win_ratio":round(wins*100/resolved,1) if resolved else 0,"resolved":resolved,
-            "tp1_hit":tp1,"tp2_hit":tp2,"tp3_hit":tp3,"full_profit":full,"sl_hit":sl,"running":running,"expired":expired,
+            "tp1_hit":tp1,"tp2_hit":tp2,"tp3_hit":tp3,"full_profit":full,"sl_hit":sl,
+            "tp1_then_sl":tp1_then_sl,"running":running,"expired":expired,
             "tp1_rate":round(tp1*100/total,1) if total else 0,"full_rate":round(full*100/total,1) if total else 0,
             "sl_rate":round(sl*100/total,1) if total else 0,
             "zero_drawdown":sum(x==0 for x in dd_values),
