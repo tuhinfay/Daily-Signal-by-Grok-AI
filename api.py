@@ -1527,7 +1527,6 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     allowed_templates = allowed_templates | {row["id"] for row in clean_custom}
     clean["enabled_post_templates"] = [item for item in selected_templates if item in allowed_templates] or ["classic"]
     clean["hashtag_mode"] = body.get("hashtag_mode") if body.get("hashtag_mode") in ("template", "none", "light", "standard", "extended") else "template"
-    import re
     clean["signal_time_ranges"] = []
     for row in (body.get("signal_time_ranges") if isinstance(body.get("signal_time_ranges"), list) else [])[:24]:
         if not isinstance(row, dict): continue
@@ -7259,6 +7258,7 @@ async function loadSocialPublishingSettings(){
   for(const row of customRows){templateRows.push([row.id,row.name||row.id,'User-created template']);}
   const templateSelect=socialField('social_post_template_id');
   for(const row of customRows){if(templateSelect&&!Array.from(templateSelect.options).some(o=>o.value===row.id)){const option=document.createElement('option');option.value=row.id;option.textContent='Custom · '+(row.name||row.id);templateSelect.appendChild(option);}}
+  if(templateSelect&&c.post_template_id)templateSelect.value=c.post_template_id;
   const checks=socialField('social_template_checks');
   if(checks)checks.innerHTML=templateRows.map(([id,name,desc])=>'<label style="display:flex;align-items:flex-start;gap:8px;padding:7px;border:1px solid rgba(125,153,184,.14);border-radius:8px"><input type="checkbox" value="'+id+'" '+((c.enabled_post_templates||['classic']).includes(id)?'checked':'')+' style="margin-top:2px"><span><b>'+name+'</b><small style="display:block;color:#8fa5bb">'+desc+'</small></span></label>').join('');
   socialField('social_signal_time_enabled').checked=!!c.signal_time_filter_enabled;
