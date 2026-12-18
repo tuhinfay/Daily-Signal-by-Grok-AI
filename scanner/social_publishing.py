@@ -1049,14 +1049,9 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                 lock_key = f"{platform}:{signal_symbol}"
                 locked_at = locks.get(lock_key)
                 if locked_at:
-                    try:
-                        age = (now - datetime.fromisoformat(str(locked_at))).total_seconds()
-                    except Exception:
-                        age = 0
-                    if age < 86400:
-                        continue
-                    locks.pop(lock_key, None)
-                    state["_coin_open"] = locks
+                    # "until_resolved" means exactly that: never expire by wall-clock
+                    # age. Only a verified closed-trade event releases this lock.
+                    continue
         rows = state.get("_daily") if isinstance(state.get("_daily"), dict) else {}
         daily = rows.get(platform) if isinstance(rows.get(platform), dict) else {}
         if daily.get("date") != today:
