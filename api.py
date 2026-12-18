@@ -3848,11 +3848,6 @@ def run_scan(top_n: int = 12):
             signal_analytics.record_scan(signals, prices, scan_id=scan_marker)
         except Exception as analytics_exc:
             print("[signal-analytics] scan update skipped:", str(analytics_exc)[:180])
-        try:
-            from scanner import signal_strategy_analytics
-            signal_strategy_analytics.record_scan(signals, prices, scan_id=scan_marker)
-        except Exception as strategy_exc:
-            print("[signal-strategy-analytics] scan update skipped:", str(strategy_exc)[:180])
         mover_lookup = {}
         movers_fresh = (time_mod.time() - float(_cache.get("movers_updated_at") or 0)) <= 300
         if movers_fresh:
@@ -5474,40 +5469,6 @@ def clear_signal_analytics():
     return signal_analytics.clear()
 
 
-@app.get("/api/signal-strategy-analytics")
-def api_signal_strategy_analytics(
-    period: str = Query("all"),
-    style: str = Query("all"),
-    timeframe: str = Query("all"),
-    coin: str = Query("all"),
-    outcome: str = Query("all"),
-    role: str = Query("all"),
-    min_score: float = Query(None),
-    max_score: float = Query(None),
-    grade: str = Query("all"),
-):
-    from scanner import signal_strategy_analytics
-    try:
-        return signal_strategy_analytics.summary({
-            "period": period, "style": style, "timeframe": timeframe,
-            "coin": coin, "outcome": outcome, "role": role,
-            "min_score": min_score, "max_score": max_score, "grade": grade,
-        })
-    except Exception as exc:
-        print("[signal-strategy-analytics] summary unavailable:", str(exc)[:180])
-        return JSONResponse({"ok": False, "error": "Strategy analytics unavailable"}, status_code=503)
-
-
-@app.delete("/api/signal-strategy-analytics")
-def clear_signal_strategy_analytics():
-    from scanner import signal_strategy_analytics
-    try:
-        return signal_strategy_analytics.clear()
-    except Exception as exc:
-        print("[signal-strategy-analytics] clear failed:", str(exc)[:180])
-        return JSONResponse({"ok": False, "error": "Could not clear strategy analytics"}, status_code=503)
-
-
 @app.get("/api/broadcast/settings")
 def api_broadcast_settings():
     return broadcast_manager.get_settings()
@@ -7084,18 +7045,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       </details>
       <div class="stats" id="signalAnalyticsStats"></div>
       <div class="note" id="signalAnalyticsNote">Signals are tracked independently. Repeated same-coin/same-direction/same-style scan refreshes within 90 minutes are deduplicated.</div>
-      <details class="analytics-advanced-results"><summary>Advanced Statistics · ROI, SL & no-SL analysis, risk and timing</summary><div id="signalAnalyticsAdvancedStats"></div></details>
-      <details class="analytics-advanced-results" id="signalStrategyComparison"><summary>Primary vs Hedge Strategy · Persistent Shadow Tracking</summary>
-        <div class="analytics-filter-primary" style="margin:10px 0">
-          <select id="strategyAnalyticsRole" onchange="loadSignalStrategyAnalytics()" aria-label="Signal role"><option value="all">Primary + Hedge</option><option value="primary">Primary only</option><option value="hedge">Hedge only</option><option value="rejected">Rejected only</option></select>
-          <span class="analytics-notional">Uses the filters above · 1 USDT / signal</span>
-        </div>
-        <div class="hint">Period, strategy, entry timeframe, coin, outcome, score and grade use the same filters selected above. Role selects Primary, Hedge or Rejected records.</div>
-        <div id="signalStrategyStats" class="analytics-roi-grid"><div class="hint">Loading strategy comparison...</div></div>
-        <div class="hint">One active Primary per coin; one opposite-direction Hedge is allowed while Primary is active. Same-direction repeats and extra Hedge setups are counted as Rejected. Each accepted signal uses 1 USDT notional; gross price-move PnL excludes fees, funding and slippage. This is shadow analysis only, not exchange execution.</div>
-        <div class="actions"><button class="btn dim" onclick="loadSignalStrategyAnalytics()">Refresh Strategy Stats</button><button class="btn bad" onclick="clearSignalStrategyAnalytics()">Clear Strategy History</button></div>
-      </details>
-      <details class="analytics-advanced-results"><summary>Tracking Diagnostics</summary><div id="signalAnalyticsDiag" class="analytics-diagnostic">Waiting for scan diagnostics...</div></details>
+      <div id="signalAnalyticsDiag" class="analytics-diagnostic">Waiting for scan diagnostics...</div>
+
       <div id="signalAnalyticsRecent"></div>
       <div class="actions">
         <button class="btn dim" id="signalAnalyticsToggle" onclick="toggleSignalAnalytics()">Disable Tracking</button>
@@ -8677,18 +8628,29 @@ async function loadSignalAnalytics(){
  ids.forEach((id,i)=>{const el=document.getElementById('signalAnalytics'+id);if(el&&String(el.value).trim()!=='')params.set(keys[i],el.value);});
  try{
   const response=await fetch('/api/signal-analytics?'+params.toString());if(!response.ok)throw new Error('Analytics request failed');
-  const d=await response.json();signalAnalyticsEnabled=!!d.enabled;loadSignalStrategyAnalytics();
+  const d=await response.json();signalAnalyticsEnabled=!!d.enabled;
   const status=document.getElementById('signalAnalyticsStatus'),toggle=document.getElementById('signalAnalyticsToggle');
   if(status){status.textContent=d.enabled?'TRACKING ON':'TRACKING OFF';status.className='tag '+(d.enabled?'up':'dn');}
   if(toggle)toggle.textContent=d.enabled?'Disable Tracking':'Enable Tracking';
   const money=v=>(Number(v||0)>=0?'+':'')+Number(v||0).toFixed(4)+' USDT';
-  const perf=d.performance||{};
-  const cells=[['Signals',d.total],['Win Rate',String(d.win_ratio||0)+'%'],['Wins',d.wins],['Losses',d.losses],['TP1 Hit',d.tp1_hit],['TP2 Hit',d.tp2_hit],['TP3 Hit',d.tp3_hit],['SL Hit',d.sl_hit],['TP1 → SL',d.tp1_then_sl],['Expired',d.expired],['Full Profit',d.full_profit],['Net PNL',Number(perf.net_pnl_usdt||0).toFixed(4)+' USDT'],['Profit Factor',perf.profit_factor===null?'—':perf.profit_factor],['Unique Coins',d.unique_coins],['Running',d.running],['0% Drawdown',d.zero_drawdown],['Avg / Max DD',String(d.avg_drawdown||0)+'% / '+String(d.max_drawdown||0)+'%']];
+  const ns=d.no_sl||{}, side=d.side_stats||{};
+  const cells=[['Signals',d.total],['Win Rate',String(d.win_ratio||0)+'%'],['Wins',d.wins],['Losses',d.losses],
+    ['TP1 Hit',d.tp1_hit],['TP2 Hit',d.tp2_hit],['TP3 Hit',d.tp3_hit],['SL Hit',d.sl_hit],
+    ['TP1 → SL',d.tp1_then_sl],['SL → TP',d.sl_then_tp],['ROI',Number(d.roi_pct||0).toFixed(3)+'%'],
+    ['Net PNL',money(d.net_pnl_usdt)],['LONG W / L',Number(side.LONG?.wins||0)+' / '+Number(side.LONG?.losses||0)],
+    ['SHORT W / L',Number(side.SHORT?.wins||0)+' / '+Number(side.SHORT?.losses||0)],
+    ['Unique Coins',d.unique_coins],['Running',d.running],['Expired',d.expired]];
   const root=document.getElementById('signalAnalyticsStats');
   if(root)root.innerHTML=cells.map(([label,value])=>'<div class="metric"><label>'+label+'</label><b>'+analyticsEsc(value??0)+'</b></div>').join('');
-  const roi=d.roi_per_target||{},gap=d.signal_gap||{},times=d.hit_time_minutes||{},ns=d.no_sl||{};
   const adv=document.getElementById('signalAnalyticsAdvancedStats');
-  if(adv)adv.innerHTML='<div class="analytics-subhead">Hypothetical PNL · 1 USDT notional per signal · single exit scenarios</div><div class="analytics-roi-grid">'+['tp1','tp2','tp3','sl'].map(k=>'<div class="metric"><label>'+(k==='sl'?'SL EXIT':k.toUpperCase()+' EXIT')+' · '+(roi[k]?.signals||0)+' resolved</label><b class="'+(Number(roi[k]?.pnl_usdt||0)>=0?'up':'dn')+'">'+money(roi[k]?.pnl_usdt)+'</b><small>ROI '+Number(roi[k]?.roi_pct||0).toFixed(3)+'%</small></div>').join('')+'</div><div class="analytics-subhead">Performance & Risk</div><div class="analytics-roi-grid"><div class="metric"><label>Expected Value / Signal</label><b>'+money(perf.expected_value_usdt)+'</b></div><div class="metric"><label>Profit Factor</label><b>'+(perf.profit_factor===null?'—':perf.profit_factor)+'</b></div><div class="metric"><label>Average R · Best TP reached</label><b>'+Number(perf.average_r||0).toFixed(2)+'R</b></div><div class="metric"><label>Max Win / Loss Streak</label><b>'+perf.max_win_streak+' / '+perf.max_loss_streak+'</b></div><div class="metric"><label>LONG W / L</label><b>'+perf.long.wins+' / '+perf.long.losses+'</b></div><div class="metric"><label>SHORT W / L</label><b>'+perf.short.wins+' / '+perf.short.losses+'</b></div></div><div class="analytics-subhead">Top 4 Entry Hours · Dhaka</div><div class="analytics-roi-grid">'+((perf.top_entry_hours_dhaka||[]).length?(perf.top_entry_hours_dhaka||[]).map(h=>'<div class="metric"><label>'+String(h.hour).padStart(2,'0')+':00 · '+h.signals+' signals</label><b>'+h.win_rate+'% Win Rate</b><small>'+h.wins+'W / '+h.losses+'L · Avg '+(h.average_r===null?'—':Number(h.average_r).toFixed(2)+'R')+'</small></div>').join(''):'<div class="hint">Insufficient data · each hour needs at least 2 resolved signals.</div>')+'</div><div class="analytics-subhead">Signal Frequency & Target Timing</div><div class="analytics-roi-grid"><div class="metric"><label>Average Signal Gap</label><b>'+(gap.average_minutes??'—')+' min</b></div><div class="metric"><label>Min / Max Gap</label><b>'+(gap.minimum_minutes??'—')+' / '+(gap.maximum_minutes??'—')+' min</b></div><div class="metric"><label>Avg Time to TP1</label><b>'+(times.tp1??'—')+' min</b></div><div class="metric"><label>Avg Time to TP2 / TP3</label><b>'+(times.tp2??'—')+' / '+(times.tp3??'—')+' min</b></div><div class="metric"><label>Avg Time to SL</label><b>'+(times.sl??'—')+' min</b></div><div class="metric"><label>Scan intervals measured</label><b>'+(gap.interval_count||0)+'</b></div></div><div class="analytics-subhead">No-SL Shadow Analysis · observed follow-through</div><div class="analytics-roi-grid"><div class="metric"><label>TP1 Wins / Rate</label><b>'+ns.tp1_wins+' / '+ns.win_rate+'%</b></div><div class="metric"><label>TP2 / TP3 Hits</label><b>'+ns.tp2_hits+' / '+ns.tp3_hits+'</b></div><div class="metric"><label>Avg / Max Drawdown</label><b>'+ns.average_drawdown+'% / '+ns.maximum_drawdown+'%</b></div><div class="metric"><label>Avg / Max Favorable Move</label><b>'+ns.average_favorable_move+'% / '+ns.maximum_favorable_move+'%</b></div></div><div class="hint">No-SL figures are a shadow simulation from recorded scan snapshots, not tick-by-tick backtesting. ROI scenarios assume one full $ amount per signal and a single target exit; fees, funding, slippage and leverage are excluded.</div>';
+  if(adv)adv.innerHTML='<div class="analytics-subhead">No-SL Shadow Analysis · observed follow-through · 1 USDT per signal</div>'+
+    '<div class="analytics-roi-grid"><div class="metric"><label>TP1 Wins / Rate</label><b>'+ns.tp1_wins+' / '+ns.win_rate+'%</b></div>'+
+    '<div class="metric"><label>TP2 / TP3 Hits</label><b>'+ns.tp2_hits+' / '+ns.tp3_hits+'</b></div>'+
+    '<div class="metric"><label>Observed PNL</label><b class="'+(Number(ns.pnl_usdt||0)>=0?'up':'dn')+'">'+money(ns.pnl_usdt)+'</b></div>'+
+    '<div class="metric"><label>ROI · 1 USDT each</label><b>'+Number(ns.roi_pct||0).toFixed(3)+'%</b></div>'+
+    '<div class="metric"><label>Avg / Max Drawdown</label><b>'+ns.average_drawdown+'% / '+ns.maximum_drawdown+'%</b></div>'+
+    '<div class="metric"><label>Avg / Max Favorable Move</label><b>'+ns.average_favorable_move+'% / '+ns.maximum_favorable_move+'%</b></div></div>'+
+    '<div class="hint">Shadow PNL uses the observed favorable price movement after each recorded signal, with 1 USDT notional per signal. Snapshot-based estimate; not tick-by-tick execution. Fees, funding and slippage are excluded.</div>';
   const note=document.getElementById('signalAnalyticsNote');
   if(note)note.textContent='Win = any TP1/TP2/TP3 observed before SL. Loss = SL before any TP. TP1 → SL counts a TP1 win followed by a later SL. Expired signals are excluded from Win Rate. Average R uses the highest TP reached before SL (one full-position scenario, not partial-fill PnL); same-scan TP/SL ties count as TP first.';
   const diag=document.getElementById('signalAnalyticsDiag'),last=d.last_scan;
@@ -8696,38 +8658,6 @@ async function loadSignalAnalytics(){
   const recent=document.getElementById('signalAnalyticsRecent');
   if(recent){const rows=d.recent||[];recent.innerHTML=rows.length?rows.slice(0,12).map(r=>'<div class="list-row"><span><b>'+analyticsEsc(r.symbol)+'</b> <small>'+analyticsEsc(r.side)+' · '+analyticsEsc(r.style)+' · DD '+Number(r.max_adverse_pct||0)+'%</small></span><b>'+analyticsEsc(r.result||r.final_status||'RUNNING')+'</b></div>').join(''):'<div class="empty">No tracked signals match these filters.</div>';}
  }catch(e){const root=document.getElementById('signalAnalyticsRecent');if(root)root.textContent='Analytics data temporarily unavailable.';}
-}
-async function loadSignalStrategyAnalytics(){
- const root=document.getElementById('signalStrategyStats');if(!root)return;
- try{
-  const params=new URLSearchParams();
-  const values={period:document.getElementById('signalAnalyticsPeriod')?.value||'all',
-   style:document.getElementById('signalAnalyticsStyle')?.value||'all',
-   timeframe:document.getElementById('signalAnalyticsTimeframe')?.value||'all',
-   coin:document.getElementById('signalAnalyticsSymbol')?.value||'all',
-   outcome:document.getElementById('signalAnalyticsOutcome')?.value||'all',
-   role:document.getElementById('strategyAnalyticsRole')?.value||'all',
-   min_score:document.getElementById('signalAnalyticsMinScore')?.value||'',
-   max_score:document.getElementById('signalAnalyticsMaxScore')?.value||'',
-   grade:document.getElementById('signalAnalyticsQuality')?.value||'all'};
-  // The strategy endpoint supports rolling periods; map the main panel's Today
-  // selection to 1d and leave unsupported Yesterday as all-time rather than
-  // silently presenting a misleading date window.
-  if(values.period==='today')values.period='1d';
-  if(values.period==='yesterday')values.period='all';
-  if(values.outcome==='win')values.outcome='tp1';
-  if(values.outcome==='loss')values.outcome='sl';
-  if(values.outcome==='expired')values.outcome='all';
-  Object.entries(values).forEach(([key,value])=>{if(value!==''&&value!=='all')params.set(key,value);});
-  const r=await fetch('/api/signal-strategy-analytics?'+params.toString());if(!r.ok)throw new Error('Request failed');
-  const d=await r.json();const groups=[['Primary · No Hedge',d.primary],['Hedge Only',d.hedge],['Rejected Setups',d.rejected],['Combined · Primary + Hedge',d.combined]];
-  root.innerHTML=groups.map(([name,g])=>'<div class="metric"><label>'+name+'</label><b>'+Number(g.signals||0)+' signals · '+Number(g.win_rate||0)+'% WR</b><small>'+g.tp1_hits+' TP1 · '+g.tp2_hits+' TP2 · '+g.tp3_hits+' TP3 · '+g.losses+' SL</small><small>'+g.running+' running · '+g.rejected+' rejected</small><small>Gross PNL: '+(Number(g.pnl_usdt||0)>=0?'+':'')+Number(g.pnl_usdt||0).toFixed(6)+' USDT</small></div>').join('');
- }catch(e){root.innerHTML='<div class="hint">Strategy analytics temporarily unavailable.</div>';}
-}
-async function clearSignalStrategyAnalytics(){
- if(!confirm('Clear only Primary/Hedge strategy analytics history? Existing Signal Analytics, My Trades and exchange data will remain unchanged.'))return;
- try{const r=await fetch('/api/signal-strategy-analytics',{method:'DELETE'});if(!r.ok)throw new Error('Clear failed');await loadSignalStrategyAnalytics();toast('Strategy history cleared');}
- catch(e){toast(e.message||'Could not clear strategy history');}
 }
 async function toggleSignalAnalytics(){
  try{const r=await fetch('/api/signal-analytics/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!signalAnalyticsEnabled})});if(!r.ok)throw new Error('Settings update failed');await loadSignalAnalytics();}
