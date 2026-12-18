@@ -47,6 +47,27 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         api.execution_manager.execute_reduce = self.original_reduce
         api.execution_manager.cancel_protection_orders = self.original_cleanup
 
+    def test_top_mover_social_posting_defaults_off_with_bangladesh_range(self):
+        settings = api._social_publishing_defaults()
+        self.assertFalse(settings["mover_posting_enabled"])
+        self.assertEqual(settings["mover_posting_mode"], "schedule")
+        self.assertEqual(settings["mover_posting_start"], "06:00")
+        self.assertEqual(settings["mover_posting_end"], "00:00")
+        self.assertEqual(settings["mover_posting_universe"], "both")
+
+    def test_top_mover_social_posting_settings_restore_independently(self):
+        import json
+        saved = {"mover_posting_enabled": True, "mover_posting_universe": "losers",
+                 "mover_posting_mode": "always", "mover_posting_start": "07:15",
+                 "mover_posting_end": "22:45"}
+        with patch.object(api.db, "get_meta", return_value=json.dumps(saved)):
+            settings = api._get_social_publishing_settings()
+        self.assertTrue(settings["mover_posting_enabled"])
+        self.assertEqual(settings["mover_posting_universe"], "losers")
+        self.assertEqual(settings["mover_posting_mode"], "always")
+        self.assertEqual(settings["mover_posting_start"], "07:15")
+        self.assertEqual(settings["mover_posting_end"], "22:45")
+
     def test_partial_rejection_dca_and_close_are_exchange_routed(self):
         api.execution_manager.execute_entry = lambda **kwargs: {
             "mode": "demo",
