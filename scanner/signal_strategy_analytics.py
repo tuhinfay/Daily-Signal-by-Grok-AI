@@ -261,14 +261,14 @@ def record_scan(signals, prices, scan_id=None):
             current.append(row)
         current_price = _price(price_map.get(symbol))
         if status == "RUNNING" and current_price is not None:
-            if _resolve(row, current_price, now):
-                immediate_rows.append(row)
+            if _hit(side, current_price, tp1) or _hit(side, current_price, stop, stop=True):
+                immediate_rows.append((row, current_price))
                 current.remove(row)
 
-    # Batch insert new records; immediate resolutions are persisted afterwards.
+    # Batch insert new records; resolve immediately-triggered rows after insertion.
     _write_many(new_rows)
-    for row in immediate_rows:
-        _write(row)
+    for row, current_price in immediate_rows:
+        _resolve(row, current_price, now)
     return {"received": received, "added": added, "hedges": hedges,
             "rejected": rejected, "duplicates": duplicates, "invalid": invalid,
             "active": sum(len(rows) for rows in by_symbol.values())}
