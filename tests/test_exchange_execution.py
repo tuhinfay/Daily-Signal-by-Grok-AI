@@ -1,4 +1,8 @@
-﻿from scanner.execution_manager import execute_entry, execute_add, execute_reduce, cancel_entry_order, fetch_entry_status, fetch_position_state, fetch_position_close_summary, cancel_protection_orders
+﻿from concurrent.futures import ThreadPoolExecutor
+import threading
+import unittest
+
+from scanner.execution_manager import execute_entry, execute_add, execute_reduce, cancel_entry_order, fetch_entry_status, fetch_position_state, fetch_position_close_summary, cancel_protection_orders
 
 
 class FakeExchange:
@@ -839,3 +843,27 @@ def test_leverage_tier_cache_survives_memory_cache_reset(monkeypatch):
     assert calls["count"] == 1
     saved = json.loads(store["execution_leverage_cache_v1"])
     assert saved
+
+
+class ConcurrentExecutionLoadTests(unittest.TestCase):
+    def test_staged_concurrent_demo_execution_preflight_and_order_submission(self):
+        # Isolated fake clients ensure this exercises local orchestration only;
+        # no exchange credentials or real orders are used.
+        for concurrency in (5, 10, 15, 20):
+            barrier = threading.Barrier(concurrency)
+
+            def run_one(_index):
+                client = FakeExchange()
+                barrier.wait(timeout=5)
+                result = _run({"binance": client})
+                return result["results"]["binance"]["status"], len(client.created), client.closed
+
+            with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                results = list(pool.map(run_one, range(concurrency)))
+
+            self.assertEqual(len(results), concurrency)
+            self.assertTrue(all(status == "OPEN" for status, _orders, _closed in results))
+            self.assertTrue(all(orders == 1 for _status, orders, _closed in results))
+            self.assertTrue(all(closed for _status, _orders, closed in results))
+
+
