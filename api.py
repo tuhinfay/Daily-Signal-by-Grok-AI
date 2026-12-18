@@ -8143,19 +8143,19 @@ loadBroadcastSettings();
 collapseSocialAccountPanels();
 setTimeout(()=>{loadExchanges();loadSocialPublishingSettings();},250);
 // Movers Advanced runs only after an explicit Top 20 or All Coins button click.
-setInterval(refreshAutoTradeExecutionInfo,20000);
+setInterval(()=>{if(!document.hidden)refreshAutoTradeExecutionInfo();},20000);
 loadSignals();
-setInterval(()=>{if(!pinManual)loadSignals();},20000);
+setInterval(()=>{if(!document.hidden&&!pinManual)loadSignals();},20000);
 setInterval(()=>{if(!document.hidden&&document.getElementById('tab-signals').style.display!=='none')refreshLiveSignalIndicators();},3000);
-setInterval(renderScanStatus,1000);
+setInterval(()=>{if(!document.hidden)renderScanStatus();},1000);
 
-setInterval(checkAlerts,10000);
-setInterval(refreshModalMarket,1500);
+setInterval(()=>{if(!document.hidden)checkAlerts();},10000);
+setInterval(()=>{if(!document.hidden)refreshModalMarket();},1500);
 // Refresh trade data in-place every 3 seconds; never reload the document.
 window.addEventListener('scroll',()=>{window._lastTradeScrollAt=Date.now();},{passive:true});
 setInterval(()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();},2000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();});
-setInterval(async()=>{const a=await(await fetch('/api/account')).json();setAcc(a);sOpen.textContent=a.open_trades||0;},15000);
+setInterval(async()=>{if(document.hidden)return;const a=await(await fetch('/api/account')).json();setAcc(a);sOpen.textContent=a.open_trades||0;},15000);
 </script>
 </body>
 </html>
