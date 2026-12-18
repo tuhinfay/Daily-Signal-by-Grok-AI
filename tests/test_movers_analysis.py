@@ -71,7 +71,11 @@ def test_independent_movers_signal_scan_is_separate_and_processes_a_small_batch(
     class FakeClient:
         rate_limited = False
 
+        def __init__(self):
+            self.top_n_requests = []
+
         def get_movers(self, top_n=100, min_volume=0):
+            self.top_n_requests.append(top_n)
             return {
                 "gainers": [
                     {"symbol": f"G{i}USDT", "change": 5 - i, "volume": 50_000_000, "price": 100}
@@ -102,6 +106,7 @@ def test_independent_movers_signal_scan_is_separate_and_processes_a_small_batch(
                 "bias_1d": "bull", "bias_4h": "bull",
             }
 
+    fake_client = FakeClient()
     original_state = dict(api._movers_signal_state)
     original_cache = dict(api._cache)
     try:
@@ -115,7 +120,7 @@ def test_independent_movers_signal_scan_is_separate_and_processes_a_small_batch(
         api._cache["gainers"] = []
         api._cache["losers"] = []
         api._cache["movers_updated_at"] = 0.0
-        with patch.object(api, "BinanceClient", return_value=FakeClient()), \
+        with patch.object(api, "BinanceClient", return_value=fake_client), \
              patch.object(api, "SignalEngine", return_value=FakeEngine()), \
              patch.object(api.config, "V5_ENABLED", False), \
              patch.object(api.config, "MIN_SCORE", 50):
@@ -132,6 +137,7 @@ def test_independent_movers_signal_scan_is_separate_and_processes_a_small_batch(
         assert api._movers_signal_state["enabled"] is True
         assert api._movers_signal_state["processed_batches"] == 1
         assert api._movers_signal_state["candidate_count"] == 10
+        assert fake_client.top_n_requests == [1000]
 
         # A second scheduled batch advances independently on both ranking lists.
         assert api.run_movers_signal_scan(force=True) is True
