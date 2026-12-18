@@ -281,3 +281,49 @@ class AutoTradeScheduleTests(unittest.TestCase):
         })
         self.assertFalse(allowed)
         self.assertIn("later", message)
+
+class AutoTradeMoverUniverseTests(unittest.TestCase):
+    def setUp(self):
+        self.cache = {
+            "movers_updated_at": 1000.0,
+            "gainers": [{"symbol": "BTCUSDT"}, {"symbol": "SOLUSDT"}],
+            "losers": [{"symbol": "ETHUSDT"}, {"symbol": "SOLUSDT"}],
+        }
+
+    def test_both_mode_accepts_union_of_current_gainers_and_losers(self):
+        for symbol in ("BTCUSDT", "ETHUSDT", "SOLUSDT"):
+            allowed, reason = api._auto_trade_mover_universe_allows(
+                symbol, {"mover_universe": "both"}, self.cache, now=1100.0
+            )
+            self.assertTrue(allowed, reason)
+
+    def test_gainers_only_excludes_losers_and_unranked_coins(self):
+        self.assertTrue(api._auto_trade_mover_universe_allows(
+            "BTCUSDT", {"mover_universe": "gainers"}, self.cache, now=1100.0
+        )[0])
+        self.assertFalse(api._auto_trade_mover_universe_allows(
+            "ETHUSDT", {"mover_universe": "gainers"}, self.cache, now=1100.0
+        )[0])
+
+    def test_losers_only_excludes_gainers_and_unranked_coins(self):
+        self.assertTrue(api._auto_trade_mover_universe_allows(
+            "ETHUSDT", {"mover_universe": "losers"}, self.cache, now=1100.0
+        )[0])
+        self.assertFalse(api._auto_trade_mover_universe_allows(
+            "BTCUSDT", {"mover_universe": "losers"}, self.cache, now=1100.0
+        )[0])
+
+    def test_movers_only_modes_fail_closed_when_list_is_stale(self):
+        allowed, reason = api._auto_trade_mover_universe_allows(
+            "BTCUSDT", {"mover_universe": "both"}, self.cache, now=1301.0
+        )
+        self.assertFalse(allowed)
+        self.assertIn("unavailable", reason.lower())
+
+    def test_all_eligible_mode_does_not_depend_on_movers_cache(self):
+        allowed, reason = api._auto_trade_mover_universe_allows(
+            "DOGEUSDT", {"mover_universe": "all"}, {}, now=1301.0
+        )
+        self.assertTrue(allowed)
+        self.assertIsNone(reason)
+
