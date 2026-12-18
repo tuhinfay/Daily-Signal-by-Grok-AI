@@ -1027,6 +1027,37 @@ def render_event_post(category: str, payload: Dict[str, Any], template_id: str =
             "ROI basis: 1 USDT notional per accepted signal. Excludes fees, funding and slippage; not realized exchange ROI.")
 
 
+def mover_signal_post_allowed(settings: Dict[str, Any], payload: Dict[str, Any], event_at=None) -> bool:
+    """Apply the independent Bangladesh-time Top Gainers/Losers social-post switch."""
+    if not settings.get("mover_posting_enabled", False):
+        return True
+    group = str(payload.get("mover_group") or "").strip().upper()
+    universe = str(settings.get("mover_posting_universe") or "both").lower()
+    if group not in ("GAINER", "LOSER"):
+        return False
+    if universe == "gainers" and group != "GAINER":
+        return False
+    if universe == "losers" and group != "LOSER":
+        return False
+    if str(settings.get("mover_posting_mode") or "schedule").lower() == "always":
+        return True
+    try:
+        from zoneinfo import ZoneInfo
+        current = event_at or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        local = current.astimezone(ZoneInfo("Asia/Dhaka"))
+        start_h, start_m = map(int, str(settings.get("mover_posting_start") or "06:00").split(":"))
+        end_h, end_m = map(int, str(settings.get("mover_posting_end") or "00:00").split(":"))
+        minute = local.hour * 60 + local.minute
+        start, end = start_h * 60 + start_m, end_h * 60 + end_m
+        if start == end:
+            return False
+        return (start <= minute < end) if start < end else (minute >= start or minute < end)
+    except Exception:
+        return False
+
+
 def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, str]:
     """Best-effort auto publishing with per-platform dedupe, daily cap and gap."""
     event_type = str(event_type or "").lower()
@@ -1052,7 +1083,10 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
         bd_now = now.astimezone(timezone.utc)
     today = bd_now.strftime("%Y-%m-%d")
     if event_type == "signal":
-        if settings.get("signal_time_filter_enabled", False):
+        if settings.get("mover_posting_enabled", False):
+            if not mover_signal_post_allowed(settings, payload, event_at):
+                return {}
+        elif settings.get("signal_time_filter_enabled", False):
             mode = settings.get("signal_time_mode", "ranges")
             minute = bd_now.hour * 60 + bd_now.minute
             allowed = False
