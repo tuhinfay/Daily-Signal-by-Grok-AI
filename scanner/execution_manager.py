@@ -59,10 +59,18 @@ def _cached_max_tier_leverage(client, exchange_id, mode, symbol, market, notiona
         item = _LEVERAGE_CACHE.get(key)
         if item and now - item[0] < _LEVERAGE_CACHE_TTL:
             return item[1]
-    value = _max_tier_leverage(client, symbol, market, notional_usd)
+    try:
+        value = _max_tier_leverage(client, symbol, market, notional_usd)
+        cached_value = ("ok", value)
+    except Exception as exc:
+        # Negative-cache unavailable tiers as well, otherwise every scan/trade
+        # repeats the same unsupported endpoint request and warning.
+        cached_value = ("error", str(exc)[:180])
     with _EXECUTION_CACHE_LOCK:
-        _LEVERAGE_CACHE[key] = (time.monotonic(), value)
-    return value
+        _LEVERAGE_CACHE[key] = (time.monotonic(), cached_value)
+    if cached_value[0] == "error":
+        raise RuntimeError(cached_value[1])
+    return cached_value[1]
 
 
 def _configure_entry_settings(client, exchange_id, mode, symbol, leverage, margin_mode):
@@ -167,7 +175,7 @@ def get_market_universe(exchange_ids: list[str], mode: str, client_factory=None)
         venue = {"markets": {}, "error": None}
         try:
             client = client_factory(exchange_id, mode)
-            client.load_markets()
+            _load_markets_cached(client, exchange_id, mode)
             for market in (client.markets or {}).values():
                 if (not market.get("swap") or market.get("quote") != "USDT"
                         or market.get("settle") != "USDT" or market.get("active") is False):
