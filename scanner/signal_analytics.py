@@ -453,6 +453,35 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             if side_key:
                 side_stats[side_key]["wins" if result == "WIN" else "losses"] += 1
         net_pnl = sum(resolved_pnls)
+        # Rank entry hours by actual resolved win rate in Bangladesh time.
+        # Require at least two resolved signals per hour to avoid one-trade noise.
+        entry_hours = {}
+        for row in rows:
+            created = _parse(row.get("created_at"))
+            if not created:
+                continue
+            hour = created.astimezone(ZoneInfo("Asia/Dhaka")).hour
+            bucket = entry_hours.setdefault(hour, {"signals": 0, "wins": 0, "losses": 0})
+            bucket["signals"] += 1
+            if row.get("result") == "WIN":
+                bucket["wins"] += 1
+            elif row.get("result") == "LOSS":
+                bucket["losses"] += 1
+        eligible_hours = [(hour, bucket) for hour, bucket in entry_hours.items()
+                          if bucket["wins"] + bucket["losses"] >= 2]
+        eligible_hours.sort(key=lambda item: (
+            item[1]["wins"] / (item[1]["wins"] + item[1]["losses"]),
+            item[1]["wins"] + item[1]["losses"],
+            item[1]["signals"],
+        ), reverse=True)
+        top_entry_hours = []
+        for hour, bucket in eligible_hours[:4]:
+            resolved_hour = bucket["wins"] + bucket["losses"]
+            top_entry_hours.append({
+                "hour": hour, "signals": bucket["signals"], "resolved": resolved_hour,
+                "wins": bucket["wins"], "losses": bucket["losses"],
+                "win_rate": round(bucket["wins"] * 100 / resolved_hour, 1),
+            })
         roi_pct = (net_pnl / (amount * len(resolved_pnls)) * 100) if resolved_pnls else 0.0
 
         # No-SL shadow path continues observing price after SL; snapshots may miss intrainterval extremes.
@@ -480,7 +509,7 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             "zero_drawdown":sum(x==0 for x in dd_values),
             "avg_drawdown":round(sum(dd_values)/len(dd_values),3) if dd_values else 0,
             "max_drawdown":round(max(dd_values),3) if dd_values else 0,
-            "net_pnl_usdt":round(net_pnl,6),"roi_pct":round(roi_pct,4),"target_scenarios":roi,
+            "net_pnl_usdt":round(net_pnl,6),"roi_pct":round(roi_pct,4),"top_entry_hours_dhaka":top_entry_hours,"best_entry_hour_dhaka":top_entry_hours[0]["hour"] if top_entry_hours else None,"target_scenarios":roi,
             "side_stats":side_stats,
             "no_sl":{"signals":total,"tp1_wins":no_sl_tp1,"tp2_hits":no_sl_tp2,"tp3_hits":no_sl_tp3,
                 "win_rate":round(no_sl_tp1*100/total,1) if total else 0,
