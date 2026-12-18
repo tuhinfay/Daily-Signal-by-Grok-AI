@@ -7045,6 +7045,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       </details>
       <div class="stats" id="signalAnalyticsStats"></div>
       <div class="note" id="signalAnalyticsNote">Signals are tracked independently. Repeated same-coin/same-direction/same-style scan refreshes within 90 minutes are deduplicated.</div>
+      <div id="signalAnalyticsAdvancedStats" class="analytics-roi-grid"></div>
       <div id="signalAnalyticsDiag" class="analytics-diagnostic">Waiting for scan diagnostics...</div>
 
       <div id="signalAnalyticsRecent"></div>
