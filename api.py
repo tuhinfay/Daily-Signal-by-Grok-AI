@@ -1628,7 +1628,7 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     clean["mover_posting_mode"] = body.get("mover_posting_mode") if body.get("mover_posting_mode") in ("schedule", "always") else "schedule"
     for key, fallback in (("mover_posting_start", "06:00"), ("mover_posting_end", "00:00")):
         value = str(body.get(key) or fallback)
-        if not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", value):
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
             return JSONResponse({"ok": False, "error": "Use valid Bangladesh time in HH:MM format for Top Gainers/Losers posting."}, status_code=400)
         clean[key] = value
     incoming_event_templates = body.get("event_post_templates") if isinstance(body.get("event_post_templates"), dict) else {}
