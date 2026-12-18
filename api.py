@@ -1406,6 +1406,7 @@ def _social_publishing_defaults():
 
 
 def _get_social_publishing_settings():
+    import re
     defaults = _social_publishing_defaults()
     try:
         saved = json.loads(db.get_meta("social_publishing_settings", "{}") or "{}")
