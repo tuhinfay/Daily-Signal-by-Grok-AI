@@ -7044,8 +7044,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         </div>
       </details>
       <div class="stats" id="signalAnalyticsStats"></div>
-      <div class="note" id="signalAnalyticsNote">Signals are tracked independently. Repeated same-coin/same-direction/same-style scan refreshes within 90 minutes are deduplicated.</div>
-      <div id="signalAnalyticsAdvancedStats" class="analytics-roi-grid"></div>
+      <div id="signalAnalyticsAdvancedStats"></div>
       <div id="signalAnalyticsDiag" class="analytics-diagnostic">Waiting for scan diagnostics...</div>
 
       <div id="signalAnalyticsRecent"></div>
@@ -8640,20 +8639,18 @@ async function loadSignalAnalytics(){
     ['TP1 → SL',d.tp1_then_sl],['SL → TP',d.sl_then_tp],['ROI',Number(d.roi_pct||0).toFixed(3)+'%'],
     ['Net PNL',money(d.net_pnl_usdt)],['LONG W / L',Number(side.LONG?.wins||0)+' / '+Number(side.LONG?.losses||0)],
     ['SHORT W / L',Number(side.SHORT?.wins||0)+' / '+Number(side.SHORT?.losses||0)],
+    ['Average Drawdown',Number(d.avg_drawdown||0).toFixed(3)+'%'],['Maximum Drawdown',Number(d.max_drawdown||0).toFixed(3)+'%'],
     ['Unique Coins',d.unique_coins],['Running',d.running],['Expired',d.expired]];
   const root=document.getElementById('signalAnalyticsStats');
   if(root)root.innerHTML=cells.map(([label,value])=>'<div class="metric"><label>'+label+'</label><b>'+analyticsEsc(value??0)+'</b></div>').join('');
   const adv=document.getElementById('signalAnalyticsAdvancedStats');
-  if(adv)adv.innerHTML='<div class="analytics-subhead">No-SL Shadow Analysis · observed follow-through · 1 USDT per signal</div>'+
+  if(adv)adv.innerHTML='<div class="analytics-subhead">No-SL Shadow Analysis</div>'+
     '<div class="analytics-roi-grid"><div class="metric"><label>TP1 Wins / Rate</label><b>'+ns.tp1_wins+' / '+ns.win_rate+'%</b></div>'+
     '<div class="metric"><label>TP2 / TP3 Hits</label><b>'+ns.tp2_hits+' / '+ns.tp3_hits+'</b></div>'+
     '<div class="metric"><label>Observed PNL</label><b class="'+(Number(ns.pnl_usdt||0)>=0?'up':'dn')+'">'+money(ns.pnl_usdt)+'</b></div>'+
-    '<div class="metric"><label>ROI · 1 USDT each</label><b>'+Number(ns.roi_pct||0).toFixed(3)+'%</b></div>'+
-    '<div class="metric"><label>Avg / Max Drawdown</label><b>'+ns.average_drawdown+'% / '+ns.maximum_drawdown+'%</b></div>'+
-    '<div class="metric"><label>Avg / Max Favorable Move</label><b>'+ns.average_favorable_move+'% / '+ns.maximum_favorable_move+'%</b></div></div>'+
-    '<div class="hint">Shadow PNL uses the observed favorable price movement after each recorded signal, with 1 USDT notional per signal. Snapshot-based estimate; not tick-by-tick execution. Fees, funding and slippage are excluded.</div>';
-  const note=document.getElementById('signalAnalyticsNote');
-  if(note)note.textContent='Win = any TP1/TP2/TP3 observed before SL. Loss = SL before any TP. TP1 → SL counts a TP1 win followed by a later SL. Expired signals are excluded from Win Rate. Average R uses the highest TP reached before SL (one full-position scenario, not partial-fill PnL); same-scan TP/SL ties count as TP first.';
+    '<div class="metric"><label>ROI</label><b>'+Number(ns.roi_pct||0).toFixed(3)+'%</b></div>'+
+    '<div class="metric"><label>Average Favorable Move</label><b>'+Number(ns.average_favorable_move||0).toFixed(3)+'%</b></div>'+
+    '<div class="metric"><label>Maximum Favorable Move</label><b>'+Number(ns.maximum_favorable_move||0).toFixed(3)+'%</b></div></div>';
   const diag=document.getElementById('signalAnalyticsDiag'),last=d.last_scan;
   if(diag)diag.textContent=last?('Last scan: '+Number(last.received||0)+' received · '+Number(last.added||0)+' recorded · '+Number(last.duplicates||0)+' duplicate · '+Number(last.rejected||0)+' invalid'):'Waiting for a completed scan';
   const recent=document.getElementById('signalAnalyticsRecent');
