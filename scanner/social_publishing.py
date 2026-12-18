@@ -1199,6 +1199,17 @@ def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
     event_type = str(event_type or "").lower()
     if event_type not in ("signal", "closed", "running"):
         return
+    # Avoid waking/starting the worker for events that no enabled platform can post.
+    try:
+        settings = json.loads(db.get_meta("social_publishing_settings", "{}") or "{}")
+        platforms = settings.get("platforms") or {}
+        setting_key = {"signal": "signals_enabled", "running": "running_enabled",
+                       "closed": "results_enabled"}[event_type]
+        if not any(bool((cfg or {}).get("enabled") and (cfg or {}).get(setting_key))
+                   for cfg in platforms.values()):
+            return
+    except Exception:
+        return
     start_worker()
     queued_payload = dict(payload or {})
     if event_type == "closed" and _closed_event_already_completed(queued_payload):
