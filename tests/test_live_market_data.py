@@ -63,6 +63,32 @@ class LiveMarketDataTests(unittest.TestCase):
         self.assertIn("stream disconnected", result["websocket_error"])
         self.assertTrue(rest.closed)
 
+
+    def test_failed_websocket_uses_exponential_backoff_before_retry(self):
+        class BrokenWebSocket(FakeWebSocketExchange):
+            calls = 0
+            async def watch_ticker(self, symbol):
+                self.calls += 1
+                raise RuntimeError("stream disconnected")
+
+        manager = LiveMarketDataManager()
+        ws = BrokenWebSocket()
+        manager._websocket_clients["bybit"] = ws
+        rest = FakePublicExchange()
+        clock = {"now": 100.0}
+        with patch("scanner.live_market_data.time.monotonic", side_effect=lambda: clock["now"]), \\
+             patch("scanner.live_market_data.create_public_market_data_client", return_value=rest):
+            first = asyncio.run(manager.get_ticker("bybit", "BTCUSDT"))
+            second = asyncio.run(manager.get_ticker("bybit", "BTCUSDT"))
+            self.assertEqual(first["source"], "rest_fallback")
+            self.assertEqual(second["source"], "rest_fallback")
+            self.assertEqual(ws.calls, 1)
+            self.assertGreaterEqual(second["websocket_retry_in_seconds"], 2.0)
+            clock["now"] += 2.1
+            third = asyncio.run(manager.get_ticker("bybit", "BTCUSDT"))
+            self.assertEqual(third["source"], "rest_fallback")
+            self.assertEqual(ws.calls, 2)
+
     def test_unavailable_websocket_and_rest_return_explicit_unavailable_status(self):
         class BrokenWebSocket(FakeWebSocketExchange):
             async def watch_ticker(self, symbol):
