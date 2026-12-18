@@ -112,11 +112,11 @@ def _merge_cvd_kline_history(symbol: str, klines: list, now_ms: int | None = Non
     return len(rows)
 
 
-def _seed_cvd_history(symbol: str) -> None:
+def _seed_cvd_history(symbol: str, force: bool = False) -> None:
     key = _clean(symbol)
     with _lock:
         attempted = _cvd_seed_attempt_at.get(key, 0.0)
-        if key in _cvd_seeded or time.monotonic() - attempted < 300.0:
+        if not force and (key in _cvd_seeded or time.monotonic() - attempted < 300.0):
             return
         _cvd_seed_attempt_at[key] = time.monotonic()
     try:
@@ -133,28 +133,29 @@ def _seed_cvd_history(symbol: str) -> None:
         print(f"[order-flow] CVD history warm-up failed for {key}: {str(exc)[:120]}")
 
 
-def _run_cvd_seed(symbol: str) -> None:
+def _run_cvd_seed(symbol: str, force: bool = False) -> None:
     key = _clean(symbol)
     try:
-        _seed_cvd_history(key)
+        _seed_cvd_history(key, force=force)
     finally:
         with _lock:
             _cvd_seed_inflight.discard(key)
 
 
-def _queue_cvd_seed(symbol: str) -> bool:
-    """Queue at most one CVD history warm-up per symbol, including queued work."""
+def _queue_cvd_seed(symbol: str, force: bool = False) -> bool:
+    """Queue one CVD warm-up; force refreshes history after a stream reconnect."""
     key = _clean(symbol)
     if not key:
         return False
     with _lock:
         attempted = _cvd_seed_attempt_at.get(key, 0.0)
-        if (key in _cvd_seeded or key in _cvd_seed_inflight
-                or (attempted > 0 and time.monotonic() - attempted < 300.0)):
+        if (key in _cvd_seed_inflight
+                or (not force and (key in _cvd_seeded
+                    or (attempted > 0 and time.monotonic() - attempted < 300.0)))):
             return False
         _cvd_seed_inflight.add(key)
     try:
-        _history_executor.submit(_run_cvd_seed, key)
+        _history_executor.submit(_run_cvd_seed, key, force)
         return True
     except Exception:
         with _lock:
@@ -294,8 +295,10 @@ def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
             last_message = time.monotonic()
             last_funding_refresh = 0.0
             print(f"[order-flow] Binance aggTrade connected for {len(symbols)} symbols")
+            # Re-seed after reconnect: otherwise CVD would silently omit trades
+            # executed while the WebSocket was disconnected.
             for symbol in symbols:
-                _queue_cvd_seed(symbol)
+                _queue_cvd_seed(symbol, force=True)
             while running_provider():
                 current = list(dict.fromkeys(_clean(x) for x in (symbol_provider() or []) if _clean(x)))[:_MAX_SYMBOLS]
                 if current != symbols:
