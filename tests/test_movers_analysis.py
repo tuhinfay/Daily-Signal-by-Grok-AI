@@ -61,3 +61,82 @@ def test_daily_history_exposes_display_only_atr_adx_and_directional_indicators()
     assert result["adx14"] is not None
     assert result["di_plus14"] is not None
     assert result["di_minus14"] is not None
+
+
+def test_independent_movers_signal_scan_is_separate_and_processes_a_small_batch(monkeypatch):
+    import pandas as pd
+    from unittest.mock import patch
+    import api
+
+    class FakeClient:
+        rate_limited = False
+
+        def get_movers(self, top_n=100, min_volume=0):
+            return {
+                "gainers": [
+                    {"symbol": f"G{i}USDT", "change": 5 - i, "volume": 50_000_000, "price": 100}
+                    for i in range(5)
+                ],
+                "losers": [
+                    {"symbol": f"L{i}USDT", "change": -5 + i, "volume": 50_000_000, "price": 100}
+                    for i in range(5)
+                ],
+            }
+
+        def fetch_ohlcv(self, symbol, timeframe="15m", limit=120):
+            return pd.DataFrame({
+                "open": [100.0] * 40, "high": [102.0] * 40,
+                "low": [98.0] * 40, "close": [100.0] * 40,
+                "volume": [1000.0] * 40,
+            })
+
+        def get_current_price(self, symbol):
+            return 100.0
+
+    class FakeEngine:
+        def analyze_pair(self, symbol, data, volume_24h=0, style="day"):
+            return {
+                "symbol": symbol, "side": "LONG", "score": 80,
+                "entry": 100.0, "stop_loss": 95.0, "tp1": 110.0, "tp2": 120.0,
+                "rr": 2.0, "setup": "Test setup", "reasons": [],
+                "bias_1d": "bull", "bias_4h": "bull",
+            }
+
+    original_state = dict(api._movers_signal_state)
+    original_cache = dict(api._cache)
+    try:
+        api._movers_signal_state.update({
+            "enabled": True, "scanning": False, "signals": [], "last_error": None,
+            "last_batch_symbols": [], "last_batch_signal_count": 0,
+            "candidate_count": 0, "processed_batches": 0, "batch_offset": 0,
+            "next_scan_at": 0.0,
+        })
+        api._cache["signals"] = [{"symbol": "MAINUSDT", "side": "SHORT"}]
+        api._cache["gainers"] = []
+        api._cache["losers"] = []
+        api._cache["movers_updated_at"] = 0.0
+        with patch.object(api, "BinanceClient", return_value=FakeClient()), \
+             patch.object(api, "SignalEngine", return_value=FakeEngine()), \
+             patch.object(api.config, "V5_ENABLED", False), \
+             patch.object(api.config, "MIN_SCORE", 50):
+            assert api.run_movers_signal_scan(force=True) is True
+
+        assert api._movers_signal_state["last_batch_symbols"] == [
+            "G0USDT", "L0USDT", "G1USDT", "L1USDT"
+        ]
+        assert len(api._movers_signal_state["signals"]) == 12
+        assert all(item["signal_source"] == "TOP_GAINER_LOSER"
+                   for item in api._movers_signal_state["signals"])
+        assert api._cache["signals"] == [{"symbol": "MAINUSDT", "side": "SHORT"}]
+        assert api._movers_signal_state["enabled"] is True
+    finally:
+        api._movers_signal_state.clear()
+        api._movers_signal_state.update(original_state)
+        api._cache.clear()
+        api._cache.update(original_cache)
+
+
+def test_independent_movers_signal_scan_stays_off_by_default():
+    import api
+    assert api._movers_signal_state["enabled"] is False
+
