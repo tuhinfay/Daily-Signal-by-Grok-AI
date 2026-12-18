@@ -1658,7 +1658,7 @@ _cache: Dict[str, Any] = {
     "scan_started_at": None, "scan_estimate_seconds": None,
     "scan_last_duration_seconds": None,
     "error": None, "scanned_count": 0,
-    "gainers": [], "losers": [], "prices": {},
+    "gainers": [], "losers": [], "prices": {}, "movers_updated_at": 0.0,
     "auto_scan": True,
 }
 _trades: Dict[str, Dict] = {}
@@ -1689,6 +1689,15 @@ _trade_indicator_rest_candle_at: Dict[tuple, Any] = {}
 _open_trade_rotation = 0
 _movers_advanced_cache: Dict[str, Any] = {"data": {}, "updated_at": 0.0, "updated_by_symbol": {}, "symbols": 0, "errors": 0, "retry_after": 0.0}
 _movers_advanced_lock = threading.Lock()
+_movers_signal_state: Dict[str, Any] = {
+    "enabled": False, "scanning": False, "signals": [], "last_scan_at": None,
+    "last_error": None, "last_batch_symbols": [], "last_batch_signal_count": 0,
+    "candidate_count": 0, "processed_batches": 0, "batch_offset": 0,
+    "next_scan_at": 0.0,
+}
+_MOVERS_SIGNAL_INTERVAL_SECONDS = 180
+_MOVERS_SIGNAL_BATCH_PER_SIDE = 2
+_MOVERS_SIGNAL_MAX_ITEMS = 60
 
 def _order_flow_symbols():
     """Prioritize open trades, then currently displayed signal symbols."""
@@ -3351,6 +3360,7 @@ def run_scan(top_n: int = 12):
             mv = client.get_movers(top_n=1000, min_volume=0)
             _cache["gainers"] = mv.get("gainers", [])
             _cache["losers"] = mv.get("losers", [])
+            _cache["movers_updated_at"] = time_mod.time()
         except Exception as e:
             print("movers", e)
 
@@ -3667,6 +3677,194 @@ def run_scan(top_n: int = 12):
         _scan_lock.release()
 
 
+
+def run_movers_signal_scan(force: bool = False):
+    """Analyze a tiny rotating Binance Futures Movers batch, isolated from main signals/trading."""
+    state = _movers_signal_state
+    if not state.get("enabled"):
+        return False
+    now_mono = time_mod.monotonic()
+    if not force and now_mono < float(state.get("next_scan_at") or 0):
+        return False
+    cooldown = int(_scan_retry_after - now_mono)
+    if cooldown > 0:
+        state["last_error"] = f"Binance Futures cooldown: retry in {cooldown}s"
+        state["next_scan_at"] = now_mono + min(max(cooldown, 15), 300)
+        return False
+    if not _scan_lock.acquire(blocking=False):
+        state["next_scan_at"] = now_mono + 15
+        return False
+
+    state["scanning"] = True
+    state["last_error"] = None
+    started = time_mod.time()
+    try:
+        client = BinanceClient(futures=True)
+        if client.rate_limited:
+            _pause_scans_for_rate_limit(client)
+            raise RuntimeError("Binance Futures rate limit is active")
+
+        gainers = list(_cache.get("gainers") or [])
+        losers = list(_cache.get("losers") or [])
+        movers_age = time_mod.time() - float(_cache.get("movers_updated_at") or 0)
+        if (not gainers and not losers) or movers_age >= 300:
+            movers = client.get_movers(top_n=100, min_volume=0)
+            if client.rate_limited:
+                _pause_scans_for_rate_limit(client)
+                raise RuntimeError("Binance Futures rate limit while refreshing Movers")
+            gainers = list(movers.get("gainers") or [])
+            losers = list(movers.get("losers") or [])
+            _cache["gainers"], _cache["losers"] = gainers, losers
+            _cache["movers_updated_at"] = time_mod.time()
+
+        def eligible(rows):
+            result, seen = [], set()
+            for row in rows:
+                symbol = str((row or {}).get("symbol") or "").strip().upper()
+                if not symbol.endswith("USDT") or symbol in seen:
+                    continue
+                try:
+                    volume = float((row or {}).get("volume") or 0)
+                except (TypeError, ValueError):
+                    volume = 0.0
+                if volume > 0 and volume < float(config.MIN_VOLUME_USDT):
+                    continue
+                seen.add(symbol)
+                result.append(row)
+            return result
+
+        gainers, losers = eligible(gainers), eligible(losers)
+        state["candidate_count"] = len(gainers) + len(losers)
+        total = max(len(gainers), len(losers))
+        if total <= 0:
+            state["last_error"] = "No eligible USDT perpetual contracts in the current Movers lists"
+            state["last_scan_at"] = datetime.now(timezone.utc).isoformat()
+            state["next_scan_at"] = time_mod.monotonic() + _MOVERS_SIGNAL_INTERVAL_SECONDS
+            return False
+
+        offset = int(state.get("batch_offset") or 0)
+        if offset >= total:
+            offset = 0
+        symbols = select_mover_batch(
+            gainers, losers, offset=offset, limit=_MOVERS_SIGNAL_BATCH_PER_SIDE
+        )
+        next_offset = offset + _MOVERS_SIGNAL_BATCH_PER_SIDE
+        state["batch_offset"] = 0 if next_offset >= total else next_offset
+        if not symbols:
+            state["last_error"] = "No symbols available in the next Movers batch"
+            state["last_scan_at"] = datetime.now(timezone.utc).isoformat()
+            state["next_scan_at"] = time_mod.monotonic() + _MOVERS_SIGNAL_INTERVAL_SECONDS
+            return False
+
+        mover_by_symbol = {}
+        for row in gainers:
+            mover_by_symbol[str(row.get("symbol") or "").upper()] = ("GAINER", row)
+        for row in losers:
+            mover_by_symbol[str(row.get("symbol") or "").upper()] = ("LOSER", row)
+
+        engine = SignalEngine()
+        fresh_signals = []
+        for symbol in symbols:
+            if client.rate_limited:
+                _pause_scans_for_rate_limit(client)
+                break
+            data = {}
+            for timeframe in ("5m", "15m", "1h", "4h", "1d"):
+                frame = client.fetch_ohlcv(
+                    symbol, timeframe=timeframe,
+                    limit=config.CANDLE_LIMIT.get(timeframe, 120)
+                )
+                if frame is not None and len(frame) > 30:
+                    data[timeframe] = frame
+                if client.rate_limited:
+                    break
+            if client.rate_limited:
+                _pause_scans_for_rate_limit(client)
+                break
+            if len(data) < 4:
+                continue
+            try:
+                price = client.get_current_price(symbol)
+                if client.rate_limited:
+                    _pause_scans_for_rate_limit(client)
+                    break
+                group, mover = mover_by_symbol.get(symbol, ("MOVER", {}))
+                change = float(mover.get("change") or 0)
+                volume = float(mover.get("volume") or 0)
+                styles = ("hybrid",) if getattr(config, "V5_ENABLED", False) else ("scalp", "day", "swing")
+                for style_name in styles:
+                    result = engine.analyze_pair(
+                        symbol, data, volume_24h=volume, style=style_name
+                    )
+                    if not result:
+                        continue
+                    if style_name == "hybrid":
+                        result, qualified, reason = qualify_v5_signal(result)
+                        if not qualified:
+                            continue
+                    elif int(result.get("score") or 0) < int(config.MIN_SCORE):
+                        continue
+                    result["styles"] = [style_name]
+                    result["trade_style"] = style_name
+                    result["entry_timeframe"] = {
+                        "scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"
+                    }.get(style_name, "15m")
+                    result["market_price"] = price or result.get("entry")
+                    result["mover_group"] = group
+                    result["mover_change_pct"] = round(change, 2)
+                    result["mover_volume_usdt"] = volume
+                    result["signal_source"] = "TOP_GAINER_LOSER"
+                    result["created_at"] = datetime.now(timezone.utc).isoformat()
+                    result["_created_at_ts"] = time_mod.time()
+                    aligned = (
+                        (result.get("side") == "LONG" and result.get("bias_1d") == "bull" and result.get("bias_4h") == "bull")
+                        or (result.get("side") == "SHORT" and result.get("bias_1d") == "bear" and result.get("bias_4h") == "bear")
+                    )
+                    score = int(result.get("score") or 0)
+                    result["quality"] = "A+" if score >= 72 and aligned else ("A" if score >= 62 or aligned else "B")
+                    result["summary"] = (
+                        f"{result.get('setup', '')} · {style_name.upper()} · "
+                        f"TOP {group} · RR TP1 1:{result.get('rr', 0)}"
+                    )
+                    fresh_signals.append(result)
+            except Exception as exc:
+                print(f"[movers-signal-scan] {symbol}: {str(exc)[:180]}")
+                continue
+
+        # Keep this scanner's results separate: no main signal overwrite, auto-trading,
+        # analytics insertion or social event is triggered by these shadow candidates.
+        now_ts = time_mod.time()
+        merged = {}
+        for item in state.get("signals") or []:
+            try:
+                if now_ts - float(item.get("_created_at_ts") or 0) <= 21600:
+                    key = (item.get("symbol"), item.get("side"), item.get("trade_style"))
+                    merged[key] = item
+            except (TypeError, ValueError):
+                continue
+        for item in fresh_signals:
+            key = (item.get("symbol"), item.get("side"), item.get("trade_style"))
+            merged[key] = item
+        state["signals"] = sorted(
+            merged.values(), key=lambda item: float(item.get("_created_at_ts") or 0), reverse=True
+        )[:_MOVERS_SIGNAL_MAX_ITEMS]
+        state["last_batch_symbols"] = list(symbols)
+        state["last_batch_signal_count"] = len(fresh_signals)
+        state["processed_batches"] = int(state.get("processed_batches") or 0) + 1
+        state["last_scan_at"] = datetime.now(timezone.utc).isoformat()
+        state["last_error"] = None if not client.rate_limited else "Binance rate limit paused the remaining batch"
+        state["next_scan_at"] = time_mod.monotonic() + _MOVERS_SIGNAL_INTERVAL_SECONDS
+        return True
+    except Exception as exc:
+        state["last_error"] = str(exc)[:220]
+        state["next_scan_at"] = time_mod.monotonic() + 60
+        print(f"[movers-signal-scan] batch failed: {str(exc)[:220]}")
+        return False
+    finally:
+        state["scanning"] = False
+        _scan_lock.release()
+
+
 def auto_scan_loop():
     while _monitor_running:
         try:
@@ -3678,12 +3876,20 @@ def auto_scan_loop():
                 run_scan(26)
             except Exception as e:
                 print("auto scan", e)
-            # Wait 90 seconds after each completed scan; the scan lock prevents overlap.
+            try:
+                run_movers_signal_scan()
+            except Exception as movers_exc:
+                print("movers signal scan", movers_exc)
+            # Wait 90 seconds after each completed scan; the shared scan lock prevents overlap.
             for _ in range(9):
                 if not _monitor_running or not _cache.get("auto_scan"):
                     break
                 time_mod.sleep(10)
         else:
+            try:
+                run_movers_signal_scan()
+            except Exception as movers_exc:
+                print("movers signal scan", movers_exc)
             time_mod.sleep(3)
 
 
@@ -4516,6 +4722,7 @@ def startup():
     # Restore the user's saved preference; auto-scan state must not be reset on deploy.
     try:
         _cache["auto_scan"] = db.get_meta("auto_scan", "1") == "1"
+        _movers_signal_state["enabled"] = db.get_meta("movers_signal_scan_enabled", "0") == "1"
         try:
             _bot_config.update(json.loads(db.get_meta("auto_trade_config", "{}") or "{}"))
             # Backward-compatible defaults: preserve saved user choices, add only new keys.
@@ -4536,6 +4743,7 @@ def startup():
     except Exception as e:
         print(f"[startup] preference/cooldown restore failed: {e}")
         _cache["auto_scan"] = True
+        _movers_signal_state["enabled"] = False
     _monitor_running = True
     start_liquidation_feed()
     threading.Thread(target=auto_scan_loop, daemon=True).start()
@@ -4702,6 +4910,31 @@ def _movers_advanced_worker(symbols):
         _movers_advanced_cache["retry_after"] = time_mod.time() + 30
     finally:
         _movers_advanced_lock.release()
+
+
+
+@app.get("/api/movers/signals")
+def get_movers_signal_scan():
+    state = dict(_movers_signal_state)
+    state["signals"] = [dict(item) for item in (_movers_signal_state.get("signals") or [])]
+    state["next_scan_in_seconds"] = max(
+        0, int(float(state.get("next_scan_at") or 0) - time_mod.monotonic())
+    ) if state.get("enabled") else None
+    return {"ok": True, "state": state, "signals": state["signals"]}
+
+
+@app.post("/api/movers/signals/scan")
+def set_movers_signal_scan(enabled: bool = Query(True)):
+    _movers_signal_state["enabled"] = bool(enabled)
+    _movers_signal_state["last_error"] = None
+    _movers_signal_state["next_scan_at"] = 0.0 if enabled else 0.0
+    db.set_meta("movers_signal_scan_enabled", "1" if enabled else "0")
+    if enabled:
+        threading.Thread(
+            target=lambda: run_movers_signal_scan(force=True),
+            name="movers-signal-scan", daemon=True
+        ).start()
+    return {"ok": True, "enabled": _movers_signal_state["enabled"]}
 
 
 @app.get("/api/movers/advanced")
@@ -6547,6 +6780,16 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
   <div class="mv-head"><div class="mv-controls"><button type="button" id="moversAdvancedBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(false)" aria-label="Top 20 advanced analysis" title="Top 20 advanced analysis"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg></button><button type="button" id="moversAdvancedAllBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(true)" aria-label="All coins advanced analysis" title="Analyze all coins" ><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z"/><path d="m4 12 8 4 8-4"/><path d="m4 17 8 4 8-4"/></svg></button><button type="button" class="btn dim" onclick="startMoversAdvancedSide(&quot;gainers&quot;)">Gainers Analysis</button><button type="button" class="btn dim" onclick="startMoversAdvancedSide(&quot;losers&quot;)">Losers Analysis</button></div></div>
   <div class="sec">Top gainers</div><div class="mv" id="gainers"></div>
   <div class="sec">Top losers</div><div class="mv" id="losers"></div><div class="hint" id="moversAdvancedStatus" style="padding:0 12px 10px"></div><button type="button" id="moversLoadMoreBtn" class="mv-advanced-all" onclick="loadMoreMovers()" style="display:none;margin:0 12px 12px">Show 20 more coins</button>
+  <details class="card" id="moverSignalScanPanel" style="margin:10px">
+    <summary class="analytics-summary"><span class="analytics-mark">↗</span><span class="analytics-title">Independent Top Gainer/Loser Signal Scan <small>Separate batch scanner · does not change Main Signals</small></span><span id="moverSignalScanStatus" class="tag">OFF</span><span style="color:var(--mut)">⌄</span></summary>
+    <div style="padding-top:12px">
+      <label style="display:flex;align-items:center;gap:9px"><input type="checkbox" id="moverSignalScanEnabled" onchange="setMoverSignalScan(this.checked)"> Enable independent Movers signal scan</label>
+      <div class="hint" style="margin:8px 0">Default OFF. Binance USDT perpetual Top Gainers + Losers are scanned in batches of up to 4 coins every 3 minutes. Uses the existing signal engine; results stay separate and never trigger Auto Trade, analytics tracking or social posts.</div>
+      <div class="hint" id="moverSignalScanInfo">Waiting for status…</div>
+      <div id="moverSignalScanResults" style="display:grid;gap:8px;margin-top:10px"></div>
+      <div class="actions"><button type="button" class="btn dim" onclick="loadMoverSignalScan()">Refresh Results</button></div>
+    </div>
+  </details>
 </section>
 
 <section id="tab-account" style="display:none">
@@ -6899,7 +7142,7 @@ function beep(n=2){if(!soundOn)return;try{const c=new(window.AudioContext||windo
 function toast(m,ms=2800){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',ms);}
 function toggleSound(){soundOn=!soundOn;voiceOn=soundOn;soundBtn.textContent=soundOn?'Voice ON':'Voice OFF';if(soundOn)speak('Voice on');}
 async function toggleAuto(){autoScan=!autoScan;await fetch('/api/auto-scan?enabled='+(autoScan?'true':'false'),{method:'POST'});autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';toast(autoScan?'Auto-scan started':'Auto-scan stopped');if(autoScan)runScan();}
-function showTab(n){['signals','trades','movers','account','exchanges'].forEach(x=>{const el=document.getElementById('tab-'+x);if(el)el.style.display=x===n?'block':'none';});document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===n));if(n==='trades')loadTrades();if(n==='movers')loadMovers();if(n==='account')loadAccount();if(n==='exchanges'){loadExchanges();loadSocialPublishingSettings();}}
+function showTab(n){['signals','trades','movers','account','exchanges'].forEach(x=>{const el=document.getElementById('tab-'+x);if(el)el.style.display=x===n?'block':'none';});document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===n));if(n==='trades')loadTrades();if(n==='movers'){loadMovers();loadMoverSignalScan();}if(n==='account')loadAccount();if(n==='exchanges'){loadExchanges();loadSocialPublishingSettings();}}
 function setStyle(s){style=s;pinManual=false;document.querySelectorAll('.filters button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));loadSignals();}
 function collapseSocialAccountPanels(){
  const root=document.getElementById('socialPublishingPanel');if(!root||root.dataset.accountsCollapsed==='1')return;
@@ -8075,6 +8318,56 @@ function mvPrice(x){const n=Number(x.price);if(!Number.isFinite(n)||n<=0)return 
 function mvWords(value){return value||'No data';}
 function mvPriceValue(v){const n=Number(v);if(v===null||v===undefined||!Number.isFinite(n)||n<=0)return '—';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
 function mvPlan(a){const side=a.plan_side||'WAIT';if(side==='WAIT')return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong>WAIT</strong><small>'+mvWords(a.plan_reason||'Wait for confirmation')+'</small></div>';return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong class="'+(side==='LONG'?'up':'dn')+'">'+side+'</strong><small>Entry zone: '+mvPriceValue(a.plan_entry_low)+' – '+mvPriceValue(a.plan_entry_high)+'</small><small>Stop: '+mvPriceValue(a.plan_stop)+' · Target 1: '+mvPriceValue(a.plan_target_1)+' · Target 2: '+mvPriceValue(a.plan_target_2)+'</small><small>'+mvWords(a.plan_reason)+'</small></div>'; }
+
+async function loadMoverSignalScan(){
+ const panel=document.getElementById('moverSignalScanPanel');
+ if(!panel||document.getElementById('tab-movers').style.display==='none')return;
+ const status=document.getElementById('moverSignalScanStatus');
+ const info=document.getElementById('moverSignalScanInfo');
+ const list=document.getElementById('moverSignalScanResults');
+ try{
+  const response=await fetch('/api/movers/signals',{cache:'no-store'});
+  if(!response.ok)throw new Error('HTTP '+response.status);
+  const data=await response.json(),state=data.state||{};
+  const toggle=document.getElementById('moverSignalScanEnabled');
+  if(toggle)toggle.checked=!!state.enabled;
+  if(status)status.textContent=state.enabled?(state.scanning?'SCANNING':'ON'):'OFF';
+  if(info){
+   const batch=(state.last_batch_symbols||[]).join(', ')||'—';
+   const next=state.enabled&&state.next_scan_in_seconds!==null?' · next batch in '+state.next_scan_in_seconds+'s':'';
+   info.textContent='Candidates: '+(state.candidate_count||0)+' · Last batch: '+batch+' · Signals: '+((state.signals||[]).length)+' · '+(state.last_scan_at||'Not scanned yet')+next+(state.last_error?' · '+state.last_error:'');
+  }
+  const rows=state.signals||[];
+  if(list)list.innerHTML=rows.map(item=>{
+   const coin=exchangeEscape(String(item.symbol||'').replace(/(USDT|USDC)$/,''));
+   const side=exchangeEscape(item.side||'—'),group=exchangeEscape(item.mover_group||'MOVER');
+   const style=exchangeEscape(String(item.trade_style||'').toUpperCase());
+   const score=Number(item.score||0),price=mvPriceValue(item.market_price),entry=mvPriceValue(item.entry);
+   const sl=mvPriceValue(item.stop_loss),tp1=mvPriceValue(item.tp1),tp2=mvPriceValue(item.tp2);
+   const change=Number(item.mover_change_pct||0);
+   return '<div class="i" style="display:grid;gap:6px"><div style="display:flex;justify-content:space-between;gap:8px"><b>'+coin+' · '+side+'</b><span class="tag">'+group+' · '+score+'</span></div><small>'+style+' · 24H '+(change>=0?'+':'')+change.toFixed(2)+'% · Market '+price+'</small><small>Entry '+entry+' · SL '+sl+' · TP1 '+tp1+' · TP2 '+tp2+'</small><small>'+exchangeEscape((item.reasons||[]).join(' · '))+'</small></div>';
+  }).join('')||'<div class="empty">No qualifying Movers signals yet. The scanner checks a small batch at each cycle.</div>';
+ }catch(error){
+  if(info)info.textContent='Movers signal status unavailable: '+(error.message||'request failed');
+ }
+}
+async function setMoverSignalScan(enabled){
+ const toggle=document.getElementById('moverSignalScanEnabled');
+ if(toggle)toggle.disabled=true;
+ try{
+  const response=await fetch('/api/movers/signals/scan?enabled='+(enabled?'true':'false'),{method:'POST'});
+  const data=await response.json();
+  if(!response.ok||!data.ok)throw new Error(data.error||'Unable to update scanner');
+  toast(enabled?'Independent Movers scan enabled':'Independent Movers scan disabled');
+  await loadMoverSignalScan();
+ }catch(error){
+  if(toggle)toggle.checked=!enabled;
+  toast(error.message||'Unable to update scanner');
+ }finally{
+  if(toggle)toggle.disabled=false;
+ }
+}
+
 function loadMoreMovers(){loadMovers();}
 function loadMovers(){
  const tab=document.getElementById('tab-movers');if(tab&&tab.style.display==='none')return;
@@ -8218,6 +8511,7 @@ loadSignals();
 setInterval(()=>{if(!document.hidden&&!pinManual)loadSignals();},20000);
 setInterval(()=>{if(!document.hidden&&document.getElementById('tab-signals').style.display!=='none')refreshLiveSignalIndicators();},3000);
 setInterval(()=>{if(!document.hidden)renderScanStatus();},1000);
+setInterval(()=>{if(!document.hidden&&document.getElementById('tab-movers').style.display!=='none')loadMoverSignalScan();},30000);
 
 setInterval(()=>{if(!document.hidden)checkAlerts();},10000);
 setInterval(()=>{if(!document.hidden)refreshModalMarket();},1500);
