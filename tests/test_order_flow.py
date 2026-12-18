@@ -176,5 +176,14 @@ class OrderFlowTests(unittest.TestCase):
         self.assertIsNone(order_flow._sign(None))
 
 
+    def test_aggtrade_stream_uses_current_binance_market_route(self):
+        url = order_flow._aggtrade_stream_url(["BTCUSDT", "ETHUSDT"])
+        self.assertEqual(
+            url,
+            "wss://fstream.binance.com/market/stream?streams=btcusdt@aggTrade/ethusdt@aggTrade",
+        )
+        self.assertNotIn("fstream.binance.com/stream?", url)
+
+
 if __name__ == "__main__":
     unittest.main()
