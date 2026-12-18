@@ -128,7 +128,18 @@ def test_independent_movers_signal_scan_is_separate_and_processes_a_small_batch(
         assert all(item["signal_source"] == "TOP_GAINER_LOSER"
                    for item in api._movers_signal_state["signals"])
         assert api._cache["signals"] == [{"symbol": "MAINUSDT", "side": "SHORT"}]
+
         assert api._movers_signal_state["enabled"] is True
+        assert api._movers_signal_state["processed_batches"] == 1
+
+        # A second scheduled batch advances independently on both ranking lists.
+        assert api.run_movers_signal_scan(force=True) is True
+        assert api._movers_signal_state["last_batch_symbols"] == [
+            "G2USDT", "L2USDT", "G3USDT", "L3USDT"
+        ]
+        assert api._movers_signal_state["processed_batches"] == 2
+        assert api._cache["signals"] == [{"symbol": "MAINUSDT", "side": "SHORT"}]
+
     finally:
         api._movers_signal_state.clear()
         api._movers_signal_state.update(original_state)
