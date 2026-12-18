@@ -15,6 +15,8 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
         self.assertEqual(restored["mover_universe"], "all")
         explicit = api._restore_auto_trade_config('{"mover_universe": "both"}')
         self.assertEqual(explicit["mover_universe"], "both")
+        invalid = api._restore_auto_trade_config('{"mover_universe": "unexpected"}')
+        self.assertEqual(invalid["mover_universe"], "all")
 
     def test_auto_trade_save_defaults_missing_or_invalid_mover_universe_to_all(self):
         with patch.object(api, "_bot_config", {}), patch.object(api.db, "set_meta"):
