@@ -134,12 +134,13 @@ def _write_many(rows):
     with db._lock:
         if backend == "postgres":
             with db._pg_conn() as conn:
-                conn.executemany("""
-                    INSERT INTO signal_strategy_records
-                    (id,symbol,role,side,status,created_at,fingerprint,data)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
-                    ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,data=EXCLUDED.data
-                """, values)
+                with conn.cursor() as cur:
+                    cur.executemany("""
+                        INSERT INTO signal_strategy_records
+                        (id,symbol,role,side,status,created_at,fingerprint,data)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
+                        ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,data=EXCLUDED.data
+                    """, values)
                 conn.commit()
         else:
             con = db._sqlite_conn()
