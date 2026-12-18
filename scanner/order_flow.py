@@ -30,6 +30,7 @@ _funding_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_
 _history_executor = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="cvd-history")
 _cvd_seeded: set[str] = set()
 _cvd_seed_attempt_at: dict[str, float] = {}
+_cvd_seed_inflight: set[str] = set()
 _funding_inflight: set[str] = set()
 
 
@@ -123,6 +124,35 @@ def _seed_cvd_history(symbol: str) -> None:
             print(f"[order-flow] seeded {count} one-minute CVD bars for {key}")
     except Exception as exc:
         print(f"[order-flow] CVD history warm-up failed for {key}: {str(exc)[:120]}")
+
+
+def _run_cvd_seed(symbol: str) -> None:
+    key = _clean(symbol)
+    try:
+        _seed_cvd_history(key)
+    finally:
+        with _lock:
+            _cvd_seed_inflight.discard(key)
+
+
+def _queue_cvd_seed(symbol: str) -> bool:
+    """Queue at most one CVD history warm-up per symbol, including queued work."""
+    key = _clean(symbol)
+    if not key:
+        return False
+    with _lock:
+        attempted = _cvd_seed_attempt_at.get(key, 0.0)
+        if (key in _cvd_seeded or key in _cvd_seed_inflight
+                or time.monotonic() - attempted < 300.0):
+            return False
+        _cvd_seed_inflight.add(key)
+    try:
+        _history_executor.submit(_run_cvd_seed, key)
+        return True
+    except Exception:
+        with _lock:
+            _cvd_seed_inflight.discard(key)
+        raise
 
 
 def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
@@ -257,7 +287,7 @@ def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
             last_funding_refresh = 0.0
             print(f"[order-flow] Binance aggTrade connected for {len(symbols)} symbols")
             for symbol in symbols:
-                _history_executor.submit(_seed_cvd_history, symbol)
+                _queue_cvd_seed(symbol)
             while running_provider():
                 current = list(dict.fromkeys(_clean(x) for x in (symbol_provider() or []) if _clean(x)))[:_MAX_SYMBOLS]
                 if current != symbols:
