@@ -2,9 +2,20 @@ import unittest
 from unittest.mock import patch
 
 from scanner import liquidation_feed, multi_exchange_data
+import api
 
 
 class MemoryBoundTests(unittest.TestCase):
+    def test_dashboard_cache_evicts_oldest_and_refreshes_lru_order(self):
+        cache = {}
+        api._bounded_cache_put(cache, "BTC", {"v": 1}, limit=2)
+        api._bounded_cache_put(cache, "ETH", {"v": 2}, limit=2)
+        api._bounded_cache_put(cache, "BTC", {"v": 3}, limit=2)
+        api._bounded_cache_put(cache, "SOL", {"v": 4}, limit=2)
+        self.assertEqual(list(cache), ["BTC", "SOL"])
+        self.assertEqual(cache["BTC"]["v"], 3)
+        self.assertLessEqual(len(cache), 2)
+
     def test_symbol_cache_evicts_oldest_entries(self):
         cache = {}
         multi_exchange_data._bounded_cache_put(cache, "BTC", {"v": 1}, limit=2)
