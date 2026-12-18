@@ -176,18 +176,40 @@ def _pnl(row, exit_price):
 
 
 def _resolve(row, price, now):
-    if row.get("status") != "RUNNING":
+    """Resolve TP1/SL and independently record later TP milestones."""
+    status = row.get("status")
+    if status not in ("RUNNING", "TP1") or row.get("monitoring_complete"):
         return False
-    tp1 = _price(row.get("tp1"))
+    milestones = row.get("milestones") if isinstance(row.get("milestones"), dict) else {}
+    changed = False
     stop = _price(row.get("sl"))
-    if _hit(row["side"], price, tp1):
-        row.update(status="TP1", resolved_at=now, exit_price=tp1, pnl_usdt=_pnl(row, tp1))
-    elif _hit(row["side"], price, stop, stop=True):
-        row.update(status="SL", resolved_at=now, exit_price=stop, pnl_usdt=_pnl(row, stop))
-    else:
-        return False
-    _write(row)
-    return True
+    if status == "RUNNING":
+        tp1 = _price(row.get("tp1"))
+        if _hit(row["side"], price, tp1):
+            row.update(status="TP1", resolved_at=now, exit_price=tp1, pnl_usdt=_pnl(row, tp1))
+            milestones["tp1"] = True
+            changed = True
+        elif _hit(row["side"], price, stop, stop=True):
+            row.update(status="SL", resolved_at=now, exit_price=stop, pnl_usdt=_pnl(row, stop),
+                       monitoring_complete=True, milestones=milestones)
+            _write(row)
+            return True
+        else:
+            return False
+    if row.get("status") == "TP1":
+        for key in ("tp2", "tp3"):
+            target = _price(row.get(key))
+            if target and not milestones.get(key) and _hit(row["side"], price, target):
+                milestones[key] = True
+                changed = True
+        tp2, tp3 = _price(row.get("tp2")), _price(row.get("tp3"))
+        if _hit(row["side"], price, stop, stop=True) or (not tp2 and not tp3) or (milestones.get("tp2") and (milestones.get("tp3") or not tp3)):
+            row["monitoring_complete"] = True
+            changed = True
+    row["milestones"] = milestones
+    if changed:
+        _write(row)
+    return changed
 
 
 def record_scan(signals, prices, scan_id=None):
@@ -198,7 +220,7 @@ def record_scan(signals, prices, scan_id=None):
     price_map = prices if isinstance(prices, dict) else {}
 
     # One active-row read per scan; do not query the same symbol for every signal.
-    active = _query("SELECT data FROM signal_strategy_records WHERE status='RUNNING'")
+    active = _query("SELECT data FROM signal_strategy_records WHERE status IN ('RUNNING','TP1')")
     by_symbol = {}
     for row in active:
         by_symbol.setdefault(row["symbol"], []).append(row)
@@ -209,7 +231,7 @@ def record_scan(signals, prices, scan_id=None):
                 _resolve(row, price, now)
     # Drop rows resolved by this scan before matching newly received setups.
     by_symbol = {
-        symbol: [row for row in rows if row.get("status") == "RUNNING"]
+        symbol: [row for row in rows if row.get("status") == "RUNNING" or (row.get("status") == "TP1" and not row.get("monitoring_complete"))]
         for symbol, rows in by_symbol.items()
     }
 
@@ -267,6 +289,7 @@ def record_scan(signals, prices, scan_id=None):
             "grade": str(signal.get("grade") or signal.get("quality") or "").upper(),
             "entry_timeframe": str(signal.get("entry_timeframe") or signal.get("timeframe") or ""),
             "resolved_at": None, "exit_price": None, "pnl_usdt": 0.0,
+            "milestones": {"tp1": False, "tp2": False, "tp3": False}, "monitoring_complete": False,
             "notional_usdt": 1.0, "scan_id": str(scan_id) if scan_id is not None else None,
         }
         new_rows.append(row)
@@ -290,7 +313,7 @@ def summary(filters=None):
     """Return Primary/Hedge statistics for the requested Signal Analytics filters.
 
     Supported filters: period (all/1d/7d/30d/90d), style, timeframe,
-    coin, outcome (all/running/tp1/sl/rejected), role (all/primary/hedge).
+    coin, outcome (all/running/tp1/tp2/tp3/sl/rejected), role (all/primary/hedge).
     Older rows remain queryable; fields not recorded historically are treated as
     unknown and therefore excluded only when that specific filter is requested.
     """
@@ -353,6 +376,11 @@ def summary(filters=None):
             continue
         if max_score not in (None, "") and (score is None or score > float(max_score)):
             continue
+        milestones = row.get("milestones") if isinstance(row.get("milestones"), dict) else {}
+        if outcome == "tp2" and not milestones.get("tp2"):
+            continue
+        if outcome == "tp3" and not milestones.get("tp3"):
+            continue
         filtered.append(row)
 
     def group(items):
@@ -364,6 +392,9 @@ def summary(filters=None):
             "signals": len(items), "resolved": len(resolved),
             "running": sum(r.get("status") == "RUNNING" for r in items),
             "wins": wins, "losses": losses,
+            "tp1_hits": sum(bool((r.get("milestones") or {}).get("tp1")) for r in items),
+            "tp2_hits": sum(bool((r.get("milestones") or {}).get("tp2")) for r in items),
+            "tp3_hits": sum(bool((r.get("milestones") or {}).get("tp3")) for r in items),
             "win_rate": round(wins / len(resolved) * 100, 2) if resolved else 0,
             "pnl_usdt": pnl,
             "rejected": sum(r.get("status") == "REJECTED" for r in items),
