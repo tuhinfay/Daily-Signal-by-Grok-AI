@@ -1362,7 +1362,7 @@ def _social_publishing_defaults():
         "referral_code": "", "result_delay_minutes": 2, "manual_approval": False,
         "signal_time_filter_enabled": True, "signal_time_mode": "ranges",
         "signal_time_ranges": [{"from": "05:00", "to": "00:00"}],
-        "signal_time_hours": [], "signal_time_defaults_version": 1, "coin_daily_limit": 1,
+        "signal_time_hours": [], "signal_time_defaults_version": 1, "coin_daily_limit": 1, "coin_repost_mode": "until_resolved",
         "post_template_mode": "default", "post_template_id": "classic",
         "enabled_post_templates": ["classic", "hook_market", "minimal_clean", "analysis_brief",
             "analysis_deep", "no_emoji_pro", "levels_first", "community_question",
@@ -1400,6 +1400,7 @@ def _get_social_publishing_settings():
         defaults["signal_time_filter_enabled"] = bool(saved.get("signal_time_filter_enabled", defaults["signal_time_filter_enabled"]))
         defaults["signal_time_mode"] = saved.get("signal_time_mode") if saved.get("signal_time_mode") in ("ranges", "hours") else "ranges"
         defaults["coin_daily_limit"] = max(1, min(100, int(saved.get("coin_daily_limit", 1))))
+        defaults["coin_repost_mode"] = saved.get("coin_repost_mode") if saved.get("coin_repost_mode") in ("daily_limit", "until_resolved") else "until_resolved"
         defaults["post_template_mode"] = saved.get("post_template_mode") if saved.get("post_template_mode") in ("default", "selected", "random") else "default"
         allowed_templates = set(social_publishing._SIGNAL_TEMPLATE_IDS)
         defaults["post_template_id"] = saved.get("post_template_id") if saved.get("post_template_id") in allowed_templates else "classic"
@@ -1501,6 +1502,7 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     clean["manual_approval"] = False
     clean["signal_time_filter_enabled"] = bool(body.get("signal_time_filter_enabled", False))
     clean["signal_time_mode"] = body.get("signal_time_mode") if body.get("signal_time_mode") in ("ranges", "hours") else "ranges"
+    clean["coin_repost_mode"] = body.get("coin_repost_mode") if body.get("coin_repost_mode") in ("daily_limit", "until_resolved") else "until_resolved"
     try: clean["coin_daily_limit"] = max(1, min(100, int(body.get("coin_daily_limit", 1))))
     except (ValueError, TypeError): clean["coin_daily_limit"] = 1
     allowed_templates = set(social_publishing._SIGNAL_TEMPLATE_IDS)
