@@ -4177,15 +4177,44 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
     return changed
 
 
+_live_trade_persist_state = {}
+_live_trade_persist_lock = threading.Lock()
+
+
 def _persist_live_prices(symbols):
+    now = time_mod.monotonic()
     for t in list(_trades.values()):
         trade_symbol = str(t.get("symbol", "")).upper().replace("/", "").split(":")[0]
-        if t.get("status") in ("OPEN", "CLOSED") and trade_symbol in symbols:
+        status = str(t.get("status") or "").upper()
+        if status not in ("OPEN", "CLOSED") or trade_symbol not in symbols:
+            continue
+        trade_id = str(t.get("id") or "")
+        if not trade_id:
+            continue
+        with _live_trade_persist_lock:
+            state = _live_trade_persist_state.setdefault(trade_id, {})
+            last_saved = float(state.get("saved_at") or 0)
+            last_running_post = float(state.get("running_post_at") or 0)
+            last_status = state.get("status")
+            # Persist volatile mark/PnL fields at a bounded cadence. Status changes
+            # (especially OPEN -> CLOSED) are always persisted immediately.
+            should_save = status != last_status or status == "CLOSED" or now - last_saved >= 5.0
+            should_post_running = status == "OPEN" and now - last_running_post >= 60.0
+            if should_save:
+                state["saved_at"] = now
+                state["status"] = status
+            if should_post_running:
+                state["running_post_at"] = now
+        if should_post_running or (status == "CLOSED" and last_status != "CLOSED"):
             try:
-                social_publishing.enqueue_auto_event("running" if t.get("status") == "OPEN" else "closed", t)
+                social_publishing.enqueue_auto_event("running" if status == "OPEN" else "closed", t)
             except Exception as social_exc:
                 print("[social-publishing] trade post skipped:", str(social_exc)[:180])
-            db.save_trade(t)
+        if should_save:
+            try:
+                db.save_trade(t)
+            except Exception as persist_exc:
+                print("[trade-persist] save skipped:", str(persist_exc)[:180])
     _calc_equity()
     db.save_account(_account)
 
@@ -4193,7 +4222,7 @@ def _persist_live_prices(symbols):
 
 # Keep the mark-price websocket reader free while exchange exits are executing.
 from concurrent.futures import ThreadPoolExecutor as _PriceThreadPoolExecutor
-_price_task_pool = _PriceThreadPoolExecutor(max_workers=8, thread_name_prefix="trade-price")
+_price_task_pool = _PriceThreadPoolExecutor(max_workers=4, thread_name_prefix="trade-price")
 _price_task_lock = threading.Lock()
 _price_task_latest = {}
 _price_task_active = set()
@@ -8001,7 +8030,7 @@ setInterval(refreshModalMarket,1500);
 window.addEventListener('scroll',()=>{window._lastTradeScrollAt=Date.now();},{passive:true});
 setInterval(()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();},2000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.getElementById('tab-trades').style.display!=='none')loadTrades();});
-setInterval(async()=>{const a=await(await fetch('/api/account')).json();setAcc(a);sOpen.textContent=a.open_trades||0;const analyticsPanel=document.getElementById('signalAnalyticsPanel');if(analyticsPanel&&analyticsPanel.open)loadSignalAnalytics();},15000);
+setInterval(async()=>{const a=await(await fetch('/api/account')).json();setAcc(a);sOpen.textContent=a.open_trades||0;},15000);
 </script>
 </body>
 </html>
