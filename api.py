@@ -6,6 +6,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, File
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field
 import pandas as pd
 import uvicorn, os, json, traceback, uuid, threading, time as time_mod, secrets, asyncio
@@ -2239,7 +2240,7 @@ def trade_indicator_bybit_websocket_loop():
 
 _bot_config = {
     "enabled": False, "symbols": "", "min_score": 75, "min_quality": "A",
-    "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.8,
+    "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.0,
     "exit_on_opposite": True, "hedge_opposite_enabled": False, "trade_style": "day",
     "cooldown_minutes": 60, "max_symbol_trades_day": 2, "max_daily_loss_pct": 2.0,
     "min_rr": 1.5, "direction": "both", "entry_mode": "market", "entry_offset_pct": 0.2,
@@ -2255,9 +2256,41 @@ _bot_config = {
     "scalp_sl_pct": 1.0, "smart_trailing_mode": "off",
     "smart_trailing_activation_pct": 0.8, "smart_trailing_atr_multiplier": 2.0,
     "smart_trailing_timeframe": "15m",
+    "schedule_enabled": False, "schedule_start": "", "schedule_end": "",
+    "schedule_timezone": "Asia/Dhaka",
 }
 _auto_trade_runtime = {}
 _auto_trade_runtime_lock = threading.RLock()
+
+def _auto_trade_schedule_status(cfg=None, now=None):
+    """Return whether new entries are allowed by the optional Asia/Dhaka window."""
+    cfg = cfg if isinstance(cfg, dict) else _bot_config
+    if not bool(cfg.get("schedule_enabled")):
+        return True, "Schedule OFF"
+    try:
+        zone = ZoneInfo("Asia/Dhaka")
+        current = now.astimezone(zone) if now is not None else datetime.now(zone)
+        start_raw = str(cfg.get("schedule_start") or "").strip()
+        end_raw = str(cfg.get("schedule_end") or "").strip()
+        if not start_raw or not end_raw:
+            return False, "Schedule ON but start/end date-time is missing"
+        def parse_local(raw):
+            value = datetime.fromisoformat(raw)
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=zone)
+            return value.astimezone(zone)
+        start = parse_local(start_raw)
+        end = parse_local(end_raw)
+        if end <= start:
+            return False, "Schedule end must be later than start"
+        if current < start:
+            return False, "Waiting for scheduled start · " + start.strftime("%Y-%m-%d %H:%M")
+        if current > end:
+            return False, "Scheduled window has ended"
+        return True, "Scheduled entry window active"
+    except Exception:
+        return False, "Invalid schedule date/time · use Bangladesh local time"
+
 
 def _utc_daily_change_pct(df, current_price=None):
     """Calculate change from Binance Futures' active UTC 1d candle open (BD 06:00)."""
@@ -3025,6 +3058,13 @@ def _run_paper_auto_bot(signals):
             print(f"[auto-bot] daily loss guard active: {daily_bot_pnl:.2f} USDT")
             return
         max_open = max(1, min(int(cfg.get("max_open") or 2), 100))
+        schedule_open, schedule_message = _auto_trade_schedule_status(cfg)
+        runtime["schedule"] = {"enabled": bool(cfg.get("schedule_enabled")),
+                               "timezone": "Asia/Dhaka", "message": schedule_message}
+        if not schedule_open:
+            runtime.update({"status": "SCHEDULE_PAUSED", "last_error": schedule_message})
+            _store_auto_trade_runtime(runtime)
+            return
         for sig in sorted(signals or [], key=lambda x: int(x.get("score") or 0), reverse=True):
             if len(opened) >= max_open: break
             sym, side = str(sig.get("symbol") or "").upper(), str(sig.get("side") or "").upper()
@@ -4685,7 +4725,7 @@ def set_auto_trade(body: Dict[str, Any]):
             "entry_mode": str(body.get("entry_mode") or "market").lower(),
             "entry_offset_pct": max(0.0, min(float(body.get("entry_offset_pct", 0.2)), 20.0)),
             "advanced_enabled": bool(body.get("advanced_enabled", False)),
-            "advanced_sl_pct": max(0.0, min(float(body.get("advanced_sl_pct", 0)), 50.0)),
+            "advanced_sl_pct": max(0.0, min(float(body.get("advanced_sl_pct", 0)), 100.0)),
             "advanced_tp1_pct": max(0.0, min(float(body.get("advanced_tp1_pct", 0)), 100.0)),
             "advanced_tp2_pct": max(0.0, min(float(body.get("advanced_tp2_pct", 0)), 200.0)),
             "advanced_limit_offset_pct": max(0.0, min(float(body.get("entry_offset_pct", body.get("advanced_limit_offset_pct", 0))), 20.0)),
@@ -4698,7 +4738,7 @@ def set_auto_trade(body: Dict[str, Any]):
             "cooldown_minutes": max(0, min(int(body.get("cooldown_minutes", 60)), 1440)),
             "max_daily_loss_pct": max(0.0, min(float(body.get("max_daily_loss_pct", 2.0)), 20.0)),
             "min_rr": max(1.0, min(float(body.get("min_rr", 1.5)), 10.0)),
-            "trailing_pct": max(0.0, min(float(body.get("trailing_pct", 0.8)), 5.0)),
+            "trailing_pct": max(0.0, min(float(body.get("trailing_pct", 0.0)), 5.0)),
             "exit_on_opposite": bool(body.get("exit_on_opposite", True)),
             "hedge_opposite_enabled": bool(body.get("hedge_opposite_enabled", False)),
             "dca_enabled": bool(body.get("dca_enabled", False)),
@@ -4722,9 +4762,21 @@ def set_auto_trade(body: Dict[str, Any]):
             "smart_trailing_activation_pct": max(0.1, min(float(body.get("smart_trailing_activation_pct", 0.8)), 20.0)),
             "smart_trailing_atr_multiplier": max(0.5, min(float(body.get("smart_trailing_atr_multiplier", 2.0)), 6.0)),
             "smart_trailing_timeframe": str(body.get("smart_trailing_timeframe") or "15m").lower() if str(body.get("smart_trailing_timeframe") or "15m").lower() in ("5m", "15m", "1h", "4h") else "15m",
+            "schedule_enabled": bool(body.get("schedule_enabled", False)),
+            "schedule_start": str(body.get("schedule_start") or "").strip()[:32],
+            "schedule_end": str(body.get("schedule_end") or "").strip()[:32],
+            "schedule_timezone": "Asia/Dhaka",
         })
         if _bot_config["dca_range_max_pct"] and _bot_config["dca_range_max_pct"] < _bot_config["dca_range_min_pct"]:
             return JSONResponse({"ok":False,"error":"DCA range maximum must be greater than minimum"},status_code=400)
+        if _bot_config["schedule_enabled"]:
+            active, schedule_message = _auto_trade_schedule_status(_bot_config)
+            if not active and "missing" not in schedule_message and "Invalid" not in schedule_message and "later" not in schedule_message:
+                # Future or expired windows are valid saved settings; they simply pause entries.
+                pass
+            elif not active:
+                return JSONResponse({"ok": False, "error": schedule_message}, status_code=400)
+
         if _bot_config["trade_style"] not in ("scalp", "day", "swing"): _bot_config["trade_style"] = "day"
         if _bot_config["entry_mode"] not in ("market", "signal_limit", "offset_limit"):
             _bot_config["entry_mode"] = "market"
@@ -5172,7 +5224,7 @@ async def api_trade_preview(body: TradeCreate):
         offset = min(float(body.limit_offset_pct), 20.0) / 100.0
         entry = float(market) * (1-offset if side == "LONG" else 1+offset)
     if body.advanced_enabled and body.sl_pct and body.sl_pct > 0:
-        p = min(float(body.sl_pct), 50.0) / 100.0
+        p = min(float(body.sl_pct), 99.99) / 100.0
         body.stop_loss = entry * (1-p if side == "LONG" else 1+p)
     if entry <= 0:
         return {"ok": False, "error": "Live price unavailable"}
@@ -5389,7 +5441,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         "dca_lower_price": float(body.dca_lower_price or 0) or None,
         "dca_upper_price": float(body.dca_upper_price or 0) or None,
         "auto_dca_base_usd": round(notional, 2),
-        "sl_pct_setting": min(50.0, float(body.sl_pct or 0)) if body.advanced_enabled else 0,
+        "sl_pct_setting": min(99.99, float(body.sl_pct or 0)) if body.advanced_enabled else 0,
         "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0, float(body.tp1_pct or 0)) if body.advanced_enabled else 0,
         "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0, float(body.tp2_pct or 0)) if body.advanced_enabled else 0,
         "profit_lock_enabled": bool(body.advanced_enabled and body.profit_lock_enabled),
@@ -6385,7 +6437,13 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <small class="bot-help">Position value is total USDT notional, not margin. The bot pauses new entries after reaching the daily loss limit.</small>
       </div>
       <div class="bot-section">
-        <div class="bot-section-title"><span>05</span> DCA & Scale</div>
+        <div class="bot-section-title"><span>05</span> Entry Schedule · Bangladesh Time</div>
+        <div class="row2"><div><label>Scheduled new entries</label><select id="botScheduleEnabled"><option value="false" selected>OFF · no time restriction</option><option value="true">ON · allow entries only in window</option></select></div><div><label>Timezone</label><input value="Asia/Dhaka (UTC+6)" disabled></div></div>
+        <div class="row2"><div><label>Start date & time</label><input id="botScheduleStart" type="datetime-local"></div><div><label>End date & time</label><input id="botScheduleEnd" type="datetime-local"></div></div>
+        <small class="bot-help">Schedule affects new Auto Trade entries only. Existing positions, SL/TP, trailing and DCA management continue outside the window. Leave OFF by default.</small>
+      </div>
+      <div class="bot-section">
+        <div class="bot-section-title"><span>06</span> DCA & Scale</div>
         <div class="row2"><div><label>Auto DCA / Scale</label><select id="botDcaEnabled"><option value="false" selected>OFF · recommended default</option><option value="true">ON</option></select></div><div><label>Entry gap (%)</label><input id="botDcaGap" type="number" min="0.1" max="20" step="0.1" value="1.5"></div></div>
         <div class="row2"><div><label>Maximum add orders</label><input id="botDcaMax" type="number" min="1" max="100" value="2"></div><div><label>Add-size multiplier</label><input id="botDcaMultiplier" type="number" min="1" max="5" step="0.1" value="1"></div></div>
         <div class="row2"><div><label>DCA mode</label><select id="botDcaMode"><option value="traditional">Traditional · Fixed %</option><option value="hybrid">Hybrid Smart · 1H + 4H</option></select></div><div><label>Zone timeframe</label><select id="botDcaZoneTF"><option value="1h+4h">1H + 4H</option></select></div></div>
@@ -6398,9 +6456,9 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       </div>
       <div class="bot-section">
         <div class="bot-section-title"><span>06</span> Exit & Protection</div>
-        <div class="row2"><div><label>Standard trailing stop (%)</label><input id="botTrail" type="number" min="0" max="5" step="0.1" value="0.8"></div><div><label>Advanced SL / TP overrides</label><select id="botAdvanced"><option value="false" selected>OFF · use signal levels</option><option value="true">ON</option></select></div></div>
+        <div class="row2"><div><label>Standard trailing stop (%)</label><input id="botTrail" type="number" min="0" max="5" step="0.1" value="0"></div><div><label>Advanced SL / TP overrides</label><select id="botAdvanced"><option value="false" selected>OFF · use signal levels</option><option value="true">ON</option></select></div></div>
         <div id="botAdvancedFields" style="display:none">
-          <div class="row2"><div><label>SL % override · 0 = signal</label><input id="botAdvSL" type="number" min="0" max="50" step="0.1" value="0"></div><div><label>TP1 % override · 0 = signal</label><input id="botAdvTP1" type="number" min="0" max="100" step="0.1" value="0"></div></div>
+          <div class="row2"><div><label>SL % override · 0 = signal</label><input id="botAdvSL" type="number" min="0" max="100" step="0.1" value="0"></div><div><label>TP1 % override · 0 = signal</label><input id="botAdvTP1" type="number" min="0" max="100" step="0.1" value="0"></div></div>
           <div class="row2"><div><label>TP2 % override · 0 = signal</label><input id="botAdvTP2" type="number" min="0" max="200" step="0.1" value="0"></div><div></div></div>
         </div>
         <div class="row2"><div><label>Profit-lock activation (%)</label><input id="botAdvActivation" type="number" min="0.1" max="50" step="0.1" value="0.8"></div><div><label>Profit-lock callback (%)</label><input id="botAdvCallback" type="number" min="0.1" max="5" step="0.1" value="0.3"></div></div>
@@ -6747,7 +6805,7 @@ function updateBotExecutionInfo(d){
  el.textContent=msg;
 }
 async function refreshAutoTradeExecutionInfo(){try{const r=await fetch('/api/auto-trade',{cache:'no-store'});if(r.ok)updateBotExecutionInfo(await r.json());}catch(e){}}
-async function loadBotSettings(){try{const d=await(await fetch('/api/auto-trade')).json(),c=d.config||{};updateBotExecutionInfo(d);botEnabled.value=String(!!c.enabled);botScore.value=c.min_score??75;botQuality.value=c.min_quality||'A';botStyle.value=['scalp','day','swing'].includes(c.trade_style)?c.trade_style:'day';document.querySelectorAll('input[name="botStyleChoice"]').forEach(x=>x.checked=x.value===botStyle.value);botDirection.value=c.direction||'both';botAmount.value=c.amount_usd??50;botMaxOpen.value=c.max_open??2;botTrail.value=c.trailing_pct??0.8;botMinRR.value=c.min_rr??1.5;botCooldown.value=c.cooldown_minutes??60;botMaxSymbolDay.value=c.max_symbol_trades_day??2;botDailyLoss.value=c.max_daily_loss_pct??2;botSymbols.value=c.symbols||'';botDcaEnabled.value=String(!!c.dca_enabled);botDcaGap.value=c.dca_gap_pct??1.5;botDcaMax.value=c.dca_max_orders??2;botDcaMultiplier.value=c.dca_multiplier??1;botDcaMode.value=c.dca_mode||"traditional";botDcaZoneTF.value=c.dca_zone_timeframe||"1h+4h";botDcaATR.value=c.dca_atr_multiplier??1;botDcaConfirm.value=c.dca_confirmation_score??2;botDcaCooldown.value=c.dca_cooldown_seconds??300;botDcaFallback.checked=c.dca_fixed_fallback!==false;botDcaReference.value=c.dca_reference_mode||"original";botDcaSmart.value=String(c.dca_smart_catchup!==false);botScalpFullExit.checked=!!c.scalp_full_exit;botScalpTP.value=c.scalp_tp_pct??0.5;botScalpSL.value=c.scalp_sl_pct??1;botDcaMinPct.value=c.dca_range_min_pct??0;botDcaMaxPct.value=c.dca_range_max_pct??0;botAdvanced.value=String(!!c.advanced_enabled);botAdvancedFields.style.display=c.advanced_enabled?'block':'none';botAdvSL.value=c.advanced_sl_pct??0;botAdvTP1.value=c.advanced_tp1_pct??0;botAdvTP2.value=c.advanced_tp2_pct??0;botAdvOffset.value=c.entry_offset_pct??c.advanced_limit_offset_pct??0;document.getElementById('botEntryMode').value=c.entry_mode||((Number(c.advanced_limit_offset_pct||0)>0)?'offset_limit':'market');botAdvActivation.value=c.advanced_profit_activation_pct??0.8;botAdvCallback.value=c.advanced_profit_callback_pct??0.3;botAdvProfitLock.checked=c.advanced_profit_lock!==false;botSmartTrailMode.value=c.smart_trailing_mode||"off";botSmartTrailActivation.value=c.smart_trailing_activation_pct??0.8;botSmartTrailATR.value=c.smart_trailing_atr_multiplier??2;botSmartTrailTF.value=c.smart_trailing_timeframe||"15m";botOpposite.checked=c.exit_on_opposite!==false;botHedgeOpposite.checked=!!c.hedge_opposite_enabled;botState.textContent=c.enabled?'ON':'OFF';botState.style.color=c.enabled?'#53d5aa':'';}catch(e){}}
+async function loadBotSettings(){try{const d=await(await fetch('/api/auto-trade')).json(),c=d.config||{};updateBotExecutionInfo(d);botEnabled.value=String(!!c.enabled);botScore.value=c.min_score??75;botQuality.value=c.min_quality||'A';botStyle.value=['scalp','day','swing'].includes(c.trade_style)?c.trade_style:'day';document.querySelectorAll('input[name="botStyleChoice"]').forEach(x=>x.checked=x.value===botStyle.value);botDirection.value=c.direction||'both';botAmount.value=c.amount_usd??50;botMaxOpen.value=c.max_open??2;botTrail.value=c.trailing_pct??0;document.getElementById('botScheduleEnabled').value=String(!!c.schedule_enabled);document.getElementById('botScheduleStart').value=(c.schedule_start||'').slice(0,16);document.getElementById('botScheduleEnd').value=(c.schedule_end||'').slice(0,16);botMinRR.value=c.min_rr??1.5;botCooldown.value=c.cooldown_minutes??60;botMaxSymbolDay.value=c.max_symbol_trades_day??2;botDailyLoss.value=c.max_daily_loss_pct??2;botSymbols.value=c.symbols||'';botDcaEnabled.value=String(!!c.dca_enabled);botDcaGap.value=c.dca_gap_pct??1.5;botDcaMax.value=c.dca_max_orders??2;botDcaMultiplier.value=c.dca_multiplier??1;botDcaMode.value=c.dca_mode||"traditional";botDcaZoneTF.value=c.dca_zone_timeframe||"1h+4h";botDcaATR.value=c.dca_atr_multiplier??1;botDcaConfirm.value=c.dca_confirmation_score??2;botDcaCooldown.value=c.dca_cooldown_seconds??300;botDcaFallback.checked=c.dca_fixed_fallback!==false;botDcaReference.value=c.dca_reference_mode||"original";botDcaSmart.value=String(c.dca_smart_catchup!==false);botScalpFullExit.checked=!!c.scalp_full_exit;botScalpTP.value=c.scalp_tp_pct??0.5;botScalpSL.value=c.scalp_sl_pct??1;botDcaMinPct.value=c.dca_range_min_pct??0;botDcaMaxPct.value=c.dca_range_max_pct??0;botAdvanced.value=String(!!c.advanced_enabled);botAdvancedFields.style.display=c.advanced_enabled?'block':'none';botAdvSL.value=c.advanced_sl_pct??0;botAdvTP1.value=c.advanced_tp1_pct??0;botAdvTP2.value=c.advanced_tp2_pct??0;botAdvOffset.value=c.entry_offset_pct??c.advanced_limit_offset_pct??0;document.getElementById('botEntryMode').value=c.entry_mode||((Number(c.advanced_limit_offset_pct||0)>0)?'offset_limit':'market');botAdvActivation.value=c.advanced_profit_activation_pct??0.8;botAdvCallback.value=c.advanced_profit_callback_pct??0.3;botAdvProfitLock.checked=c.advanced_profit_lock!==false;botSmartTrailMode.value=c.smart_trailing_mode||"off";botSmartTrailActivation.value=c.smart_trailing_activation_pct??0.8;botSmartTrailATR.value=c.smart_trailing_atr_multiplier??2;botSmartTrailTF.value=c.smart_trailing_timeframe||"15m";botOpposite.checked=c.exit_on_opposite!==false;botHedgeOpposite.checked=!!c.hedge_opposite_enabled;botState.textContent=c.enabled?'ON':'OFF';botState.style.color=c.enabled?'#53d5aa':'';}catch(e){}}
 document.addEventListener('change',e=>{if(e.target.matches('input[name="botStyleChoice"]'))botStyle.value=e.target.value;});
 document.getElementById('botAdvanced').addEventListener('change',()=>{botAdvancedFields.style.display=botAdvanced.value==='true'?'block':'none';});
 async function saveBotSettings(){
@@ -6756,7 +6814,7 @@ async function saveBotSettings(){
  const saveBtn=document.querySelector('#botPanel .bot-footer .btn');
  const oldLabel=saveBtn?.textContent||'Save bot settings';
  if(saveBtn){saveBtn.disabled=true;saveBtn.textContent='Saving…';}
- const p={advanced_enabled:botAdvanced.value==='true',advanced_sl_pct:+botAdvSL.value,advanced_tp1_pct:+botAdvTP1.value,advanced_tp2_pct:+botAdvTP2.value,entry_mode:document.getElementById('botEntryMode').value,entry_offset_pct:+botAdvOffset.value,advanced_limit_offset_pct:+botAdvOffset.value,advanced_profit_lock:botAdvProfitLock.checked,advanced_profit_activation_pct:+botAdvActivation.value,advanced_profit_callback_pct:+botAdvCallback.value,smart_trailing_mode:botSmartTrailMode.value,smart_trailing_activation_pct:+botSmartTrailActivation.value,smart_trailing_atr_multiplier:+botSmartTrailATR.value,smart_trailing_timeframe:botSmartTrailTF.value,enabled:botEnabled.value==='true',min_score:+botScore.value,min_quality:botQuality.value,trade_style:botStyle.value,direction:botDirection.value,amount_usd:+botAmount.value,max_open:+botMaxOpen.value,trailing_pct:+botTrail.value,min_rr:+botMinRR.value,cooldown_minutes:+botCooldown.value,max_symbol_trades_day:+botMaxSymbolDay.value,max_daily_loss_pct:+botDailyLoss.value,symbols:botSymbols.value,dca_enabled:botDcaEnabled.value==='true',dca_gap_pct:+botDcaGap.value,dca_max_orders:+botDcaMax.value,dca_multiplier:+botDcaMultiplier.value,dca_mode:botDcaMode.value,dca_zone_timeframe:botDcaZoneTF.value,dca_atr_multiplier:+botDcaATR.value,dca_confirmation_score:+botDcaConfirm.value,dca_fixed_fallback:botDcaFallback.checked,dca_cooldown_seconds:+botDcaCooldown.value,dca_reference_mode:botDcaReference.value,dca_smart_catchup:botDcaSmart.value==="true",scalp_full_exit:botScalpFullExit.checked,scalp_tp_pct:+botScalpTP.value||0.5,scalp_sl_pct:+botScalpSL.value||1,dca_range_min_pct:+botDcaMinPct.value||0,dca_range_max_pct:+botDcaMaxPct.value||0,exit_on_opposite:botOpposite.checked,hedge_opposite_enabled:botHedgeOpposite.checked};
+ const p={advanced_enabled:botAdvanced.value==='true',advanced_sl_pct:+botAdvSL.value,advanced_tp1_pct:+botAdvTP1.value,advanced_tp2_pct:+botAdvTP2.value,entry_mode:document.getElementById('botEntryMode').value,entry_offset_pct:+botAdvOffset.value,advanced_limit_offset_pct:+botAdvOffset.value,advanced_profit_lock:botAdvProfitLock.checked,advanced_profit_activation_pct:+botAdvActivation.value,advanced_profit_callback_pct:+botAdvCallback.value,smart_trailing_mode:botSmartTrailMode.value,smart_trailing_activation_pct:+botSmartTrailActivation.value,smart_trailing_atr_multiplier:+botSmartTrailATR.value,smart_trailing_timeframe:botSmartTrailTF.value,enabled:botEnabled.value==='true',min_score:+botScore.value,min_quality:botQuality.value,trade_style:botStyle.value,direction:botDirection.value,amount_usd:+botAmount.value,max_open:+botMaxOpen.value,trailing_pct:+botTrail.value,schedule_enabled:document.getElementById('botScheduleEnabled').value==='true',schedule_start:document.getElementById('botScheduleStart').value,schedule_end:document.getElementById('botScheduleEnd').value,min_rr:+botMinRR.value,cooldown_minutes:+botCooldown.value,max_symbol_trades_day:+botMaxSymbolDay.value,max_daily_loss_pct:+botDailyLoss.value,symbols:botSymbols.value,dca_enabled:botDcaEnabled.value==='true',dca_gap_pct:+botDcaGap.value,dca_max_orders:+botDcaMax.value,dca_multiplier:+botDcaMultiplier.value,dca_mode:botDcaMode.value,dca_zone_timeframe:botDcaZoneTF.value,dca_atr_multiplier:+botDcaATR.value,dca_confirmation_score:+botDcaConfirm.value,dca_fixed_fallback:botDcaFallback.checked,dca_cooldown_seconds:+botDcaCooldown.value,dca_reference_mode:botDcaReference.value,dca_smart_catchup:botDcaSmart.value==="true",scalp_full_exit:botScalpFullExit.checked,scalp_tp_pct:+botScalpTP.value||0.5,scalp_sl_pct:+botScalpSL.value||1,dca_range_min_pct:+botDcaMinPct.value||0,dca_range_max_pct:+botDcaMaxPct.value||0,exit_on_opposite:botOpposite.checked,hedge_opposite_enabled:botHedgeOpposite.checked};
  try{
   const r=await fetch('/api/auto-trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});
   const d=await r.json();
