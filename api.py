@@ -6656,8 +6656,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <div id="socialSignalRangesBox"><label>Time ranges · one range per row (Bangladesh time, UTC+6)</label><textarea id="social_signal_time_ranges" rows="3" placeholder="12:00-14:00&#10;19:00-22:00"></textarea><span class="hint">Example: 12:00-14:00 and 19:00-22:00. Overnight ranges are supported, e.g. 22:00-02:00.</span></div>
           <div id="socialSignalHoursBox" style="display:none"><label>Select allowed hours (Bangladesh time)</label><div id="social_signal_hours" class="row2" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:7px"></div></div>
           <label>Maximum automatic signal posts per coin per Bangladesh day</label><input type="number" id="social_coin_daily_limit" min="1" max="100" value="1">
-          <label>Repeat a coin signal</label><select id="social_coin_repost_mode"><option value="until_resolved">Block until its trade closes (maximum 24-hour lock)</option><option value="daily_limit">Use daily coin limit only</option></select>
-          <span class="hint">A closed trade clears the coin lock. If no close event arrives, the lock expires after 24 hours.</span>
+          <label>Repeat a coin signal</label><select id="social_coin_repost_mode"><option value="until_resolved">Block until its trade closes (no time expiry)</option><option value="daily_limit">Use daily coin limit only</option></select>
+          <span class="hint">Only a verified closed-trade event clears this lock. If a close event is missing, the coin remains blocked until the trade is reconciled.</span>
           <span class="hint">Default is 1 per coin per day. Manual posts are not counted. Duplicate/retry events do not increase the count.</span>
         </details>
         <details class="social-platform" id="socialPostTemplates" open>
