@@ -2965,7 +2965,7 @@ def _auto_trade_mover_universe_allows(symbol, cfg=None, cache=None, now=None):
     """Fail closed for Movers-only modes unless a fresh Binance Futures list is available."""
     cfg = cfg if isinstance(cfg, dict) else _bot_config
     cache = cache if isinstance(cache, dict) else _cache
-    mode = str(cfg.get("mover_universe") or "both").strip().lower()
+    mode = str(cfg.get("mover_universe", "all") or "all").strip().lower()
     if mode == "all":
         return True, None
     if mode not in ("both", "gainers", "losers"):
