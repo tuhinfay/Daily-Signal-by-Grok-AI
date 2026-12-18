@@ -15,6 +15,7 @@ class OrderFlowTests(unittest.TestCase):
             order_flow._funding_inflight.clear()
             order_flow._cvd_seeded.clear()
             order_flow._cvd_seed_attempt_at.clear()
+            order_flow._cvd_seed_inflight.clear()
 
     def test_aggtrade_buyer_taker_is_positive_and_buyer_maker_negative(self):
         now = int(time.time() * 1000)
@@ -77,6 +78,46 @@ class OrderFlowTests(unittest.TestCase):
             with order_flow._lock:
                 order_flow._funding_inflight.clear()
             order_flow._funding_executor = original
+
+    def test_cvd_history_seed_is_queued_only_once_per_symbol(self):
+        class FakeExecutor:
+            def __init__(self):
+                self.calls = []
+
+            def submit(self, fn, symbol):
+                self.calls.append((fn, symbol))
+
+        original = order_flow._history_executor
+        fake = FakeExecutor()
+        order_flow._history_executor = fake
+        try:
+            self.assertTrue(order_flow._queue_cvd_seed("SOLUSDT"))
+            self.assertFalse(order_flow._queue_cvd_seed("SOLUSDT"))
+            self.assertEqual(len(fake.calls), 1)
+            self.assertEqual(fake.calls[0][1], "SOLUSDT")
+            with order_flow._lock:
+                order_flow._cvd_seed_inflight.discard("SOLUSDT")
+            self.assertTrue(order_flow._queue_cvd_seed("SOLUSDT"))
+            self.assertEqual(len(fake.calls), 2)
+        finally:
+            with order_flow._lock:
+                order_flow._cvd_seed_inflight.clear()
+            order_flow._history_executor = original
+
+    def test_cvd_seed_submit_failure_releases_inflight_marker(self):
+        class FailedExecutor:
+            def submit(self, fn, symbol):
+                raise RuntimeError("queue unavailable")
+
+        original = order_flow._history_executor
+        order_flow._history_executor = FailedExecutor()
+        try:
+            with self.assertRaises(RuntimeError):
+                order_flow._queue_cvd_seed("ETHUSDT")
+            with order_flow._lock:
+                self.assertNotIn("ETHUSDT", order_flow._cvd_seed_inflight)
+        finally:
+            order_flow._history_executor = original
 
     def test_funding_signs_are_normalized(self):
         self.assertEqual(order_flow._sign(0.0001), "+")
