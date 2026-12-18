@@ -51,3 +51,39 @@ def test_summary_cache_copy_isolated_and_invalidation_works():
     assert analytics._SUMMARY_CACHE["test-key"][1]["nested"]["n"] == 1
     analytics._invalidate_summary_cache()
     assert not analytics._SUMMARY_CACHE
+
+
+def test_tp2_tp3_milestones_are_recorded_after_tp1_without_changing_pnl():
+    row = {
+        "status": "RUNNING", "side": "LONG", "entry": 100, "sl": 95,
+        "tp1": 105, "tp2": 110, "tp3": 115, "pnl_usdt": 0.0,
+        "milestones": {"tp1": False, "tp2": False, "tp3": False},
+        "monitoring_complete": False,
+    }
+    with patch.object(analytics, "_write"):
+        assert analytics._resolve(row, 106, "t1")
+        assert row["status"] == "TP1"
+        tp1_pnl = row["pnl_usdt"]
+        assert row["milestones"]["tp1"] is True
+        assert not row["monitoring_complete"]
+        assert analytics._resolve(row, 111, "t2")
+        assert row["status"] == "TP1" and row["pnl_usdt"] == tp1_pnl
+        assert row["milestones"]["tp2"] is True
+        assert not row["monitoring_complete"]
+        assert analytics._resolve(row, 116, "t3")
+        assert row["milestones"]["tp3"] is True
+        assert row["monitoring_complete"]
+
+
+def test_sl_before_tp1_is_terminal_and_does_not_count_target_milestones():
+    row = {
+        "status": "RUNNING", "side": "SHORT", "entry": 100, "sl": 105,
+        "tp1": 95, "tp2": 90, "tp3": 85, "pnl_usdt": 0.0,
+        "milestones": {"tp1": False, "tp2": False, "tp3": False},
+        "monitoring_complete": False,
+    }
+    with patch.object(analytics, "_write"):
+        assert analytics._resolve(row, 106, "sl")
+    assert row["status"] == "SL"
+    assert row["monitoring_complete"]
+    assert row["milestones"] == {"tp1": False, "tp2": False, "tp3": False}
