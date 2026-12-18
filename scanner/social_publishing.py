@@ -1028,7 +1028,7 @@ def render_event_post(category: str, payload: Dict[str, Any], template_id: str =
 
 
 def mover_signal_post_allowed(settings: Dict[str, Any], payload: Dict[str, Any], event_at=None) -> bool:
-    """Apply the independent Bangladesh-time Top Gainers/Losers social-post switch."""
+    """Filter Main Signals using the shared Movers tag and the Social Post time window."""
     if not settings.get("mover_posting_enabled", False):
         return True
     group = str(payload.get("mover_group") or "").strip().upper()
