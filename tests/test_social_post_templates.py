@@ -139,7 +139,6 @@ if __name__ == "__main__":
 def test_until_resolved_coin_lock_does_not_expire_after_24_hours(monkeypatch):
     import json
     from unittest.mock import patch
-    from datetime import datetime, timezone
 
     settings = {
         "coin_daily_limit": 10, "coin_repost_mode": "until_resolved",
@@ -153,9 +152,7 @@ def test_until_resolved_coin_lock_does_not_expire_after_24_hours(monkeypatch):
     def set_meta(key, value):
         state.clear()
         state.update(json.loads(value))
-    with patch.object(social_publishing.db, "get_meta", side_effect=get_meta), \\
-         patch.object(social_publishing.db, "set_meta", side_effect=set_meta), \\
-         patch.object(social_publishing, "publish_post", side_effect=lambda platform, text, *a, **k: posts.append(text) or {"ok": True}):
+    with patch.object(social_publishing.db, "get_meta", side_effect=get_meta) as _get, patch.object(social_publishing.db, "set_meta", side_effect=set_meta) as _set, patch.object(social_publishing, "publish_post", side_effect=lambda platform, text, *a, **k: posts.append(text) or {"ok": True}) as _publish:
         result = social_publishing.publish_auto_event("signal", {**self_signal(), "id": "signal-after-day"})
     assert result == {}
     assert posts == []
