@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from scanner import db
@@ -35,6 +36,17 @@ class DatabaseBatchPersistenceTests(unittest.TestCase):
         db.save_trades_and_account(trades, account)
         self.assertEqual(set(db.load_trades()), {"trade-1", "trade-2"})
         self.assertEqual(db.load_account(), account)
+
+
+    def test_concurrent_trade_writes_are_serialized_without_losing_rows(self):
+        trades = [
+            {"id": f"trade-{index}", "symbol": "BTCUSDT", "status": "RUNNING"}
+            for index in range(40)
+        ]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(db.save_trade, trades))
+        saved = db.load_trades()
+        self.assertEqual(set(saved), {trade["id"] for trade in trades})
 
     def test_save_all_trades_replaces_old_snapshot_using_batch_write(self):
         db.save_trade({"id": "old", "symbol": "OLDUSDT"})
