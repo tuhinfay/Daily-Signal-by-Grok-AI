@@ -6544,7 +6544,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 </section>
 
 <section id="tab-movers" style="display:none">
-  <div class="mv-head"><div class="mv-controls"><button type="button" id="moversAdvancedBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(false)" aria-label="Top 20 advanced analysis" title="Top 20 advanced analysis"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg></button><button type="button" id="moversAdvancedAllBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(true)" aria-label="All coins advanced analysis" title="Analyze all coins" ><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z"/><path d="m4 12 8 4 8-4"/><path d="m4 17 8 4 8-4"/></svg></button></div></div>
+  <div class="mv-head"><div class="mv-controls"><button type="button" id="moversAdvancedBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(false)" aria-label="Top 20 advanced analysis" title="Top 20 advanced analysis"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg></button><button type="button" id="moversAdvancedAllBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(true)" aria-label="All coins advanced analysis" title="Analyze all coins" ><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z"/><path d="m4 12 8 4 8-4"/><path d="m4 17 8 4 8-4"/></svg></button><button type="button" class="btn dim" onclick="startMoversAdvancedSide(&quot;gainers&quot;)">Gainers Analysis</button><button type="button" class="btn dim" onclick="startMoversAdvancedSide(&quot;losers&quot;)">Losers Analysis</button></div></div>
   <div class="sec">Top gainers</div><div class="mv" id="gainers"></div>
   <div class="sec">Top losers</div><div class="mv" id="losers"></div><div class="hint" id="moversAdvancedStatus" style="padding:0 12px 10px"></div><button type="button" id="moversLoadMoreBtn" class="mv-advanced-all" onclick="loadMoreMovers()" style="display:none;margin:0 12px 12px">Show 20 more coins</button>
 </section>
@@ -7998,10 +7998,10 @@ async function clearRejectedTrades(event){if(event){event.preventDefault();event
 async function clearTradeHistory(){if(!confirm('Delete closed/canceled trade history? Open positions will remain.'))return;const d=await(await fetch('/api/trades/history',{method:'DELETE'})).json();if(d.ok){toast(d.deleted+' history records cleared');loadTrades();}}
 async function requestMoversAdvanced(){
  if(!window._moversAdvancedRunning)return;
- const all=!!window._moversAdvancedAll,limit=all?1000:20,offset=0;
+ const all=!!window._moversAdvancedAll,side=window._moversAdvancedSide||'both',limit=all?1000:20,offset=0;
  const status=document.getElementById('moversAdvancedStatus');
  try{
-  const r=await fetch('/api/movers/advanced?limit='+limit+'&offset='+offset,{cache:'no-store'}),d=await r.json();
+  const r=await fetch('/api/movers/advanced?limit='+limit+'&offset='+offset+'&side='+encodeURIComponent(side),{cache:'no-store'}),d=await r.json();
   let advancedDataChanged=false;
   if(d.data){
    const cache=window._moversAdvancedData||(window._moversAdvancedData={});
@@ -8013,7 +8013,7 @@ async function requestMoversAdvanced(){
   }
   if(status){
    if(d.rate_limited)status.textContent='Binance rate limit · retrying in '+(d.retry_after_seconds||60)+'s';
-   else status.textContent=(all?'All Movers':'Top 20 Gainers + Top 20 Losers')+' · '+(d.ready||0)+' / '+(d.requested||0)+' ready · '+(d.coverage||0)+' cached'+(d.loading?' · processing in small batches':' · complete');
+   else status.textContent=(all?'All Movers':side==='gainers'?'Top 20 Gainers':side==='losers'?'Top 20 Losers':'Top 20 Gainers + Top 20 Losers')+' · '+(d.ready||0)+' / '+(d.requested||0)+' ready · '+(d.coverage||0)+' cached'+(d.loading?' · processing in small batches':' · complete');
   }
   if(advancedDataChanged)loadMovers();
   if(d.loading)setTimeout(pollMoversAdvanced,2000);
@@ -8029,6 +8029,7 @@ async function pollMoversAdvanced(){
  await requestMoversAdvanced();
 }
 function toggleMoversAdvanced(all){
+ window._moversAdvancedSide='both';
  const wantAll=!!all, same=window._moversAdvancedAll===wantAll;
  if(window._moversAdvanced&&same){
   window._moversAdvanced=false;
@@ -8049,7 +8050,12 @@ function toggleMoversAdvanced(all){
  }
  startMoversAdvanced(wantAll);
 }
+function startMoversAdvancedSide(side){
+ window._moversAdvancedSide=side==='gainers'||side==='losers'?side:'both';
+ startMoversAdvanced(false);
+}
 async function startMoversAdvanced(all){
+ window._moversAdvancedSide=window._moversAdvancedSide||'both';
  window._moversAdvanced=true;
  window._moversAdvancedAll=!!all;
  window._moversAdvancedRunning=true;
@@ -8058,7 +8064,7 @@ async function startMoversAdvanced(all){
  const top=document.getElementById('moversAdvancedBtn'),every=document.getElementById('moversAdvancedAllBtn');
  if(top)top.setAttribute('aria-pressed',String(!all));
  if(every)every.setAttribute('aria-pressed',String(!!all));
- if(status)status.textContent=all?'Starting all Movers analysis in small batches…':'Starting Top 20 Gainers + Top 20 Losers analysis…';
+ if(status)status.textContent=all?'Starting all Movers analysis in small batches…':window._moversAdvancedSide==='gainers'?'Starting Top 20 Gainers analysis…':window._moversAdvancedSide==='losers'?'Starting Top 20 Losers analysis…':'Starting Top 20 Gainers + Top 20 Losers analysis…';
  loadMovers();
  await requestMoversAdvanced();
 }
