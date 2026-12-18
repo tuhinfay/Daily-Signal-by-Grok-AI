@@ -1515,7 +1515,7 @@ def preview_social_signal_post(body: Dict[str, Any]):
     if not allowed:
         allowed = ["classic"]
     explicit_template = str(body.get("template_id") or "")
-    if explicit_template and (explicit_template in allowed or explicit_template in custom_by_id):
+    if explicit_template and (explicit_template in social_publishing._SIGNAL_TEMPLATE_IDS or explicit_template in custom_by_id):
         template_id = explicit_template
     elif mode == "random":
         template_id = secrets.choice(allowed)
