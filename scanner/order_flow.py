@@ -79,6 +79,13 @@ def _base_symbol(symbol: str) -> str:
     return value if value.endswith("USDT") else value + "USDT"
 
 
+def _aggtrade_stream_url(symbols: list[str]) -> str:
+    """Build the routed Binance USD-M market-stream URL."""
+    streams = "/".join(f"{_clean(symbol).lower()}@aggTrade"
+                       for symbol in symbols if _clean(symbol))
+    return "wss://fstream.binance.com/market/stream?streams=" + streams
+
+
 def _record_agg_trade(payload: dict) -> bool:
     """Record one Binance aggTrade event; + is taker-buy, - is taker-sell."""
     try:
@@ -321,8 +328,7 @@ def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
             if not symbols:
                 time.sleep(2)
                 continue
-            streams = "/".join(f"{symbol.lower()}@aggTrade" for symbol in symbols)
-            url = "wss://fstream.binance.com/stream?streams=" + streams
+            url = _aggtrade_stream_url(symbols)
             connection = websocket.create_connection(url, timeout=8, enable_multithread=True)
             connection.settimeout(1)
             last_message = time.monotonic()
