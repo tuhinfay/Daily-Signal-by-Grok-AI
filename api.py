@@ -4198,7 +4198,7 @@ def _persist_live_prices(symbols):
             last_status = state.get("status")
             # Persist volatile mark/PnL fields at a bounded cadence. Status changes
             # (especially OPEN -> CLOSED) are always persisted immediately.
-            should_save = status != last_status or status == "CLOSED" or now - last_saved >= 5.0
+            should_save = status != last_status or (status == "OPEN" and now - last_saved >= 5.0)
             should_post_running = status == "OPEN" and now - last_running_post >= 60.0
             if should_save:
                 state["saved_at"] = now
