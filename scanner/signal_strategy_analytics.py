@@ -201,7 +201,10 @@ def record_scan(signals, prices, scan_id=None):
         row = {
             "id":uuid.uuid4().hex,"symbol":symbol,"role":role,"side":side,"style":style,
             "status":status,"created_at":now,"fingerprint":fp,"entry":entry,"sl":stop,
-            "tp1":tp1,"tp2":_price(signal.get("tp2")),"tp3":_price(signal.get("tp3")),\n            "score":signal.get("score"),"quality":str(signal.get("quality") or "").upper(),\n            "grade":str(signal.get("grade") or signal.get("quality") or "").upper(),\n            "entry_timeframe":str(signal.get("entry_timeframe") or signal.get("timeframe") or ""),
+            "tp1":tp1,"tp2":_price(signal.get("tp2")),"tp3":_price(signal.get("tp3")),
+            "score":signal.get("score"),"quality":str(signal.get("quality") or "").upper(),
+            "grade":str(signal.get("grade") or signal.get("quality") or "").upper(),
+            "entry_timeframe":str(signal.get("entry_timeframe") or signal.get("timeframe") or ""),
             "resolved_at":None,"exit_price":None,"pnl_usdt":0.0,
             "notional_usdt":1.0,"scan_id":str(scan_id) if scan_id is not None else None,
         }
