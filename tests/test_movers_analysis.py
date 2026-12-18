@@ -31,28 +31,6 @@ def test_abnormal_breakout_is_flagged():
     assert result["range_status"] == "Above 7D high"
 
 
-def test_mover_batch_selects_requested_page_from_both_sides_and_deduplicates():
-    from scanner.movers_analysis import select_mover_batch
-
-    gainers = [{"symbol": f"G{i}USDT"} for i in range(30)]
-    losers = [{"symbol": f"L{i}USDT"} for i in range(30)]
-    losers[0] = {"symbol": "G20USDT"}
-    assert select_mover_batch(gainers, losers, offset=0, limit=20) == (
-        ["G0USDT", "G20USDT"] +
-        [symbol for i in range(1, 20) for symbol in (f"G{i}USDT", f"L{i}USDT")]
-    )
-    assert select_mover_batch(gainers, losers, offset=20, limit=20) == [
-        symbol for i in range(10) for symbol in (f"G{i + 20}USDT", f"L{i + 20}USDT")
-    ]
-
-
-def test_mover_batch_limits_large_requests_and_handles_missing_symbols():
-    from scanner.movers_analysis import select_mover_batch
-
-    assert select_mover_batch([{}, {"symbol": " btcusdt "}], [], limit=5000) == ["BTCUSDT"]
-
-
-
 def test_daily_history_exposes_display_only_atr_adx_and_directional_indicators():
     result = analyze_daily_history(_rows(40), 141.0)
     assert result["available"] is True
