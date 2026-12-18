@@ -30,7 +30,7 @@ _funding_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_
 _history_executor = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="cvd-history")
 _cvd_seeded: set[str] = set()
 _cvd_seed_attempt_at: dict[str, float] = {}
-_funding_inflight: set[str] = {}
+_funding_inflight: set[str] = set()
 
 
 def _clean(symbol: str) -> str:
