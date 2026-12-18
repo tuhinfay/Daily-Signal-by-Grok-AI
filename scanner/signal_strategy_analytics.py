@@ -8,11 +8,21 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+import time
+import threading
 from datetime import datetime, timezone, timedelta
 
 from scanner import db
 
 _TABLE = "signal_strategy_records"
+_SUMMARY_CACHE = {}
+_SUMMARY_CACHE_LOCK = threading.RLock()
+_SUMMARY_CACHE_TTL = 30.0
+
+def _invalidate_summary_cache():
+    with _SUMMARY_CACHE_LOCK:
+        _SUMMARY_CACHE.clear()
+
 
 
 def _now():
@@ -86,6 +96,7 @@ def _query(sql, params=()):
 
 
 def _write(row):
+    _invalidate_summary_cache()
     backend = db._detect_backend()
     payload = json.dumps(row, separators=(",", ":"))
     with db._lock:
@@ -112,6 +123,7 @@ def _write(row):
 
 def _write_many(rows):
     """Insert a scan's new shadow records in one DB transaction."""
+    _invalidate_summary_cache()
     rows = [row for row in rows if isinstance(row, dict)]
     if not rows:
         return
@@ -292,6 +304,16 @@ def summary(filters=None):
     min_score = filters.get("min_score")
     max_score = filters.get("max_score")
     grade = str(filters.get("grade") or "all").upper()
+    cache_key = json.dumps({
+        "period": period, "style": style, "timeframe": timeframe, "coin": coin,
+        "outcome": outcome, "role": role_filter, "min_score": min_score,
+        "max_score": max_score, "grade": grade,
+    }, sort_keys=True, default=str)
+    now_mono = time.monotonic()
+    with _SUMMARY_CACHE_LOCK:
+        cached = _SUMMARY_CACHE.get(cache_key)
+        if cached and now_mono - cached[0] < _SUMMARY_CACHE_TTL:
+            return json.loads(json.dumps(cached[1]))
 
     clauses, params = [], []
     if coin not in ("", "ALL"):
@@ -349,7 +371,7 @@ def summary(filters=None):
     primary = [r for r in filtered if r.get("role") == "PRIMARY"]
     hedge = [r for r in filtered if r.get("role") == "HEDGE"]
     rejected = [r for r in filtered if r.get("role") == "REJECTED"]
-    return {
+    result = {
         "ok": True,
         "basis": "1 USDT notional per accepted signal; gross price-move PnL, excludes fees/funding/slippage",
         "filters": {"period": period, "style": style, "timeframe": timeframe,
@@ -359,9 +381,17 @@ def summary(filters=None):
         "rejected": group(rejected), "combined": group(primary + hedge),
         "total_events": len(filtered),
     }
+    with _SUMMARY_CACHE_LOCK:
+        _SUMMARY_CACHE[cache_key] = (time.monotonic(), json.loads(json.dumps(result)))
+        if len(_SUMMARY_CACHE) > 128:
+            oldest = sorted(_SUMMARY_CACHE.items(), key=lambda item: item[1][0])[:32]
+            for key, _ in oldest:
+                _SUMMARY_CACHE.pop(key, None)
+    return result
 
 def clear():
     _ensure()
+    _invalidate_summary_cache()
     backend=db._detect_backend()
     with db._lock:
         if backend=="postgres":
