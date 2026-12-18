@@ -1712,6 +1712,19 @@ _trade_indicator_binance_last_at: Dict[tuple, float] = {}
 _trade_indicator_rest_candle_at: Dict[tuple, Any] = {}
 _TRADE_INDICATOR_REST_REFRESH_SECONDS = 60.0
 _TRADE_INDICATOR_REST_BATCH_SIZE = 4
+
+_CACHE_BOUND_LOCK = threading.RLock()
+
+
+def _bounded_cache_put(cache, key, value, limit):
+    """Insert/update a cache entry and evict the oldest entry beyond its hard cap."""
+    with _CACHE_BOUND_LOCK:
+        cache.pop(key, None)
+        cache[key] = value
+        while len(cache) > max(1, int(limit)):
+            cache.pop(next(iter(cache)), None)
+
+
 _TRADE_INDICATOR_LOOP_SLEEP_SECONDS = 5.0
 _TRADE_INDICATOR_WS_CALC_INTERVAL_SECONDS = 1.0
 _open_trade_rotation = 0
@@ -1887,7 +1900,7 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
     last_refresh = _trade_indicator_refresh_at.get(key)
     if last_refresh is not None and now - float(last_refresh) < _TRADE_INDICATOR_REST_REFRESH_SECONDS:
         return
-    _trade_indicator_refresh_at[key] = now
+    _bounded_cache_put(_trade_indicator_refresh_at, key, now, 300)
     frames = {}
     for tf in ("5m", "15m", "1h", "4h", "1d"):
         if client.rate_limited:
@@ -1900,7 +1913,7 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             print(f"[trade-indicators] {key} {tf}: {exc}")
     if not frames:
         return
-    _trade_indicator_frames[key] = {tf: frame.copy() for tf, frame in frames.items()}
+    _bounded_cache_put(_trade_indicator_frames, key, {tf: frame.copy() for tf, frame in frames.items()}, 150)
     trends = _timeframe_trend_map(frames)
     # Keep the active UTC daily candle context from get_daily_market_context().
     # The indicator frames below intentionally contain completed candles only.
@@ -1940,7 +1953,7 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
             market_snapshot = dict(position.get("market_structure") or _market_structure_cache.get(key) or {})
             market_snapshot.update(sr_levels)
             position["market_structure"] = market_snapshot
-            _market_structure_cache[key] = market_snapshot
+            _bounded_cache_put(_market_structure_cache, key, market_snapshot, 300)
         # REST is a candle-close fallback only. Each timeframe is independently
         # guarded so a healthy 5m stream cannot mask a stale 1h/4h stream.
         previous = dict(position.get("timeframe_trends") or {})
@@ -1962,7 +1975,7 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
                 ws_fresh = (time_mod.monotonic() - _trade_indicator_binance_last_at.get(ws_key, 0.0)) < 15.0
                 if ws_fresh or _trade_indicator_rest_candle_at.get(cache_key) == candle_at:
                     return False
-                _trade_indicator_rest_candle_at[cache_key] = candle_at
+                _bounded_cache_put(_trade_indicator_rest_candle_at, cache_key, candle_at, 600)
                 return True
             except (TypeError, ValueError, IndexError):
                 return False
@@ -2112,13 +2125,13 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
         return
     cache_key = (key, timeframe)
     if source == "BINANCE":
-        _trade_indicator_binance_last_at[cache_key] = now
+        _bounded_cache_put(_trade_indicator_binance_last_at, cache_key, now, 600)
     elif source == "BYBIT" and now - _trade_indicator_binance_last_at.get(cache_key, 0.0) < 3.0:
         return  # Binance is healthy; ignore backup ticks to prevent venue mixing.
     calc_key = (key, timeframe, source)
     if now - _trade_indicator_ws_calc_at.get(calc_key, 0.0) < _TRADE_INDICATOR_WS_CALC_INTERVAL_SECONDS:
         return
-    _trade_indicator_ws_calc_at[calc_key] = now
+    _bounded_cache_put(_trade_indicator_ws_calc_at, calc_key, now, 900)
     base_frame = (_trade_indicator_frames.get(key) or {}).get(timeframe)
     if base_frame is None or len(base_frame) < 52:
         return
@@ -2135,7 +2148,9 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
         # Carry the forming candle forward so the next candle starts from a complete,
         # contiguous history instead of waiting for the next REST refresh.
         keep = max(60, int(config.CANDLE_LIMIT.get(timeframe, 120)))
-        _trade_indicator_frames.setdefault(key, {})[timeframe] = live_frame.iloc[-keep:].copy()
+        _indicator_cache = _trade_indicator_frames.get(key) or {}
+        _bounded_cache_put(_indicator_cache, timeframe, live_frame.iloc[-keep:].copy(), 5)
+        _bounded_cache_put(_trade_indicator_frames, key, _indicator_cache, 150)
         enriched = add_indicators(live_frame)
         row, previous = get_latest(enriched), get_prev(enriched, 1)
         if not row:
@@ -2196,7 +2211,7 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
                 position["management_indicator_timeframe"] = management_tf
             if indicator_updated:
                 if source == "BINANCE":
-                    _trade_indicator_ws_last_at[(key, timeframe)] = time_mod.monotonic()
+                    _bounded_cache_put(_trade_indicator_ws_last_at, (key, timeframe), time_mod.monotonic(), 600)
                 position["indicator_source"] = "WEBSOCKET" if source == "BINANCE" else "WEBSOCKET_BACKUP"
                 position["indicator_exchange"] = "BINANCE_FUTURES" if source == "BINANCE" else "BYBIT_LINEAR"
                 position["indicator_live_timeframe"] = timeframe
@@ -3479,9 +3494,9 @@ def run_scan(top_n: int = 12):
                 _pause_scans_for_rate_limit(client)
                 break
             if data:
-                _trade_indicator_frames[_market_symbol_key(symbol)] = {
+                _bounded_cache_put(_trade_indicator_frames, _market_symbol_key(symbol), {
                     tf: frame.copy() for tf, frame in data.items()
-                }
+                }, 150)
             if len(data) < 4:
                 continue
             try:
@@ -3574,7 +3589,7 @@ def run_scan(top_n: int = 12):
             oi_change = context.get("oi_change_pct")
             # Cache for My Trades independently of whether this symbol produced a signal.
             daily_context = client.get_daily_market_context(sym, prices.get(sym))
-            _daily_market_context_cache[_market_symbol_key(sym)] = daily_context
+            _bounded_cache_put(_daily_market_context_cache, _market_symbol_key(sym), daily_context, 300)
             first_signal = next((x for x in signals if x["symbol"] == sym), {})
             sr_context = {}
             sr_df = None
@@ -3599,8 +3614,8 @@ def run_scan(top_n: int = 12):
                 "order_flow": get_order_flow_context(sym),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
-            _market_structure_cache[_market_symbol_key(sym)] = structure_snapshot
-            _market_structure_refresh_at[_market_symbol_key(sym)] = time_mod.monotonic()
+            _bounded_cache_put(_market_structure_cache, _market_symbol_key(sym), structure_snapshot, 300)
+            _bounded_cache_put(_market_structure_refresh_at, _market_symbol_key(sym), time_mod.monotonic(), 300)
             # Keep running-trade context live; closed trades are immutable.
             open_symbol_positions = [
                 position for position in _trades.values()
@@ -4789,7 +4804,7 @@ def daily_open_cache_loop():
                     if daily_change is not None or any(context_24h.get(field) is not None for field in ("rolling_24h_open", "rolling_24h_high", "rolling_24h_low")):
                         cached_context = {"change": daily_change, "ts": now}
                         cached_context.update({field: context_24h.get(field) for field in ("rolling_24h_open", "rolling_24h_high", "rolling_24h_low")})
-                        _daily_open_cache[symbol] = cached_context
+                        _bounded_cache_put(_daily_open_cache, symbol, cached_context, 300)
                         for trade in _trades.values():
                             if trade.get("status") != "OPEN" or _market_symbol_key(trade.get("symbol")) != symbol:
                                 continue
@@ -4889,8 +4904,8 @@ def api_market_structure(symbol: str):
         "order_flow": get_order_flow_context(clean),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-    _market_structure_cache[clean] = snapshot
-    _market_structure_refresh_at[clean] = now
+    _bounded_cache_put(_market_structure_cache, clean, snapshot, 300)
+    _bounded_cache_put(_market_structure_refresh_at, clean, now, 300)
     return {"ok": True, "market_structure": snapshot, "cached": False}
 
 
@@ -5589,7 +5604,7 @@ def api_market_price(symbol: str):
         print(f"[market-price] {sym}: {e}")
     if not price:
         price = next((t.get("current_price") for t in _trades.values() if t.get("symbol") == sym and t.get("current_price")), None)
-    _modal_price_cache[sym] = {"price": price, "ts": now}
+    _bounded_cache_put(_modal_price_cache, sym, {"price": price, "ts": now}, 300)
     return {"symbol": sym, "price": price}
 
 
