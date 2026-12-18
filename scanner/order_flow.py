@@ -26,6 +26,13 @@ _WINDOWS = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000,
             "4h": 14_400_000, "24h": 86_400_000}
 _FUNDING_TTL = 60.0
 _MAX_SYMBOLS = 40
+_RECONNECT_BASE_SECONDS = 3
+_RECONNECT_MAX_SECONDS = 60
+
+
+def _next_reconnect_delay(current: float) -> float:
+    """Bound reconnect backoff so repeated outages do not hammer Binance."""
+    return min(_RECONNECT_MAX_SECONDS, max(_RECONNECT_BASE_SECONDS, current * 2))
 _funding_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="funding-refresh")
 _history_executor = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="cvd-history")
 _cvd_seeded: set[str] = set()
@@ -271,6 +278,7 @@ def get_order_flow_context(symbol: str) -> dict:
 def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
                         running_provider: Callable[[], bool]) -> None:
     """Keep a bounded combined aggTrade stream for currently relevant symbols."""
+    reconnect_delay = _RECONNECT_BASE_SECONDS
     while running_provider():
         connection = None
         try:
@@ -311,11 +319,13 @@ def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
                 envelope = json.loads(raw)
                 data = envelope.get("data", envelope) if isinstance(envelope, dict) else {}
                 if isinstance(data, dict) and data.get("e") == "aggTrade":
-                    _record_agg_trade(data)
+                    if _record_agg_trade(data):
+                        reconnect_delay = _RECONNECT_BASE_SECONDS
         except Exception as exc:
             if running_provider():
-                print(f"[order-flow] WebSocket reconnecting; CVD remains unavailable/stale safely: {str(exc)[:160]}")
-                time.sleep(3)
+                print(f"[order-flow] WebSocket reconnecting in {reconnect_delay}s; CVD remains unavailable/stale safely: {str(exc)[:160]}")
+                time.sleep(reconnect_delay)
+                reconnect_delay = _next_reconnect_delay(reconnect_delay)
         finally:
             try:
                 if connection is not None:
