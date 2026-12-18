@@ -203,7 +203,7 @@ def _resolve(row, price, now):
                 milestones[key] = True
                 changed = True
         tp2, tp3 = _price(row.get("tp2")), _price(row.get("tp3"))
-        if _hit(row["side"], price, stop, stop=True) or (not tp2 and not tp3) or (milestones.get("tp2") and (milestones.get("tp3") or not tp3)):
+        if _hit(row["side"], price, stop, stop=True) or ((not tp2 or milestones.get("tp2")) and (not tp3 or milestones.get("tp3"))):
             row["monitoring_complete"] = True
             changed = True
     row["milestones"] = milestones
@@ -392,7 +392,7 @@ def summary(filters=None):
             "signals": len(items), "resolved": len(resolved),
             "running": sum(r.get("status") == "RUNNING" for r in items),
             "wins": wins, "losses": losses,
-            "tp1_hits": sum(bool((r.get("milestones") or {}).get("tp1")) for r in items),
+            "tp1_hits": sum(bool((r.get("milestones") or {}).get("tp1")) or r.get("status") == "TP1" for r in items),
             "tp2_hits": sum(bool((r.get("milestones") or {}).get("tp2")) for r in items),
             "tp3_hits": sum(bool((r.get("milestones") or {}).get("tp3")) for r in items),
             "win_rate": round(wins / len(resolved) * 100, 2) if resolved else 0,
