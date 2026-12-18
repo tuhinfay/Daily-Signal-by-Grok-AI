@@ -6683,6 +6683,13 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <div class="actions"><button type="button" class="btn dim" onclick="previewSocialTemplate()">Preview with sample BTC signal</button></div>
           <pre id="socialTemplatePreview" class="hint" style="white-space:pre-wrap;max-height:260px;overflow:auto">Choose a template and preview a sample post.</pre>
           <div class="row2">
+            <div><label>Custom template ID</label><input id="social_custom_template_id" value="custom_primary" maxlength="40" placeholder="custom_primary"></div>
+            <div><label>Custom template name</label><input id="social_custom_template_name" maxlength="48" placeholder="My Signal Format"></div>
+          </div>
+          <label>Custom template body · Save with Publishing Preferences</label>
+          <textarea id="social_custom_template_body" rows="7" maxlength="5000" placeholder="{{symbol}} · {{direction}}&#10;Entry: {{entry}}&#10;SL: {{sl}}&#10;TP1: {{tp1}} · TP2: {{tp2}}&#10;{{summary}}&#10;#{{coin}}"></textarea>
+          <div class="hint">Placeholders: {{symbol}}, {{coin}}, {{side}}, {{direction}}, {{style}}, {{timeframe}}, {{entry}}, {{sl}}, {{tp1}}, {{tp2}}, {{rr}}, {{summary}}, {{details}}, {{trend}}, {{momentum}}, {{sl_pct}}, {{tp1_pct}}, {{tp2_pct}}. Unknown placeholders are removed.</div>
+          <div class="row2">
             <div><label>Hashtag style</label><select id="social_hashtag_mode">
               <option value="template">Use each template's setting</option><option value="none">Coin ticker only</option>
               <option value="light">Light · Coin only</option><option value="standard">Standard · up to 2 relevant tags</option>
@@ -7236,6 +7243,14 @@ async function loadSocialPublishingSettings(){
    ['how_read','15 · How I Read It','Available analysis context'],['long_short_poll','16 · Long vs Short Poll','Directional community poll'],
    ['if_then','17 · If / Then Scenario','Entry confirmation and SL invalidation'],['risk_lesson','18 · Risk Lesson','Risk-first trade framing'],
    ['pretrade_checklist','20 · Pre-Trade Checklist','Entry, stop and target checklist']];
+  const customRows=Array.isArray(c.custom_post_templates)?c.custom_post_templates:[];
+  const custom=customRows[0]||{};
+  if(socialField('social_custom_template_id'))socialField('social_custom_template_id').value=custom.id||'custom_primary';
+  if(socialField('social_custom_template_name'))socialField('social_custom_template_name').value=custom.name||'';
+  if(socialField('social_custom_template_body'))socialField('social_custom_template_body').value=custom.body||'';
+  for(const row of customRows){templateRows.push([row.id,row.name||row.id,'User-created template']);}
+  const templateSelect=socialField('social_post_template_id');
+  for(const row of customRows){if(templateSelect&&!Array.from(templateSelect.options).some(o=>o.value===row.id)){const option=document.createElement('option');option.value=row.id;option.textContent='Custom · '+(row.name||row.id);templateSelect.appendChild(option);}}
   const checks=socialField('social_template_checks');
   if(checks)checks.innerHTML=templateRows.map(([id,name,desc])=>'<label style="display:flex;align-items:flex-start;gap:8px;padding:7px;border:1px solid rgba(125,153,184,.14);border-radius:8px"><input type="checkbox" value="'+id+'" '+((c.enabled_post_templates||['classic']).includes(id)?'checked':'')+' style="margin-top:2px"><span><b>'+name+'</b><small style="display:block;color:#8fa5bb">'+desc+'</small></span></label>').join('');
   socialField('social_signal_time_enabled').checked=!!c.signal_time_filter_enabled;
@@ -7297,6 +7312,7 @@ async function saveSocialPublishingSettings(){
   signal_time_ranges:ranges,signal_time_hours:[...socialField('social_signal_hours').querySelectorAll('input:checked')].map(x=>Number(x.value)),
   coin_daily_limit:Number(socialField('social_coin_daily_limit').value||1),
   post_template_mode:socialField('social_post_template_mode').value,post_template_id:socialField('social_post_template_id').value,
+  custom_post_templates:(socialField('social_custom_template_body').value.trim()?[{id:socialField('social_custom_template_id').value.trim(),name:socialField('social_custom_template_name').value.trim(),body:socialField('social_custom_template_body').value}]:[]),
   enabled_post_templates:[...socialField('social_template_checks').querySelectorAll('input:checked')].map(x=>x.value),
   hashtag_mode:socialField('social_hashtag_mode').value,follow_mode:socialField('social_follow_mode').value};
  try{const r=await fetch('/api/social-publishing/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();
