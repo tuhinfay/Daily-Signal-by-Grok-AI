@@ -6505,12 +6505,17 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="stats" id="signalAnalyticsStats"></div>
       <div class="note" id="signalAnalyticsNote">Signals are tracked independently. Repeated same-coin/same-direction/same-style scan refreshes within 90 minutes are deduplicated.</div>
       <details class="analytics-advanced-results"><summary>Advanced Statistics · ROI, SL & no-SL analysis, risk and timing</summary><div id="signalAnalyticsAdvancedStats"></div></details>
-      <details class="analytics-advanced-results"><summary>Tracking Diagnostics</summary><div id="signalAnalyticsDiag" class="analytics-diagnostic">Waiting for scan diagnostics...</div></details>
       <details class="analytics-advanced-results" id="signalStrategyComparison"><summary>Primary vs Hedge Strategy · Persistent Shadow Tracking</summary>
+        <div class="analytics-filter-primary" style="margin:10px 0">
+          <select id="strategyAnalyticsRole" onchange="loadSignalStrategyAnalytics()" aria-label="Signal role"><option value="all">Primary + Hedge</option><option value="primary">Primary only</option><option value="hedge">Hedge only</option><option value="rejected">Rejected only</option></select>
+          <span class="analytics-notional">Uses the filters above · 1 USDT / signal</span>
+        </div>
+        <div class="hint">Period, strategy, entry timeframe, coin, outcome, score and grade use the same filters selected above. Role selects Primary, Hedge or Rejected records.</div>
         <div id="signalStrategyStats" class="analytics-roi-grid"><div class="hint">Loading strategy comparison...</div></div>
         <div class="hint">One active Primary per coin; one opposite-direction Hedge is allowed while Primary is active. Same-direction repeats and extra Hedge setups are counted as Rejected. Each accepted signal uses 1 USDT notional; gross price-move PnL excludes fees, funding and slippage. This is shadow analysis only, not exchange execution.</div>
         <div class="actions"><button class="btn dim" onclick="loadSignalStrategyAnalytics()">Refresh Strategy Stats</button><button class="btn bad" onclick="clearSignalStrategyAnalytics()">Clear Strategy History</button></div>
       </details>
+      <details class="analytics-advanced-results"><summary>Tracking Diagnostics</summary><div id="signalAnalyticsDiag" class="analytics-diagnostic">Waiting for scan diagnostics...</div></details>
       <div id="signalAnalyticsRecent"></div>
       <div class="actions">
         <button class="btn dim" id="signalAnalyticsToggle" onclick="toggleSignalAnalytics()">Disable Tracking</button>
@@ -7970,7 +7975,23 @@ async function loadSignalAnalytics(){
 async function loadSignalStrategyAnalytics(){
  const root=document.getElementById('signalStrategyStats');if(!root)return;
  try{
-  const r=await fetch('/api/signal-strategy-analytics');if(!r.ok)throw new Error('Request failed');
+  const params=new URLSearchParams();
+  const values={period:document.getElementById('signalAnalyticsPeriod')?.value||'all',
+   style:document.getElementById('signalAnalyticsStyle')?.value||'all',
+   timeframe:document.getElementById('signalAnalyticsTimeframe')?.value||'all',
+   coin:document.getElementById('signalAnalyticsSymbol')?.value||'all',
+   outcome:document.getElementById('signalAnalyticsOutcome')?.value||'all',
+   role:document.getElementById('strategyAnalyticsRole')?.value||'all',
+   min_score:document.getElementById('signalAnalyticsMinScore')?.value||'',
+   max_score:document.getElementById('signalAnalyticsMaxScore')?.value||'',
+   grade:document.getElementById('signalAnalyticsQuality')?.value||'all'};
+  // The strategy endpoint supports rolling periods; map the main panel's Today
+  // selection to 1d and leave unsupported Yesterday as all-time rather than
+  // silently presenting a misleading date window.
+  if(values.period==='today')values.period='1d';
+  if(values.period==='yesterday')values.period='all';
+  Object.entries(values).forEach(([key,value])=>{if(value!==''&&value!=='all')params.set(key,value);});
+  const r=await fetch('/api/signal-strategy-analytics?'+params.toString());if(!r.ok)throw new Error('Request failed');
   const d=await r.json();const groups=[['Primary · No Hedge',d.primary],['Hedge Only',d.hedge],['Rejected Setups',d.rejected],['Combined · Primary + Hedge',d.combined]];
   root.innerHTML=groups.map(([name,g])=>'<div class="metric"><label>'+name+'</label><b>'+Number(g.signals||0)+' signals · '+Number(g.win_rate||0)+'% WR</b><small>'+g.wins+' TP1 · '+g.losses+' SL · '+g.running+' running · '+g.rejected+' rejected</small><small>Gross PNL: '+(Number(g.pnl_usdt||0)>=0?'+':'')+Number(g.pnl_usdt||0).toFixed(6)+' USDT</small></div>').join('');
  }catch(e){root.innerHTML='<div class="hint">Strategy analytics temporarily unavailable.</div>';}
