@@ -334,3 +334,21 @@ class AutoTradeMoverUniverseTests(unittest.TestCase):
         self.assertTrue(allowed)
         self.assertIsNone(reason)
 
+    def test_legacy_runtime_reports_all_eligible_coins(self):
+        cfg = {"enabled": True, "max_daily_loss_pct": 0, "max_open": 2}
+        captured = {}
+        with (
+            patch.object(api, "_bot_config", cfg),
+            patch.object(api, "_trades", {}),
+            patch.object(api, "_account", {"balance": 1000, "start_balance": 1000}),
+            patch.object(api, "_auto_trade_engine_info", return_value={
+                "engine": "SIMULATED_PAPER_ONLY", "execution_mode": "PAPER",
+                "mode": "demo", "enabled_exchanges": [],
+            }),
+            patch.object(api, "_auto_trade_schedule_status", return_value=(False, "test pause")),
+            patch.object(api, "_store_auto_trade_runtime",
+                         side_effect=lambda value: captured.update(value)),
+        ):
+            api._run_paper_auto_bot([])
+        self.assertEqual(captured["mover_universe"], "all")
+
