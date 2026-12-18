@@ -63,6 +63,28 @@ class TestSocialPostTemplates(unittest.TestCase):
         self.assertIn("#BTC", text)
         self.assertNotIn("{{unknown}}", text)
 
+    def test_coin_repost_lock_blocks_until_closed_event_releases_it(self):
+        settings = {
+            "coin_daily_limit": 10, "coin_repost_mode": "until_resolved",
+            "platforms": {"binance_square": {"enabled": True, "signals_enabled": True, "daily_limit": 20, "min_gap_minutes": 0}},
+        }
+        state = {}
+        import json
+        from unittest.mock import patch
+        def get_meta(key, default="{}"):
+            return json.dumps(settings if key == "social_publishing_settings" else state)
+        def set_meta(key, value):
+            state.clear(); state.update(json.loads(value))
+        posts = []
+        with patch.object(social_publishing.db, "get_meta", side_effect=get_meta), patch.object(social_publishing.db, "set_meta", side_effect=set_meta), patch.object(social_publishing, "publish_post", side_effect=lambda platform, text, *a, **k: posts.append(text) or {"ok": True}):
+            first = social_publishing.publish_auto_event("signal", {**self.signal, "id": "signal-1"})
+            second = social_publishing.publish_auto_event("signal", {**self.signal, "id": "signal-2"})
+            self.assertEqual(first["binance_square"], "POSTED")
+            self.assertEqual(second, {})
+            social_publishing._release_coin_repost_lock({"symbol": "BTCUSDT", "status": "CLOSED"})
+            third = social_publishing.publish_auto_event("signal", {**self.signal, "id": "signal-3"})
+            self.assertEqual(third["binance_square"], "POSTED")
+        self.assertEqual(len(posts), 2)
     def test_custom_template_rejects_empty_body(self):
         with self.assertRaises(ValueError):
             social_publishing.render_custom_signal_post(self.signal, {"body": " "})
