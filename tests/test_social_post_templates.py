@@ -134,3 +134,37 @@ class TestSocialPostTemplates(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_until_resolved_coin_lock_does_not_expire_after_24_hours(monkeypatch):
+    import json
+    from unittest.mock import patch
+    from datetime import datetime, timezone
+
+    settings = {
+        "coin_daily_limit": 10, "coin_repost_mode": "until_resolved",
+        "platforms": {"binance_square": {"enabled": True, "signals_enabled": True,
+            "daily_limit": 20, "min_gap_minutes": 0}},
+    }
+    state = {"_coin_open": {"binance_square:BTC": "2020-01-01T00:00:00+00:00"}}
+    posts = []
+    def get_meta(key, default="{}"):
+        return json.dumps(settings if key == "social_publishing_settings" else state)
+    def set_meta(key, value):
+        state.clear()
+        state.update(json.loads(value))
+    with patch.object(social_publishing.db, "get_meta", side_effect=get_meta), \\
+         patch.object(social_publishing.db, "set_meta", side_effect=set_meta), \\
+         patch.object(social_publishing, "publish_post", side_effect=lambda platform, text, *a, **k: posts.append(text) or {"ok": True}):
+        result = social_publishing.publish_auto_event("signal", {**self_signal(), "id": "signal-after-day"})
+    assert result == {}
+    assert posts == []
+    assert "binance_square:BTC" in state["_coin_open"]
+
+
+def self_signal():
+    return {
+        "symbol": "BTCUSDT", "side": "LONG", "trade_style": "day",
+        "entry_timeframe": "15m", "entry": 100000, "stop_loss": 99300,
+        "tp1": 101000, "tp2": 102100, "rr": 1.4, "rr2": 3.0,
+    }
