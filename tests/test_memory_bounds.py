@@ -78,5 +78,43 @@ class MemoryBoundTests(unittest.TestCase):
             order_flow._symbol_state_lru.clear()
 
 
+    def test_order_flow_cache_does_not_evict_inflight_symbol_state(self):
+        from scanner import order_flow
+
+        with order_flow._lock:
+            order_flow._events.clear()
+            order_flow._last_agg_id.clear()
+            order_flow._coverage_start.clear()
+            order_flow._funding_cache.clear()
+            order_flow._funding_refresh_at.clear()
+            order_flow._cvd_seeded.clear()
+            order_flow._cvd_seed_attempt_at.clear()
+            order_flow._symbol_state_lru.clear()
+            order_flow._cvd_seed_inflight.clear()
+            order_flow._funding_inflight.clear()
+            order_flow._events["INFLIGHTUSDT"] = __import__("collections").deque([(1, 1.0)])
+            order_flow._events["OLDESTUSDT"] = __import__("collections").deque([(2, 2.0)])
+            order_flow._touch_symbol_state_locked("INFLIGHTUSDT")
+            order_flow._touch_symbol_state_locked("OLDESTUSDT")
+            order_flow._cvd_seed_inflight.add("INFLIGHTUSDT")
+            try:
+                with patch.object(order_flow, "_MAX_STATE_SYMBOLS", 2):
+                    order_flow._touch_symbol_state_locked("NEWUSDT")
+                    self.assertIn("INFLIGHTUSDT", order_flow._events)
+                    self.assertNotIn("OLDESTUSDT", order_flow._events)
+                    self.assertEqual(list(order_flow._symbol_state_lru),
+                                     ["INFLIGHTUSDT", "NEWUSDT"])
+            finally:
+                order_flow._cvd_seed_inflight.discard("INFLIGHTUSDT")
+                order_flow._events.clear()
+                order_flow._last_agg_id.clear()
+                order_flow._coverage_start.clear()
+                order_flow._funding_cache.clear()
+                order_flow._funding_refresh_at.clear()
+                order_flow._cvd_seeded.clear()
+                order_flow._cvd_seed_attempt_at.clear()
+                order_flow._symbol_state_lru.clear()
+
+
 if __name__ == "__main__":
     unittest.main()
