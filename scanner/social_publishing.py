@@ -1137,6 +1137,81 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
             results[platform] = ("FAILED: " + str(exc))[:220]
     return results
 
+def publish_daily_summary(now=None) -> Dict[str, str]:
+    """Publish a once-per-Bangladesh-day summary of the last 24h shadow signals."""
+    try:
+        from zoneinfo import ZoneInfo
+        from scanner import signal_strategy_analytics
+        current = now or datetime.now(timezone.utc)
+        bd_now = current.astimezone(ZoneInfo("Asia/Dhaka"))
+        if bd_now.hour < 23 or (bd_now.hour == 23 and bd_now.minute < 55):
+            return {}
+        day = bd_now.strftime("%Y-%m-%d")
+        stats = signal_strategy_analytics.summary({"period": "1d"})
+        combined = stats.get("combined") or {}
+        signals = int(combined.get("signals") or 0)
+        wins = int(combined.get("wins") or 0)
+        losses = int(combined.get("losses") or 0)
+        running = int(combined.get("running") or 0)
+        resolved = int(combined.get("resolved") or 0)
+        rejected = int((stats.get("rejected") or {}).get("signals") or 0)
+        win_rate = float(combined.get("win_rate") or 0)
+        pnl_1usdt = float(combined.get("pnl_usdt") or 0)
+        estimated_pnl = pnl_1usdt * 10000.0
+        message = (
+            "DAILY SIGNAL SUMMARY · LAST 24H\\n"
+            f"Signals: {signals} · Rejected: {rejected}\\n"
+            f"TP1 wins: {wins} · SL: {losses} · Running: {running}\\n"
+            f"Win rate: {win_rate:.2f}% ({resolved} resolved)\\n"
+            f"Estimated gross PnL: {estimated_pnl:+.2f} USDT\\n"
+            "Estimate assumes 10,000 USDT notional per signal; excludes fees, funding and slippage. "
+            "Not an account balance or realized exchange PnL."
+        )
+        state = json.loads(db.get_meta("social_publishing_state_v1", "{}") or "{}")
+        daily = state.get("_daily") if isinstance(state.get("_daily"), dict) else {}
+        results = {}
+        for platform in sorted(_ALLOWED):
+            cfg = (json.loads(db.get_meta("social_publishing_settings", "{}") or "{}").get("platforms") or {}).get(platform) or {}
+            if not cfg.get("enabled") or not cfg.get("daily_summary_enabled"):
+                continue
+            key = f"{platform}:daily_summary:{day}"
+            if state.get(key):
+                continue
+            row = daily.get(platform) if isinstance(daily.get(platform), dict) else {}
+            default_limit = 100 if platform == "binance_square" else 20
+            limit = max(1, min(500, int(cfg.get("daily_limit", default_limit) or default_limit)))
+            if row.get("date") == day and int(row.get("count") or 0) >= limit:
+                results[platform] = "SKIPPED: daily post limit"
+                continue
+            if row.get("last"):
+                try:
+                    if (current - datetime.fromisoformat(row["last"])).total_seconds() < max(0, int(cfg.get("min_gap_minutes", 15))) * 60:
+                        results[platform] = "SKIPPED: minimum posting gap"
+                        continue
+                except Exception:
+                    pass
+            # Reserve before network I/O: a restart after a successful external post
+            # cannot cause an automatic duplicate for the same Bangladesh day.
+            state[key] = "PENDING"
+            db.set_meta("social_publishing_state_v1", json.dumps(state, separators=(",", ":")))
+            try:
+                publish_post(platform, message)
+                state[key] = current.isoformat()
+                row = row if row.get("date") == day else {"date": day, "count": 0, "last": ""}
+                row.update({"date": day, "count": int(row.get("count") or 0) + 1, "last": current.isoformat()})
+                daily[platform] = row
+                state["_daily"] = daily
+                db.set_meta("social_publishing_state_v1", json.dumps(state, separators=(",", ":")))
+                results[platform] = "POSTED"
+            except Exception as exc:
+                state.pop(key, None)
+                db.set_meta("social_publishing_state_v1", json.dumps(state, separators=(",", ":")))
+                results[platform] = ("FAILED: " + safe_error(exc))[:220]
+        return results
+    except Exception as exc:
+        print("[social-publishing] daily summary skipped:", safe_error(exc))
+        return {}
+
 def safe_error(exc: Exception) -> str:
     """Return an error string with all configured publishing secrets redacted."""
     safe = str(exc)
