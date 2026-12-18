@@ -4709,13 +4709,16 @@ def api_movers_advanced(
     force: bool = Query(False),
     limit: int = Query(20, ge=1, le=1000),
     offset: int = Query(0, ge=0, le=1000),
+    side: str = Query("both", regex="^(both|gainers|losers)$"),
 ):
     """Return cached data immediately and refresh requested Movers in small batches."""
     now = time_mod.time()
     cached = _movers_advanced_cache
     gainers = list(_cache.get("gainers") or [])
     losers = list(_cache.get("losers") or [])
-    symbols = select_mover_batch(gainers, losers, offset=offset, limit=limit)
+    symbols = (select_mover_batch(gainers, [], offset=offset, limit=limit) if side == "gainers"
+               else select_mover_batch([], losers, offset=offset, limit=limit) if side == "losers"
+               else select_mover_batch(gainers, losers, offset=offset, limit=limit))
     data = cached.get("data") or {}
     updated_by_symbol = cached.get("updated_by_symbol") or {}
     stale = [
@@ -4725,7 +4728,7 @@ def api_movers_advanced(
     ]
     ready = sum(1 for symbol in symbols if symbol in data and symbol not in stale)
     response_data = {symbol: data[symbol] for symbol in symbols if symbol in data}
-    total = max(len(gainers), len(losers))
+    total = len(gainers) if side == "gainers" else len(losers) if side == "losers" else max(len(gainers), len(losers))
     if not symbols:
         return {"ok": bool(data), "loading": False, "error": "Movers data is not ready yet",
                 "data": {}, "coverage": len(data), "requested": 0, "ready": 0,
