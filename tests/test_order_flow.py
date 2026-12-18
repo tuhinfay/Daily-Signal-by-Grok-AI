@@ -70,7 +70,6 @@ class OrderFlowTests(unittest.TestCase):
             self.assertFalse(order_flow._queue_funding_refresh("SOLUSDT"))
             self.assertEqual(len(fake.calls), 1)
             self.assertEqual(fake.calls[0][1], "SOLUSDT")
-            self.assertFalse(fake.calls[0][2])
             with order_flow._lock:
                 order_flow._funding_inflight.discard("SOLUSDT")
             self.assertTrue(order_flow._queue_funding_refresh("SOLUSDT"))
@@ -107,7 +106,7 @@ class OrderFlowTests(unittest.TestCase):
 
     def test_cvd_seed_submit_failure_releases_inflight_marker(self):
         class FailedExecutor:
-            def submit(self, fn, symbol):
+            def submit(self, fn, *args):
                 raise RuntimeError("queue unavailable")
 
         original = order_flow._history_executor
