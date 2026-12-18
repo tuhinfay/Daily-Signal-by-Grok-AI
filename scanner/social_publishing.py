@@ -974,6 +974,59 @@ def render_win_trade_post(payload: Dict[str, Any], hashtag_mode: str = "template
     return "\n".join(lines)
 
 
+
+EVENT_POST_TEMPLATE_OPTIONS = {
+    "tp_hit": {"tp_hit_classic", "tp_hit_compact"},
+    "daily_summary": {"daily_summary_classic", "daily_summary_compact"},
+    "profit": {"profit_classic", "profit_compact"},
+    "closed_trade": {"closed_trade_classic", "closed_trade_compact"},
+}
+
+
+def render_event_post(category: str, payload: Dict[str, Any], template_id: str = "") -> str:
+    """Render event-specific posts; each event category has an independent template."""
+    category = str(category or "").lower()
+    allowed = EVENT_POST_TEMPLATE_OPTIONS.get(category)
+    if not allowed:
+        raise ValueError("Unsupported social event template category")
+    selected = template_id if template_id in allowed else sorted(allowed)[0]
+    compact = selected.endswith("_compact")
+    if category in ("tp_hit", "closed_trade"):
+        text = render_win_trade_post(payload) if category == "tp_hit" else render_closed_trade_post(payload)
+        if compact:
+            rows = text.splitlines()
+            text = "\n".join(rows[:3] + rows[-1:])
+        return text
+    if category == "profit":
+        symbol = str(payload.get("symbol") or "MARKET").upper().replace("/", "").replace(":USDT", "")
+        base = symbol[:-4] if symbol.endswith("USDT") else symbol
+        side = str(payload.get("side") or "").upper()
+        pnl = float(payload.get("unrealized_pnl") or 0)
+        label = "IN PROFIT" if pnl > 0 else "IN LOSS" if pnl < 0 else "NEAR ENTRY"
+        rows = [f"{'🟢' if pnl > 0 else '🔴' if pnl < 0 else '⚪'} ${base} · {side} · {label}",
+                f"Unrealized PnL: {pnl:+.2f} USDT",
+                f"Entry: {payload.get('entry', '—')} · Mark: {payload.get('current_price', '—')}",
+                "Open position update; this is not a realized result."]
+        return "\n".join(rows[:2] if compact else rows)
+    stats = payload
+    signals = int(stats.get("signals") or 0)
+    rejected = int(stats.get("rejected") or 0)
+    wins = int(stats.get("wins") or 0)
+    losses = int(stats.get("losses") or 0)
+    running = int(stats.get("running") or 0)
+    resolved = int(stats.get("resolved") or 0)
+    win_rate = float(stats.get("win_rate") or 0)
+    roi = float(stats.get("estimated_roi") or 0)
+    if compact:
+        return (f"DAILY SUMMARY · LAST 24H\nSignals {signals} · TP1 {wins} · SL {losses}\n"
+                f"Win rate {win_rate:.2f}% · Estimated ROI {roi:+.4f}%")
+    return (f"DAILY SIGNAL SUMMARY · LAST 24H\nSignals: {signals} · Rejected: {rejected}\n"
+            f"TP1: {wins} · SL: {losses} · Running: {running}\n"
+            f"Win rate: {win_rate:.2f}% ({resolved} resolved)\n"
+            f"Estimated ROI: {roi:+.4f}%\n"
+            "ROI basis: 1 USDT notional per accepted signal. Excludes fees, funding and slippage; not realized exchange ROI.")
+
+
 def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, str]:
     """Best-effort auto publishing with per-platform dedupe, daily cap and gap."""
     event_type = str(event_type or "").lower()
@@ -1142,23 +1195,22 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                         hashtag_mode=str(settings.get("hashtag_mode") or "template"),
                         follow_mode=str(settings.get("follow_mode") or "template"))
             elif event_type == "win":
-                text = render_win_trade_post(
-                    payload, hashtag_mode=str(settings.get("hashtag_mode") or "template")
-                )
+                event_templates = settings.get("event_post_templates") if isinstance(settings.get("event_post_templates"), dict) else {}
+                tp_cfg = event_templates.get("tp_hit") if isinstance(event_templates.get("tp_hit"), dict) else {}
+                text = render_event_post("tp_hit", payload, str(tp_cfg.get("template_id") or "tp_hit_classic"))
             elif event_type == "closed":
                 pnl = float(payload["realized_pnl"])
                 exit_price = payload.get("average_close_price") or payload.get("close_price") or "—"
                 result_label = "PROFIT" if pnl > 0 else "LOSS" if pnl < 0 else "BREAKEVEN"
-                text = render_closed_trade_post(
-                    payload, hashtag_mode=str(settings.get("hashtag_mode") or "template")
-                )
+                event_templates = settings.get("event_post_templates") if isinstance(settings.get("event_post_templates"), dict) else {}
+                closed_cfg = event_templates.get("closed_trade") if isinstance(event_templates.get("closed_trade"), dict) else {}
+                text = render_event_post("closed_trade", payload, str(closed_cfg.get("template_id") or "closed_trade_classic"))
             else:
                 pnl = float(payload.get("unrealized_pnl") or 0)
                 result_label = "IN PROFIT" if pnl > 0 else "IN LOSS" if pnl < 0 else "NEAR ENTRY"
-                text = (f"{symbol} · {side} RUNNING TRADE UPDATE\n"
-                        f"{result_label} · {pnl:+.2f} USDT unrealized\n"
-                        f"Entry: {payload.get('entry', '—')} · Mark: {payload.get('current_price', '—')}\n"
-                        f"Open position update; this is not a realized result.")
+                event_templates = settings.get("event_post_templates") if isinstance(settings.get("event_post_templates"), dict) else {}
+                profit_cfg = event_templates.get("profit") if isinstance(event_templates.get("profit"), dict) else {}
+                text = render_event_post("profit", payload, str(profit_cfg.get("template_id") or "profit_classic"))
             image_bytes = render_binance_trade_card(payload) if event_type in ("running", "closed", "win") else None
             result = publish_post(platform, text, image_bytes, f"{symbol}-{event_type}.png", "image/png")
             state[event_key] = now.isoformat()
@@ -1203,15 +1255,8 @@ def publish_daily_summary(now=None) -> Dict[str, str]:
         # Analytics models 1 USDT notional per accepted signal and resolves at TP1 or SL.
         # Publish the percentage only; do not imply a user's account-size PnL.
         estimated_roi = pnl_1usdt * 100.0
-        message = (
-            "DAILY SIGNAL SUMMARY · LAST 24H\n"
-            f"Signals: {signals} · Rejected: {rejected}\n"
-            f"TP1: {wins} · SL: {losses} · Running: {running}\n"
-            f"Win rate: {win_rate:.2f}% ({resolved} resolved)\n"
-            f"Estimated ROI: {estimated_roi:+.4f}%\n"
-            "ROI basis: 1 USDT notional per accepted signal. TP2/TP3 are not separately tracked by the current shadow tracker; "
-            "excludes fees, funding and slippage. Not realized exchange ROI."
-        )
+        summary_payload = {"signals": signals, "rejected": rejected, "wins": wins, "losses": losses,
+            "running": running, "resolved": resolved, "win_rate": win_rate, "estimated_roi": estimated_roi}
         state = json.loads(db.get_meta("social_publishing_state_v1", "{}") or "{}")
         daily = state.get("_daily") if isinstance(state.get("_daily"), dict) else {}
         results = {}
@@ -1240,6 +1285,10 @@ def publish_daily_summary(now=None) -> Dict[str, str]:
             state[key] = "PENDING"
             db.set_meta("social_publishing_state_v1", json.dumps(state, separators=(",", ":")))
             try:
+                event_templates = json.loads(db.get_meta("social_publishing_settings", "{}") or "{}").get("event_post_templates") or {}
+                daily_cfg = event_templates.get("daily_summary") if isinstance(event_templates.get("daily_summary"), dict) else {}
+                message = render_event_post("daily_summary", summary_payload,
+                    str(daily_cfg.get("template_id") or "daily_summary_classic"))
                 publish_post(platform, message)
                 state[key] = current.isoformat()
                 row = row if row.get("date") == day else {"date": day, "count": 0, "last": ""}
