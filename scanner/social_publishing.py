@@ -686,6 +686,29 @@ def _signal_template_context(payload: Dict[str, Any]) -> Dict[str, str]:
     }
 
 
+def render_custom_signal_post(payload: Dict[str, Any], template: Dict[str, Any]) -> str:
+    """Render user-authored text using a strict placeholder allowlist."""
+    import re
+    ctx = _signal_template_context(payload)
+    allowed = {
+        "symbol": ctx["symbol"], "coin": ctx["base"], "side": ctx["side"],
+        "direction": ctx["direction"], "style": ctx["style"], "timeframe": ctx["tf"],
+        "entry": ctx["entry"], "sl": ctx["sl"], "tp1": ctx["tp1"],
+        "tp2": ctx["tp2"], "rr": ctx["rr"], "summary": ctx["summary"],
+        "details": ctx["details"], "trend": ctx["trend"], "momentum": ctx["momentum"],
+        "sl_pct": ctx["sl_pct"], "tp1_pct": ctx["tp1_pct"], "tp2_pct": ctx["tp2_pct"],
+    }
+    body = str(template.get("body") or "")[:5000]
+    if not body.strip():
+        raise ValueError("Custom template body cannot be empty")
+    rendered = re.sub(r"\{\{([a-z_]+)\}\}", lambda m: str(allowed.get(m.group(1), "")), body)
+    rendered = re.sub(r"\{\{[^{}]*\}\}", "", rendered).strip()
+    if not rendered:
+        raise ValueError("Custom template rendered empty text")
+    if "#" + ctx["base"] not in rendered:
+        rendered += "\n#" + ctx["base"]
+    return rendered[:6000]
+
 def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
                        hashtag_mode: str = "template", follow_mode: str = "template") -> str:
     """Render one of the curated signal-post formats; missing analysis is never invented."""
@@ -1049,7 +1072,9 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                           "swing": "1h", "hybrid": "15m"}.get(style_name, "15m")).upper()
 
                 template_mode = str(settings.get("post_template_mode") or "default")
-                enabled_templates = [x for x in (settings.get("enabled_post_templates") or []) if x in _SIGNAL_ONLY_TEMPLATE_IDS]
+                custom_templates = settings.get("custom_post_templates") if isinstance(settings.get("custom_post_templates"), list) else []
+                custom_by_id = {str(row.get("id")): row for row in custom_templates if isinstance(row, dict) and row.get("id")}
+                enabled_templates = [x for x in (settings.get("enabled_post_templates") or []) if x in _SIGNAL_ONLY_TEMPLATE_IDS or x in custom_by_id]
                 if not enabled_templates:
                     enabled_templates = ["classic"]
                 if template_mode == "random":
@@ -1058,11 +1083,12 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                     selected_template = str(settings.get("post_template_id") or "classic")
                 else:
                     selected_template = "classic"
-                text = render_signal_post(
-                    payload, selected_template,
-                    hashtag_mode=str(settings.get("hashtag_mode") or "template"),
-                    follow_mode=str(settings.get("follow_mode") or "template"),
-                )
+                if selected_template in custom_by_id:
+                    text = render_custom_signal_post(payload, custom_by_id[selected_template])
+                else:
+                    text = render_signal_post(payload, selected_template,
+                        hashtag_mode=str(settings.get("hashtag_mode") or "template"),
+                        follow_mode=str(settings.get("follow_mode") or "template"))
             elif event_type == "closed":
                 pnl = float(payload["realized_pnl"])
                 exit_price = payload.get("average_close_price") or payload.get("close_price") or "—"
