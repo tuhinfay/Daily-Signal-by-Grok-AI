@@ -201,7 +201,7 @@ def record_scan(signals, prices, scan_id=None):
         row = {
             "id":uuid.uuid4().hex,"symbol":symbol,"role":role,"side":side,"style":style,
             "status":status,"created_at":now,"fingerprint":fp,"entry":entry,"sl":stop,
-            "tp1":tp1,"tp2":_price(signal.get("tp2")),"tp3":_price(signal.get("tp3")),
+            "tp1":tp1,"tp2":_price(signal.get("tp2")),"tp3":_price(signal.get("tp3")),\n            "score":signal.get("score"),"quality":str(signal.get("quality") or "").upper(),\n            "grade":str(signal.get("grade") or signal.get("quality") or "").upper(),\n            "entry_timeframe":str(signal.get("entry_timeframe") or signal.get("timeframe") or ""),
             "resolved_at":None,"exit_price":None,"pnl_usdt":0.0,
             "notional_usdt":1.0,"scan_id":str(scan_id) if scan_id is not None else None,
         }
@@ -214,25 +214,92 @@ def record_scan(signals, prices, scan_id=None):
             "rejected":rejected,"duplicates":duplicates,"invalid":invalid}
 
 
-def summary():
-    _ensure()
-    rows = _query("SELECT data FROM signal_strategy_records")
-    def group(items):
-        resolved=[r for r in items if r.get("status") in ("TP1","SL")]
-        wins=sum(r["status"]=="TP1" for r in resolved)
-        losses=sum(r["status"]=="SL" for r in resolved)
-        pnl=round(sum(float(r.get("pnl_usdt") or 0) for r in resolved),8)
-        return {"signals":len(items),"resolved":len(resolved),"running":sum(r.get("status")=="RUNNING" for r in items),
-                "wins":wins,"losses":losses,"win_rate":round(wins/len(resolved)*100,2) if resolved else 0,
-                "pnl_usdt":pnl,"rejected":sum(r.get("status")=="REJECTED" for r in items)}
-    primary=[r for r in rows if r.get("role")=="PRIMARY"]
-    hedge=[r for r in rows if r.get("role")=="HEDGE"]
-    rejected=[r for r in rows if r.get("role")=="REJECTED"]
-    combined=primary+hedge
-    return {"ok":True,"basis":"1 USDT notional per accepted signal; gross price-move PnL, excludes fees/funding/slippage",
-            "primary":group(primary),"hedge":group(hedge),"rejected":group(rejected),
-            "combined":group(combined),"total_events":len(rows)}
+def summary(filters=None):
+    """Return Primary/Hedge statistics for the requested Signal Analytics filters.
 
+    Supported filters: period (all/1d/7d/30d/90d), style, timeframe,
+    coin, outcome (all/running/tp1/sl/rejected), role (all/primary/hedge).
+    Older rows remain queryable; fields not recorded historically are treated as
+    unknown and therefore excluded only when that specific filter is requested.
+    """
+    _ensure()
+    filters = filters if isinstance(filters, dict) else {}
+    period = str(filters.get("period") or "all").lower()
+    style = str(filters.get("style") or "all").lower()
+    timeframe = str(filters.get("timeframe") or "all").lower()
+    coin = str(filters.get("coin") or filters.get("symbol") or "all").upper().replace("/", "").replace("-", "")
+    outcome = str(filters.get("outcome") or "all").lower()
+    role_filter = str(filters.get("role") or "all").lower()
+    min_score = filters.get("min_score")
+    max_score = filters.get("max_score")
+    grade = str(filters.get("grade") or "all").upper()
+
+    clauses, params = [], []
+    if coin not in ("", "ALL"):
+        clauses.append("symbol=?")
+        params.append(coin if coin.endswith("USDT") else coin + "USDT")
+    if outcome in ("running", "tp1", "sl", "rejected"):
+        clauses.append("status=?")
+        params.append({"running": "RUNNING", "tp1": "TP1", "sl": "SL", "rejected": "REJECTED"}[outcome])
+    if role_filter in ("primary", "hedge", "rejected"):
+        clauses.append("role=?")
+        params.append(role_filter.upper())
+    if period in ("1d", "7d", "30d", "90d"):
+        days = int(period[:-1])
+        clauses.append("created_at>=?")
+        params.append(_iso(_now() - timedelta(days=days)))
+    sql = "SELECT data FROM signal_strategy_records"
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
+    sql += " ORDER BY created_at DESC"
+    rows = _query(sql, tuple(params))
+
+    filtered = []
+    for row in rows:
+        if style not in ("", "all") and str(row.get("style") or "").lower() != style:
+            continue
+        row_tf = str(row.get("entry_timeframe") or row.get("timeframe") or "").lower()
+        if timeframe not in ("", "all") and row_tf != timeframe:
+            continue
+        if grade not in ("", "ALL") and str(row.get("grade") or row.get("quality") or "").upper() != grade:
+            continue
+        try:
+            score = float(row.get("score")) if row.get("score") is not None else None
+        except (TypeError, ValueError):
+            score = None
+        if min_score not in (None, "") and (score is None or score < float(min_score)):
+            continue
+        if max_score not in (None, "") and (score is None or score > float(max_score)):
+            continue
+        filtered.append(row)
+
+    def group(items):
+        resolved = [r for r in items if r.get("status") in ("TP1", "SL")]
+        wins = sum(r.get("status") == "TP1" for r in resolved)
+        losses = sum(r.get("status") == "SL" for r in resolved)
+        pnl = round(sum(float(r.get("pnl_usdt") or 0) for r in resolved), 8)
+        return {
+            "signals": len(items), "resolved": len(resolved),
+            "running": sum(r.get("status") == "RUNNING" for r in items),
+            "wins": wins, "losses": losses,
+            "win_rate": round(wins / len(resolved) * 100, 2) if resolved else 0,
+            "pnl_usdt": pnl,
+            "rejected": sum(r.get("status") == "REJECTED" for r in items),
+        }
+
+    primary = [r for r in filtered if r.get("role") == "PRIMARY"]
+    hedge = [r for r in filtered if r.get("role") == "HEDGE"]
+    rejected = [r for r in filtered if r.get("role") == "REJECTED"]
+    return {
+        "ok": True,
+        "basis": "1 USDT notional per accepted signal; gross price-move PnL, excludes fees/funding/slippage",
+        "filters": {"period": period, "style": style, "timeframe": timeframe,
+                    "coin": coin, "outcome": outcome, "role": role_filter,
+                    "min_score": min_score, "max_score": max_score, "grade": grade},
+        "primary": group(primary), "hedge": group(hedge),
+        "rejected": group(rejected), "combined": group(primary + hedge),
+        "total_events": len(filtered),
+    }
 
 def clear():
     _ensure()
