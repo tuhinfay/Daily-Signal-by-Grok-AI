@@ -1550,7 +1550,7 @@ def preview_manual_mover_signal(body: Dict[str, Any]):
     candidates.sort(key=lambda row: (int(row.get("score") or 0), str(row.get("created_at") or "")), reverse=True)
     payload = candidates[0]
     settings = _get_social_publishing_settings()
-    template_id = str(settings.get("post_template_id") or "classic")
+    template_id = str(body.get("template_id") or settings.get("post_template_id") or "classic")
     custom_rows = settings.get("custom_post_templates") if isinstance(settings.get("custom_post_templates"), list) else []
     custom = next((row for row in custom_rows if isinstance(row, dict) and row.get("id") == template_id), None)
     if custom:
@@ -7788,7 +7788,7 @@ async function testSocialCredentials(platform){
 async function loadManualMoverSignal(){
  const status=socialField('socialManualStatus');status.textContent='Finding latest qualified Top Movers signal…';
  try{
-  const r=await fetch('/api/social-publishing/manual-mover-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({universe:socialField('social_manual_mover_source').value})});
+  const r=await fetch('/api/social-publishing/manual-mover-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({universe:socialField('social_manual_mover_source').value,template_id:socialField('social_post_template_id').value})});
   const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'No matching mover signal');
   socialField('social_manual_text').value=d.text||'';
   status.textContent='Loaded '+d.symbol+' · '+d.mover_group+' · '+(Number(d.mover_change_pct)>=0?'+':'')+d.mover_change_pct+'% · Score '+d.score+'. Review and publish manually.';
