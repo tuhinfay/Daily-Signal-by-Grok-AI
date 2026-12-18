@@ -6636,6 +6636,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           </select>
           <label>Random pool · select which styles are allowed</label>
           <div id="social_template_checks" style="display:grid;grid-template-columns:1fr;gap:7px"></div>
+          <div class="actions"><button type="button" class="btn dim" onclick="previewSocialTemplate()">Preview with sample BTC signal</button></div>
+          <pre id="socialTemplatePreview" class="hint" style="white-space:pre-wrap;max-height:260px;overflow:auto">Choose a template and preview a sample post.</pre>
           <div class="row2">
             <div><label>Hashtag style</label><select id="social_hashtag_mode">
               <option value="template">Use each template's setting</option><option value="none">Coin ticker only</option>
@@ -7256,6 +7258,21 @@ async function saveSocialPublishingSettings(){
  try{const r=await fetch('/api/social-publishing/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();
   if(!r.ok||!d.ok)throw new Error(d.error||'Save failed');status.textContent='Publishing preferences saved';toast('Publishing preferences saved');
  }catch(e){status.textContent=e.message||'Save failed';}
+}
+async function previewSocialTemplate(){
+ const box=socialField('socialTemplatePreview');if(!box)return;
+ box.textContent='Generating sample preview…';
+ const signal={symbol:'BTCUSDT',side:'LONG',trade_style:'day',entry_timeframe:'15m',
+  entry:87500,stop_loss:86800,tp1:88900,tp2:90200,rr:2.0,rr2:3.4,
+  analysis_summary:'4H structure support with improving momentum',
+  analysis_details:'ADX 26 · RSI 58 · VWAP support'};
+ try{
+  const response=await fetch('/api/social-publishing/preview',{method:'POST',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({signal})});
+  const data=await response.json();
+  if(!response.ok||!data.ok)throw new Error(data.error||'Preview unavailable');
+  box.textContent='Template: '+String(data.template_id||'classic').replaceAll('_',' ')+'\n\n'+String(data.text||'');
+ }catch(error){box.textContent='Preview failed: '+(error.message||'unknown error');}
 }
 async function copyPublicSignal(s){
  try{
