@@ -947,10 +947,37 @@ def render_closed_trade_post(payload: Dict[str, Any], hashtag_mode: str = "templ
     return "\n".join(lines)
 
 
+def render_win_trade_post(payload: Dict[str, Any], hashtag_mode: str = "template") -> str:
+    """Render a dedicated TP1 milestone post, distinct from final closed-trade results."""
+    symbol = str(payload.get("symbol") or "MARKET").upper().replace("/", "").replace(":USDT", "")
+    base = symbol[:-4] if symbol.endswith("USDT") else symbol
+    base = "".join(ch for ch in base if ch.isalnum()) or "MARKET"
+    side = str(payload.get("side") or "").upper()
+    entry = payload.get("entry", "—")
+    target = payload.get("tp1", "—")
+    fully_closed = bool(payload.get("scalp_full_exit")) or str(payload.get("status") or "").upper() == "CLOSED"
+    lines = [
+        "🎯 $" + base + " · TP1 HIT",
+        f"{side} · Entry {entry} → TP1 {target}",
+        ("First target reached and the position was closed at TP1."
+         if fully_closed else
+         "First target reached. The remaining position continues under its existing risk-management plan."),
+        "Milestone update only; this is not a final closed-trade PnL report.",
+    ]
+    mode = hashtag_mode if hashtag_mode in ("none", "light", "standard", "extended") else "light"
+    tags = [f"#{base}"]
+    if mode in ("standard", "extended"):
+        tags.append("#CryptoTrading")
+    if mode == "extended" and side in ("LONG", "SHORT"):
+        tags.append(f"#{side.title()}")
+    lines.extend(tags[:3])
+    return "\n".join(lines)
+
+
 def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, str]:
     """Best-effort auto publishing with per-platform dedupe, daily cap and gap."""
     event_type = str(event_type or "").lower()
-    if event_type not in ("signal", "closed", "running"):
+    if event_type not in ("signal", "closed", "running", "win"):
         return {}
     try:
         settings = json.loads(db.get_meta("social_publishing_settings", "{}") or "{}")
@@ -1000,6 +1027,8 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
         if not cfg.get("enabled"):
             continue
         if event_type == "signal" and not cfg.get("signals_enabled"):
+            continue
+        if event_type == "win" and not cfg.get("win_enabled"):
             continue
         if event_type == "closed":
             if not cfg.get("results_enabled"):
@@ -1064,14 +1093,14 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
         except (TypeError, ValueError):
             daily_limit, min_gap_minutes = default_daily_limit, default_gap_minutes
         if int(daily.get("count") or 0) >= daily_limit:
-            if event_type == "closed":
+            if event_type in ("closed", "win"):
                 results[platform] = "DEFERRED: platform daily post limit"
             continue
         if daily.get("last"):
             try:
                 elapsed = (now - datetime.fromisoformat(daily["last"])).total_seconds() / 60
                 if elapsed < min_gap_minutes:
-                    if event_type == "closed":
+                    if event_type in ("closed", "win"):
                         results[platform] = "DEFERRED: platform minimum posting gap"
                     continue
             except Exception:
@@ -1112,6 +1141,10 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                     text = render_signal_post(payload, selected_template,
                         hashtag_mode=str(settings.get("hashtag_mode") or "template"),
                         follow_mode=str(settings.get("follow_mode") or "template"))
+            elif event_type == "win":
+                text = render_win_trade_post(
+                    payload, hashtag_mode=str(settings.get("hashtag_mode") or "template")
+                )
             elif event_type == "closed":
                 pnl = float(payload["realized_pnl"])
                 exit_price = payload.get("average_close_price") or payload.get("close_price") or "—"
@@ -1126,7 +1159,7 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                         f"{result_label} · {pnl:+.2f} USDT unrealized\n"
                         f"Entry: {payload.get('entry', '—')} · Mark: {payload.get('current_price', '—')}\n"
                         f"Open position update; this is not a realized result.")
-            image_bytes = render_binance_trade_card(payload) if event_type in ("running", "closed") else None
+            image_bytes = render_binance_trade_card(payload) if event_type in ("running", "closed", "win") else None
             result = publish_post(platform, text, image_bytes, f"{symbol}-{event_type}.png", "image/png")
             state[event_key] = now.isoformat()
             if event_type == "signal":
@@ -1353,7 +1386,7 @@ def _release_coin_repost_lock(payload: Dict[str, Any]) -> None:
 def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
     """Signals are transient; running/closed trade events survive restarts."""
     event_type = str(event_type or "").lower()
-    if event_type not in ("signal", "closed", "running"):
+    if event_type not in ("signal", "closed", "running", "win"):
         return
     # A close notification may arrive before exchange fees/PnL have synced.
     # The worker releases the coin lock only after _closed_trade_pnl_ready passes.
@@ -1362,7 +1395,7 @@ def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
         settings = json.loads(db.get_meta("social_publishing_settings", "{}") or "{}")
         platforms = settings.get("platforms") or {}
         setting_key = {"signal": "signals_enabled", "running": "running_enabled",
-                       "closed": "results_enabled"}[event_type]
+                       "closed": "results_enabled", "win": "win_enabled"}[event_type]
         if not any(bool((cfg or {}).get("enabled") and (cfg or {}).get(setting_key))
                    for cfg in platforms.values()):
             return
@@ -1389,6 +1422,9 @@ def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
         except Exception:
             delay_minutes = 2
         row["not_before"] = datetime.now(timezone.utc).timestamp() + delay_minutes * 60
+    elif event_type == "win":
+        # Give the original signal post a moment to leave the publishing queue first.
+        row["not_before"] = datetime.now(timezone.utc).timestamp() + 1.0
 
     identity = str(queued_payload.get("id") or "")
     with _LOCK:
