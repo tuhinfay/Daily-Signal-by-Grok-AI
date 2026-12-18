@@ -8,6 +8,23 @@ import api
 
 
 class AutoTradeDiagnosticsTests(unittest.TestCase):
+
+    def test_legacy_auto_trade_config_restores_unrestricted_mover_universe(self):
+        restored = api._restore_auto_trade_config('{"enabled": true}')
+        self.assertTrue(restored["enabled"])
+        self.assertEqual(restored["mover_universe"], "all")
+        explicit = api._restore_auto_trade_config('{"mover_universe": "both"}')
+        self.assertEqual(explicit["mover_universe"], "both")
+
+    def test_auto_trade_save_defaults_missing_or_invalid_mover_universe_to_all(self):
+        with patch.object(api, "_bot_config", {}), patch.object(api.db, "set_meta"):
+            result = api.set_auto_trade({})
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["config"]["mover_universe"], "all")
+            result = api.set_auto_trade({"mover_universe": "invalid"})
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["config"]["mover_universe"], "all")
+
     def test_normal_dict_result_is_preserved(self):
         payload = {"ok": True, "trade": {"id": "abc"}}
         parsed, status = api._auto_trade_result_payload(payload)
