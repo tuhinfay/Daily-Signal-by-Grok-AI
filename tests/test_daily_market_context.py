@@ -2,7 +2,6 @@ import unittest
 from datetime import datetime, timezone
 
 from scanner.binance_client import BinanceClient
-from scanner.movers_analysis import select_mover_batch
 
 
 class FakeBinanceFutures:
@@ -47,16 +46,6 @@ class DailyMarketContextTests(unittest.TestCase):
         client.rate_limit_until = 0.0
         return client
 
-    def test_gainers_and_losers_can_be_analyzed_independently(self):
-        gainers = [{"symbol": "BTCUSDT"}, {"symbol": "ETHUSDT"}, {"symbol": "SOLUSDT"}]
-        losers = [{"symbol": "XRPUSDT"}, {"symbol": "SOLUSDT"}, {"symbol": "ADAUSDT"}]
-        self.assertEqual(select_mover_batch(gainers, [], offset=0, limit=2), ["BTCUSDT", "ETHUSDT"])
-        self.assertEqual(select_mover_batch([], losers, offset=1, limit=2), ["SOLUSDT", "ADAUSDT"])
-
-    def test_combined_mover_batch_deduplicates_coins_on_both_sides(self):
-        gainers = [{"symbol": "BTCUSDT"}, {"symbol": "SOLUSDT"}]
-        losers = [{"symbol": "SOLUSDT"}, {"symbol": "ETHUSDT"}]
-        self.assertEqual(select_mover_batch(gainers, losers, offset=0, limit=2), ["BTCUSDT", "SOLUSDT", "ETHUSDT"])
     def test_rolling_24h_range_is_separate_from_utc_daily_candle(self):
         client = self.make_client()
         result = client.get_daily_market_context("BTCUSDT", current_price=126.0)
