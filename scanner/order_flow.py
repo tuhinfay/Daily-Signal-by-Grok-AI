@@ -7,7 +7,7 @@ Funding data uses official Binance USD-M public endpoints and is cached.
 """
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict, deque
 import threading
 import time
 import json
@@ -22,6 +22,8 @@ _last_agg_id: dict[str, int] = {}
 _coverage_start: dict[str, int] = {}
 _funding_cache: dict[str, dict] = {}
 _funding_refresh_at: dict[str, float] = {}
+_symbol_state_lru: OrderedDict[str, None] = OrderedDict()
+_MAX_STATE_SYMBOLS = 80
 _WINDOWS = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000,
             "4h": 14_400_000, "24h": 86_400_000}
 _FUNDING_TTL = 60.0
@@ -39,6 +41,33 @@ _cvd_seeded: set[str] = set()
 _cvd_seed_attempt_at: dict[str, float] = {}
 _cvd_seed_inflight: set[str] = set()
 _funding_inflight: set[str] = set()
+
+
+def _prune_symbol_state_locked() -> None:
+    """Bound per-symbol CVD/funding state; callers must hold _lock."""
+    while len(_symbol_state_lru) > _MAX_STATE_SYMBOLS:
+        victim = next((key for key in _symbol_state_lru
+                       if key not in _cvd_seed_inflight and key not in _funding_inflight), None)
+        if victim is None:
+            break
+        _symbol_state_lru.pop(victim, None)
+        _events.pop(victim, None)
+        _last_agg_id.pop(victim, None)
+        _coverage_start.pop(victim, None)
+        _funding_cache.pop(victim, None)
+        _funding_refresh_at.pop(victim, None)
+        _cvd_seeded.discard(victim)
+        _cvd_seed_attempt_at.pop(victim, None)
+
+
+def _touch_symbol_state_locked(symbol: str) -> None:
+    """Mark a symbol recently used and evict inactive state beyond the hard cap."""
+    key = _clean(symbol)
+    if not key:
+        return
+    _symbol_state_lru.pop(key, None)
+    _symbol_state_lru[key] = None
+    _prune_symbol_state_locked()
 
 
 def _clean(symbol: str) -> str:
@@ -60,6 +89,7 @@ def _record_agg_trade(payload: dict) -> bool:
         if not symbol or stamp <= 0 or notional <= 0:
             return False
         with _lock:
+            _touch_symbol_state_locked(symbol)
             if trade_id <= _last_agg_id.get(symbol, -1):
                 return False
             _last_agg_id[symbol] = trade_id
@@ -100,6 +130,7 @@ def _merge_cvd_kline_history(symbol: str, klines: list, now_ms: int | None = Non
     if not rows:
         return 0
     with _lock:
+        _touch_symbol_state_locked(key)
         live = [row for row in _events.get(key, ()) if row[0] > (last_closed or 0)]
         merged = rows + live
         merged.sort(key=lambda row: row[0])
@@ -231,6 +262,7 @@ def _refresh_funding(symbol: str) -> None:
         with httpx.Client(timeout=5.0, headers={"User-Agent": "DailySignal/1.0"}) as client:
             value = _fetch_binance_funding(key, client)
         with _lock:
+            _touch_symbol_state_locked(key)
             _funding_cache[key] = value
             _funding_refresh_at[key] = time.monotonic()
     except Exception as exc:
