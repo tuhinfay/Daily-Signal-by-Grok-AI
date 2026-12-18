@@ -1029,6 +1029,19 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
             coin_limit = max(1, min(100, int(settings.get("coin_daily_limit", 1) or 1)))
             if int(coin_rows.get(coin_key) or 0) >= coin_limit:
                 continue
+            if settings.get("coin_repost_mode", "until_resolved") == "until_resolved":
+                locks = state.get("_coin_open") if isinstance(state.get("_coin_open"), dict) else {}
+                lock_key = f"{platform}:{signal_symbol}"
+                locked_at = locks.get(lock_key)
+                if locked_at:
+                    try:
+                        age = (now - datetime.fromisoformat(str(locked_at))).total_seconds()
+                    except Exception:
+                        age = 0
+                    if age < 86400:
+                        continue
+                    locks.pop(lock_key, None)
+                    state["_coin_open"] = locks
         rows = state.get("_daily") if isinstance(state.get("_daily"), dict) else {}
         daily = rows.get(platform) if isinstance(rows.get(platform), dict) else {}
         if daily.get("date") != today:
@@ -1111,6 +1124,10 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                 coin_key = f"{platform}:{today}:{signal_symbol}"
                 coin_rows[coin_key] = int(coin_rows.get(coin_key) or 0) + 1
                 state["_coin_daily"] = coin_rows
+                if settings.get("coin_repost_mode", "until_resolved") == "until_resolved":
+                    locks = state.get("_coin_open") if isinstance(state.get("_coin_open"), dict) else {}
+                    locks[f"{platform}:{signal_symbol}"] = now.isoformat()
+                    state["_coin_open"] = locks
             daily.update({"date": today, "count": int(daily.get("count") or 0) + 1, "last": now.isoformat()})
             rows[platform] = daily
             state["_daily"] = rows
@@ -1220,11 +1237,36 @@ def start_worker() -> None:
         _WORKER_STARTED = True
 
 
+def _coin_base_symbol(payload: Dict[str, Any]) -> str:
+    raw = str(payload.get("symbol") or "").upper().replace("/", "").replace(":USDT", "")
+    if raw.endswith("USDT"): raw = raw[:-4]
+    return "".join(ch for ch in raw if ch.isalnum())
+
+
+def _release_coin_repost_lock(payload: Dict[str, Any]) -> None:
+    """A closed trade resolves the social repost lock for that coin."""
+    coin = _coin_base_symbol(payload)
+    if not coin: return
+    try:
+        state = json.loads(db.get_meta("social_publishing_state_v1", "{}") or "{}")
+        locks = state.get("_coin_open") if isinstance(state.get("_coin_open"), dict) else {}
+        changed = False
+        for key in list(locks):
+            if key.endswith(":" + coin):
+                locks.pop(key, None); changed = True
+        if changed:
+            state["_coin_open"] = locks
+            db.set_meta("social_publishing_state_v1", json.dumps(state, separators=(",", ":")))
+    except Exception:
+        return
+
 def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
     """Signals are transient; running/closed trade events survive restarts."""
     event_type = str(event_type or "").lower()
     if event_type not in ("signal", "closed", "running"):
         return
+    if event_type == "closed":
+        _release_coin_repost_lock(payload or {})
     # Avoid waking/starting the worker for events that no enabled platform can post.
     try:
         settings = json.loads(db.get_meta("social_publishing_settings", "{}") or "{}")
