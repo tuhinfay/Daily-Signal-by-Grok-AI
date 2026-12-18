@@ -37,7 +37,7 @@ class TestSignalAnalytics(unittest.TestCase):
         self.assertEqual(result["wins"], 1)
         self.assertEqual(result["losses"], 0)
 
-    def test_tp1_then_sl_expired_and_top_entry_hours(self):
+    def test_tp1_then_sl_and_expired_counts(self):
         self.state["records"] = [
             {
                 "id": "tp1-then-sl", "symbol": "BTCUSDT", "side": "LONG", "style": "day",
