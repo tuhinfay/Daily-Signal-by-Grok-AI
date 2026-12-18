@@ -59,8 +59,8 @@ class OrderFlowTests(unittest.TestCase):
             def __init__(self):
                 self.calls = []
 
-            def submit(self, fn, symbol):
-                self.calls.append((fn, symbol))
+            def submit(self, fn, *args):
+                self.calls.append((fn, *args))
 
         original = order_flow._funding_executor
         fake = FakeExecutor()
@@ -70,6 +70,7 @@ class OrderFlowTests(unittest.TestCase):
             self.assertFalse(order_flow._queue_funding_refresh("SOLUSDT"))
             self.assertEqual(len(fake.calls), 1)
             self.assertEqual(fake.calls[0][1], "SOLUSDT")
+            self.assertFalse(fake.calls[0][2])
             with order_flow._lock:
                 order_flow._funding_inflight.discard("SOLUSDT")
             self.assertTrue(order_flow._queue_funding_refresh("SOLUSDT"))
@@ -84,8 +85,8 @@ class OrderFlowTests(unittest.TestCase):
             def __init__(self):
                 self.calls = []
 
-            def submit(self, fn, symbol):
-                self.calls.append((fn, symbol))
+            def submit(self, fn, *args):
+                self.calls.append((fn, *args))
 
         original = order_flow._history_executor
         fake = FakeExecutor()
@@ -124,6 +125,50 @@ class OrderFlowTests(unittest.TestCase):
         self.assertEqual(order_flow._next_reconnect_delay(6), 12)
         self.assertEqual(order_flow._next_reconnect_delay(30), 60)
         self.assertEqual(order_flow._next_reconnect_delay(60), 60)
+
+
+    def test_cvd_reconnect_forced_seed_bypasses_success_and_retry_cooldown(self):
+        class FakeExecutor:
+            def __init__(self):
+                self.calls = []
+
+            def submit(self, fn, *args):
+                self.calls.append((fn, *args))
+
+        original = order_flow._history_executor
+        fake = FakeExecutor()
+        order_flow._history_executor = fake
+        try:
+            with order_flow._lock:
+                order_flow._cvd_seeded.add("SOLUSDT")
+                order_flow._cvd_seed_attempt_at["SOLUSDT"] = time.monotonic()
+            self.assertFalse(order_flow._queue_cvd_seed("SOLUSDT"))
+            self.assertTrue(order_flow._queue_cvd_seed("SOLUSDT", force=True))
+            self.assertEqual(len(fake.calls), 1)
+            self.assertEqual(fake.calls[0][1:], ("SOLUSDT", True))
+            self.assertFalse(order_flow._queue_cvd_seed("SOLUSDT", force=True))
+        finally:
+            with order_flow._lock:
+                order_flow._cvd_seed_inflight.clear()
+                order_flow._cvd_seeded.clear()
+                order_flow._cvd_seed_attempt_at.clear()
+            order_flow._history_executor = original
+
+    def test_reseed_merges_closed_bars_and_preserves_newer_live_ticks(self):
+        now = int(time.time() * 1000)
+        open_ms = now - 120_000
+        close_ms = now - 60_000
+        candle = [open_ms, "1", "1", "1", "1", "0", close_ms,
+                  "1000", 10, "0", "600", "0"]
+        self.assertTrue(order_flow._record_agg_trade({
+            "s": "SOLUSDT", "T": now - 10_000, "a": 99,
+            "p": "2", "q": "3", "m": False,
+        }))
+        order_flow._merge_cvd_kline_history("SOLUSDT", [candle], now)
+        with order_flow._lock:
+            rows = list(order_flow._events["SOLUSDT"])
+        self.assertIn((close_ms, 200.0), rows)
+        self.assertIn((now - 10_000, 6.0), rows)
 
     def test_funding_signs_are_normalized(self):
         self.assertEqual(order_flow._sign(0.0001), "+")
