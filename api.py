@@ -1420,6 +1420,8 @@ def _get_social_publishing_settings():
             if re.fullmatch(r"custom_[a-z0-9_]{1,32}", template_id) and template_body.strip():
                 clean_custom.append({"id": template_id, "name": name, "body": template_body})
         defaults["custom_post_templates"] = clean_custom
+        if saved.get("post_template_id") in {row["id"] for row in clean_custom}:
+            defaults["post_template_id"] = saved.get("post_template_id")
         defaults["enabled_post_templates"] = list(dict.fromkeys(defaults["enabled_post_templates"] + [row["id"] for row in clean_custom if row["id"] in selected_templates]))
         defaults["hashtag_mode"] = saved.get("hashtag_mode") if saved.get("hashtag_mode") in ("template", "none", "light", "standard", "extended") else "template"
         defaults["follow_mode"] = saved.get("follow_mode") if saved.get("follow_mode") in ("template", "always", "never") else "template"
@@ -1525,6 +1527,7 @@ def save_social_publishing_settings(body: Dict[str, Any]):
         return JSONResponse({"ok": False, "error": "Custom template IDs must be unique."}, status_code=400)
     clean["custom_post_templates"] = clean_custom
     allowed_templates = allowed_templates | {row["id"] for row in clean_custom}
+    clean["post_template_id"] = body.get("post_template_id") if body.get("post_template_id") in allowed_templates else "classic"
     clean["enabled_post_templates"] = [item for item in selected_templates if item in allowed_templates] or ["classic"]
     clean["hashtag_mode"] = body.get("hashtag_mode") if body.get("hashtag_mode") in ("template", "none", "light", "standard", "extended") else "template"
     clean["signal_time_ranges"] = []
