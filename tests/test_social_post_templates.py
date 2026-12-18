@@ -193,6 +193,34 @@ class TestSocialPostTemplates(unittest.TestCase):
         self.assertTrue(social_publishing.mover_signal_post_allowed(
             settings, {**self.signal, "mover_group": "LOSER"}, at_night))
 
+    def test_auto_signal_publishing_applies_mover_universe_gate(self):
+        import json
+        from unittest.mock import patch
+        settings = {
+            "mover_posting_enabled": True, "mover_posting_universe": "gainers",
+            "mover_posting_mode": "always",
+            "platforms": {"binance_square": {"enabled": True, "signals_enabled": True,
+                "daily_limit": 20, "min_gap_minutes": 0}},
+        }
+        state = {}
+        posts = []
+        def get_meta(key, default="{}"):
+            return json.dumps(settings if key == "social_publishing_settings" else state)
+        def set_meta(key, value):
+            state.clear()
+            state.update(json.loads(value))
+        with patch.object(social_publishing.db, "get_meta", side_effect=get_meta), \
+             patch.object(social_publishing.db, "set_meta", side_effect=set_meta), \
+             patch.object(social_publishing, "publish_post",
+                          side_effect=lambda platform, text, *a, **k: posts.append(text) or {"ok": True}):
+            rejected = social_publishing.publish_auto_event(
+                "signal", {**self.signal, "id": "loser-1", "mover_group": "LOSER"})
+            accepted = social_publishing.publish_auto_event(
+                "signal", {**self.signal, "id": "gainer-1", "mover_group": "GAINER"})
+        self.assertEqual(rejected, {})
+        self.assertEqual(accepted.get("binance_square"), "POSTED")
+        self.assertEqual(len(posts), 1)
+
     def test_coin_hashtag_is_kept_even_in_coin_only_mode(self):
         text = social_publishing.render_signal_post(self.signal, "minimal_clean", hashtag_mode="none")
         self.assertTrue(text.endswith("#BTC"))
