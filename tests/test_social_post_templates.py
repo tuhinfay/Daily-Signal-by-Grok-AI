@@ -51,6 +51,21 @@ class TestSocialPostTemplates(unittest.TestCase):
         self.assertIn("TP1  101000 (+1.00%)", text)
         self.assertIn("TP2  102100 (+2.10%)", text)
 
+    def test_custom_template_renders_only_supported_placeholders(self):
+        template = {
+            "id": "custom_primary", "name": "My format",
+            "body": "{{symbol}} {{direction}}\\nEntry {{entry}} · SL {{sl}}\\nTP {{tp1}} / {{tp2}}\\n{{unknown}}",
+        }
+        text = social_publishing.render_custom_signal_post(self.signal, template)
+        self.assertIn("BTCUSDT", text)
+        self.assertIn("LONG", text)
+        self.assertIn("Entry 100000", text)
+        self.assertIn("#BTC", text)
+        self.assertNotIn("{{unknown}}", text)
+
+    def test_custom_template_rejects_empty_body(self):
+        with self.assertRaises(ValueError):
+            social_publishing.render_custom_signal_post(self.signal, {"body": " "})
     def test_every_signal_template_renders(self):
         for template_id in social_publishing._SIGNAL_ONLY_TEMPLATE_IDS:
             with self.subTest(template=template_id):
