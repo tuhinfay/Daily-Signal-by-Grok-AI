@@ -331,6 +331,7 @@ def _sync_exchange_take_profits(trade, only_slots=None):
     failures = {}
     wanted_slots = set(only_slots or ("tp1", "tp2"))
     active_rows = [(exchange_id, row) for exchange_id, row in executions.items() if row.get("status") == "OPEN"]
+    tp1_was_filled = bool(trade.get("tp1_filled"))
     # Read native order state first. This prevents the VPS from duplicating a
     # partial close that the exchange already executed while the app was offline.
     for exchange_id, row in active_rows:
@@ -355,6 +356,11 @@ def _sync_exchange_take_profits(trade, only_slots=None):
             if all(row.get(slot + "_order_filled") for _, row in active_rows):
                 trade[slot + "_filled"] = True
                 trade.setdefault(slot + "_filled_at", datetime.now(timezone.utc).isoformat())
+    if trade.get("tp1_filled") and not tp1_was_filled:
+        try:
+            social_publishing.enqueue_auto_event("win", trade)
+        except Exception as social_exc:
+            print("[social-publishing] TP1 win event skipped:", str(social_exc)[:180])
     for exchange_id, row in active_rows:
         actual_qty = float(row.get("actual_position_amount") or 0)
         if actual_qty <= 0:
@@ -1352,7 +1358,7 @@ def update_exchange_settings(body: Dict[str, Any]):
 
 
 def _social_publishing_defaults():
-    return {"platforms": {name: {"enabled": False, "signals_enabled": False, "results_enabled": False, "daily_summary_enabled": False,
+    return {"platforms": {name: {"enabled": False, "signals_enabled": False, "results_enabled": False, "win_enabled": False, "daily_summary_enabled": False,
         "result_filter": "all", "min_profit_usdt": 0.0, "max_loss_usdt": 0.0,
         "running_enabled": False, "running_filter": "all", "running_min_profit_usdt": 0.0,
         "running_max_loss_usdt": 0.0, "running_post_mode": "once",
@@ -4341,6 +4347,11 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
             t["margin"] = round(float(t.get("margin") or 0) * (remaining_qty / qty), 2)
             t["notional"] = round(entry * remaining_qty, 2)
             t["tp1_filled"] = True
+            t["tp1_filled_at"] = datetime.now(timezone.utc).isoformat()
+            try:
+                social_publishing.enqueue_auto_event("win", t)
+            except Exception as social_exc:
+                print("[social-publishing] TP1 win event skipped:", str(social_exc)[:180])
             if t.get("scalp_full_exit"):
                 if t.get("exchange_executions"):
                     close_rows = [x for x in (t.get("exchange_executions") or {}).values() if x.get("status") == "CLOSED"]
@@ -6975,7 +6986,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <label>Image attachment (optional · JPG / PNG / WEBP / GIF · max 8 MB)</label><input type="file" id="social_manual_attachment" accept="image/jpeg,image/png,image/webp,image/gif">
           <div class="actions"><button class="btn good" onclick="publishManualSocialPost()">Publish Now</button><span id="socialManualStatus" class="hint">Text-only or image + caption. This action publishes a real post.</span></div></div>
         <div class="social-platform"><div class="social-platform-head"><b>Telegram</b><label><input type="checkbox" id="social_telegram_enabled"> Enable</label></div>
-        <div class="row2"><label><input type="checkbox" id="social_telegram_signals"> Auto-post signals</label><label><input type="checkbox" id="social_telegram_results"> Auto-post closed trades</label> <label><input type="checkbox" id="social_telegram_daily_summary"> Daily summary · 23:55 BD</label></div>
+        <div class="row2"><label><input type="checkbox" id="social_telegram_signals"> Auto-post signals</label><label><input type="checkbox" id="social_telegram_results"> Auto-post closed trades</label><label><input type="checkbox" id="social_telegram_win"> Auto-post TP1 Win Post</label> <label><input type="checkbox" id="social_telegram_daily_summary"> Daily summary · 23:55 BD</label></div>
         <label>Closed trade filter</label><select id="social_telegram_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
         <div class="social-running"><b>Running Trade Auto-post</b>
         <label><input type="checkbox" id="social_telegram_running_enabled"> Auto-post while trade is running</label>
@@ -6985,7 +6996,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <span class="hint">Running posts must be labeled LIVE PnL, never shown as closed profit. Thresholds use current unrealized PnL.</span></div>
         <div class="row2"><div><label>Minimum profit (USDT)</label><input type="number" id="social_telegram_min_profit" min="0" step="any" value="0"></div><div><label>Maximum loss (USDT)</label><input type="number" id="social_telegram_max_loss" min="0" step="any" value="0"></div></div>
         <div class="row2"><div><label>Daily post limit</label><input type="number" id="social_telegram_daily_limit" min="1" max="500" value="20"></div><div><label>Minimum gap (minutes)</label><input type="number" id="social_telegram_gap" min="0" max="1440" value="5"></div></div></div><div class="social-platform"><div class="social-platform-head"><b>Facebook Page</b><label><input type="checkbox" id="social_facebook_enabled"> Enable</label></div>
-        <div class="row2"><label><input type="checkbox" id="social_facebook_signals"> Auto-post signals</label><label><input type="checkbox" id="social_facebook_results"> Auto-post closed trades</label> <label><input type="checkbox" id="social_facebook_daily_summary"> Daily summary · 23:55 BD</label></div>
+        <div class="row2"><label><input type="checkbox" id="social_facebook_signals"> Auto-post signals</label><label><input type="checkbox" id="social_facebook_results"> Auto-post closed trades</label><label><input type="checkbox" id="social_facebook_win"> Auto-post TP1 Win Post</label> <label><input type="checkbox" id="social_facebook_daily_summary"> Daily summary · 23:55 BD</label></div>
         <label>Closed trade filter</label><select id="social_facebook_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
         <div class="social-running"><b>Running Trade Auto-post</b>
         <label><input type="checkbox" id="social_facebook_running_enabled"> Auto-post while trade is running</label>
@@ -6995,7 +7006,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <span class="hint">Running posts must be labeled LIVE PnL, never shown as closed profit. Thresholds use current unrealized PnL.</span></div>
         <div class="row2"><div><label>Minimum profit (USDT)</label><input type="number" id="social_facebook_min_profit" min="0" step="any" value="0"></div><div><label>Maximum loss (USDT)</label><input type="number" id="social_facebook_max_loss" min="0" step="any" value="0"></div></div>
         <div class="row2"><div><label>Daily post limit</label><input type="number" id="social_facebook_daily_limit" min="1" max="500" value="20"></div><div><label>Minimum gap (minutes)</label><input type="number" id="social_facebook_gap" min="0" max="1440" value="5"></div></div></div><div class="social-platform"><div class="social-platform-head"><b>Binance Square</b><label><input type="checkbox" id="social_binance_square_enabled"> Enable</label></div>
-        <div class="row2"><label><input type="checkbox" id="social_binance_square_signals"> Auto-post signals</label><label><input type="checkbox" id="social_binance_square_results"> Auto-post closed trades</label> <label><input type="checkbox" id="social_binance_square_daily_summary"> Daily summary · 23:55 BD</label></div>
+        <div class="row2"><label><input type="checkbox" id="social_binance_square_signals"> Auto-post signals</label><label><input type="checkbox" id="social_binance_square_results"> Auto-post closed trades</label><label><input type="checkbox" id="social_binance_square_win"> Auto-post TP1 Win Post</label> <label><input type="checkbox" id="social_binance_square_daily_summary"> Daily summary · 23:55 BD</label></div>
         <label>Closed trade filter</label><select id="social_binance_square_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
         <div class="social-running"><b>Running Trade Auto-post</b>
         <label><input type="checkbox" id="social_binance_square_running_enabled"> Auto-post while trade is running</label>
@@ -7479,7 +7490,7 @@ function socialField(id){return document.getElementById(id);}
 async function loadSocialPublishingSettings(){
  try{const r=await fetch('/api/social-publishing/settings',{cache:'no-store'}),d=await r.json();if(!r.ok||!d.ok)return;
   const c=d.settings||{};for(const [name,p] of Object.entries(c.platforms||{})){
-   for(const [key,value] of Object.entries({enabled:p.enabled,signals:p.signals_enabled,results:p.results_enabled,daily_summary:p.daily_summary_enabled,filter:p.result_filter,min_profit:p.min_profit_usdt,max_loss:p.max_loss_usdt,running_enabled:p.running_enabled,running_filter:p.running_filter,running_min_profit:p.running_min_profit_usdt,running_max_loss:p.running_max_loss_usdt,running_post_mode:p.running_post_mode,daily_limit:p.daily_limit,gap:p.min_gap_minutes})){
+   for(const [key,value] of Object.entries({enabled:p.enabled,signals:p.signals_enabled,results:p.results_enabled,win:p.win_enabled,daily_summary:p.daily_summary_enabled,filter:p.result_filter,min_profit:p.min_profit_usdt,max_loss:p.max_loss_usdt,running_enabled:p.running_enabled,running_filter:p.running_filter,running_min_profit:p.running_min_profit_usdt,running_max_loss:p.running_max_loss_usdt,running_post_mode:p.running_post_mode,daily_limit:p.daily_limit,gap:p.min_gap_minutes})){
     const el=socialField('social_'+name+'_'+key);if(el)el.type==='checkbox'?el.checked=!!value:el.value=value??'';
    }}
   socialField('social_referral_code').value=c.referral_code||'';socialField('social_result_delay').value=c.result_delay_minutes??2;
@@ -7556,7 +7567,7 @@ async function saveSocialPublishingSettings(){
  const status=socialField('socialPublishingStatus');status.textContent='Saving…';
  const platforms={};for(const name of ['telegram','facebook','binance_square']){
   const get=k=>socialField('social_'+name+'_'+k);
-  platforms[name]={enabled:get('enabled').checked,signals_enabled:get('signals').checked,results_enabled:get('results').checked,daily_summary_enabled:get('daily_summary').checked,result_filter:get('filter').value,
+  platforms[name]={enabled:get('enabled').checked,signals_enabled:get('signals').checked,results_enabled:get('results').checked,win_enabled:get('win').checked,daily_summary_enabled:get('daily_summary').checked,result_filter:get('filter').value,
    min_profit_usdt:Number(get('min_profit').value||0),max_loss_usdt:Number(get('max_loss').value||0),running_enabled:get('running_enabled').checked,
    running_filter:get('running_filter').value,running_min_profit_usdt:Number(get('running_min_profit').value||0),running_max_loss_usdt:Number(get('running_max_loss').value||0),
    running_post_mode:get('running_post_mode').value,daily_limit:Number(get('daily_limit').value||20),min_gap_minutes:Number(get('gap').value||5)};
