@@ -2327,7 +2327,7 @@ def trade_indicator_bybit_websocket_loop():
 
 
 _bot_config = {
-    "enabled": False, "symbols": "", "min_score": 75, "min_quality": "A",
+    "enabled": False, "symbols": "", "mover_universe": "both", "min_score": 75, "min_quality": "A",
     "amount_usd": 50.0, "max_open": 2, "trailing_pct": 0.0,
     "exit_on_opposite": True, "hedge_opposite_enabled": False, "trade_style": "day",
     "cooldown_minutes": 60, "max_symbol_trades_day": 2, "max_daily_loss_pct": 2.0,
@@ -2961,6 +2961,30 @@ def _store_auto_trade_runtime(runtime):
         print(f"[auto-bot] could not persist runtime status: {exc}")
 
 
+def _auto_trade_mover_universe_allows(symbol, cfg=None, cache=None, now=None):
+    """Fail closed for Movers-only modes unless a fresh Binance Futures list is available."""
+    cfg = cfg if isinstance(cfg, dict) else _bot_config
+    cache = cache if isinstance(cache, dict) else _cache
+    mode = str(cfg.get("mover_universe") or "both").strip().lower()
+    if mode == "all":
+        return True, None
+    if mode not in ("both", "gainers", "losers"):
+        mode = "both"
+    updated_at = float(cache.get("movers_updated_at") or 0)
+    current = time_mod.time() if now is None else float(now)
+    if updated_at <= 0 or current - updated_at > 300 or current < updated_at:
+        return False, "Fresh Binance Futures Top Gainers/Losers list is unavailable"
+    wanted = str(symbol or "").strip().upper().replace("/", "")
+    if not wanted:
+        return False, "Missing symbol"
+    gainers = {str(row.get("symbol") or "").strip().upper().replace("/", "")
+               for row in (cache.get("gainers") or []) if isinstance(row, dict)}
+    losers = {str(row.get("symbol") or "").strip().upper().replace("/", "")
+              for row in (cache.get("losers") or []) if isinstance(row, dict)}
+    allowed = (gainers | losers) if mode == "both" else gainers if mode == "gainers" else losers
+    return (True, None) if wanted in allowed else (False, "Coin is not in the selected current Top Movers list")
+
+
 def _run_paper_auto_bot(signals):
     cfg = _bot_config
     if not cfg.get("enabled"): return
@@ -2969,6 +2993,8 @@ def _run_paper_auto_bot(signals):
         **engine_info,
         "status": "SCANNING",
         "signal_count": len(signals or []),
+        "mover_universe": str(cfg.get("mover_universe") or "both").lower(),
+        "mover_filter_skips": 0,
         "qualified_candidates": 0,
         "attempted": 0,
         "opened": 0,
@@ -3157,6 +3183,12 @@ def _run_paper_auto_bot(signals):
             if len(opened) >= max_open: break
             sym, side = str(sig.get("symbol") or "").upper(), str(sig.get("side") or "").upper()
             if not sym or (symbols and sym not in symbols): continue
+            mover_allowed, mover_reason = _auto_trade_mover_universe_allows(sym, cfg=cfg)
+            if not mover_allowed:
+                runtime["mover_filter_skips"] += 1
+                if mover_reason and "unavailable" in mover_reason.lower():
+                    runtime["last_error"] = mover_reason
+                continue
             direction = str(cfg.get("direction") or "both").lower()
             if direction == "long" and side != "LONG": continue
             if direction == "short" and side != "SHORT": continue
@@ -4777,6 +4809,7 @@ def startup():
             # Backward-compatible defaults: preserve saved user choices, add only new keys.
             _bot_config.setdefault("entry_mode", "offset_limit" if float(_bot_config.get("advanced_limit_offset_pct") or 0) > 0 else "market")
             _bot_config.setdefault("entry_offset_pct", float(_bot_config.get("advanced_limit_offset_pct") or 0.2))
+            _bot_config.setdefault("mover_universe", "both")
         except Exception: pass
         try:
             saved_runtime = json.loads(db.get_meta("auto_trade_runtime", "{}") or "{}")
@@ -5055,6 +5088,7 @@ def set_auto_trade(body: Dict[str, Any]):
         _bot_config.update({
             "enabled": bool(body.get("enabled", False)),
             "symbols": str(body.get("symbols") or "").upper().replace(" ", "")[:500],
+            "mover_universe": str(body.get("mover_universe") or "both").strip().lower(),
             "min_score": max(60, min(int(body.get("min_score", 75)), 100)),
             "min_quality": str(body.get("min_quality") or "A").upper(),
             "trade_style": str(body.get("trade_style") or "day").lower(),
@@ -5114,6 +5148,8 @@ def set_auto_trade(body: Dict[str, Any]):
             elif not active:
                 return JSONResponse({"ok": False, "error": schedule_message}, status_code=400)
 
+        if _bot_config["mover_universe"] not in ("both", "gainers", "losers", "all"):
+            _bot_config["mover_universe"] = "both"
         if _bot_config["trade_style"] not in ("scalp", "day", "swing"): _bot_config["trade_style"] = "day"
         if _bot_config["entry_mode"] not in ("market", "signal_limit", "offset_limit"):
             _bot_config["entry_mode"] = "market"
@@ -6759,7 +6795,9 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="bot-section">
         <div class="bot-section-title"><span>02</span> Signal Filters</div>
         <div class="row2"><div><label>Minimum signal score</label><input id="botScore" type="number" min="60" max="100" value="75"></div><div><label>Minimum TP1 R:R</label><input id="botMinRR" type="number" min="1" max="10" step="0.1" value="1.5"></div></div>
-        <label>Coin watchlist <small class="bot-help">Blank means all coins that pass the filters</small></label><input id="botSymbols" placeholder="BTCUSDT, ETHUSDT, SOLUSDT">
+        <div class="row2"><div><label>Coin universe</label><select id="botMoverUniverse"><option value="both" selected>Top Gainers + Top Losers</option><option value="gainers">Top Gainers only</option><option value="losers">Top Losers only</option><option value="all">All eligible coins</option></select></div><div></div></div>
+        <small class="bot-help">Movers-only modes use the latest Binance USDⓈ-M Futures rolling 24h Top Gainers/Losers list. If the list is stale or unavailable, new entries are paused; open trades keep running.</small>
+        <label>Coin watchlist <small class="bot-help">Blank means all coins that pass the filters and selected universe</small></label><input id="botSymbols" placeholder="BTCUSDT, ETHUSDT, SOLUSDT">
       </div>
       <div class="bot-section">
         <div class="bot-section-title"><span>03</span> Entry & Execution</div>
@@ -7163,7 +7201,7 @@ function updateBotExecutionInfo(d){
  el.textContent=msg;
 }
 async function refreshAutoTradeExecutionInfo(){try{const r=await fetch('/api/auto-trade',{cache:'no-store'});if(r.ok)updateBotExecutionInfo(await r.json());}catch(e){}}
-async function loadBotSettings(){try{const d=await(await fetch('/api/auto-trade')).json(),c=d.config||{};updateBotExecutionInfo(d);botEnabled.value=String(!!c.enabled);botScore.value=c.min_score??75;botQuality.value=c.min_quality||'A';botStyle.value=['scalp','day','swing'].includes(c.trade_style)?c.trade_style:'day';document.querySelectorAll('input[name="botStyleChoice"]').forEach(x=>x.checked=x.value===botStyle.value);botDirection.value=c.direction||'both';botAmount.value=c.amount_usd??50;botMaxOpen.value=c.max_open??2;botTrail.value=c.trailing_pct??0;document.getElementById('botScheduleEnabled').value=String(!!c.schedule_enabled);document.getElementById('botScheduleStart').value=(c.schedule_start||'').slice(0,16);document.getElementById('botScheduleEnd').value=(c.schedule_end||'').slice(0,16);botMinRR.value=c.min_rr??1.5;botCooldown.value=c.cooldown_minutes??60;botMaxSymbolDay.value=c.max_symbol_trades_day??2;botDailyLoss.value=c.max_daily_loss_pct??2;botSymbols.value=c.symbols||'';botDcaEnabled.value=String(!!c.dca_enabled);botDcaGap.value=c.dca_gap_pct??1.5;botDcaMax.value=c.dca_max_orders??2;botDcaMultiplier.value=c.dca_multiplier??1;botDcaMode.value=c.dca_mode||"traditional";botDcaZoneTF.value=c.dca_zone_timeframe||"1h+4h";botDcaATR.value=c.dca_atr_multiplier??1;botDcaConfirm.value=c.dca_confirmation_score??2;botDcaCooldown.value=c.dca_cooldown_seconds??300;botDcaFallback.checked=c.dca_fixed_fallback!==false;botDcaReference.value=c.dca_reference_mode||"original";botDcaSmart.value=String(c.dca_smart_catchup!==false);botScalpFullExit.checked=!!c.scalp_full_exit;botScalpTP.value=c.scalp_tp_pct??0.5;botScalpSL.value=c.scalp_sl_pct??1;botDcaMinPct.value=c.dca_range_min_pct??0;botDcaMaxPct.value=c.dca_range_max_pct??0;botAdvanced.value=String(!!c.advanced_enabled);botAdvancedFields.style.display=c.advanced_enabled?'block':'none';botAdvSL.value=c.advanced_sl_pct??0;botAdvTP1.value=c.advanced_tp1_pct??0;botAdvTP2.value=c.advanced_tp2_pct??0;botAdvOffset.value=c.entry_offset_pct??c.advanced_limit_offset_pct??0;document.getElementById('botEntryMode').value=c.entry_mode||((Number(c.advanced_limit_offset_pct||0)>0)?'offset_limit':'market');botAdvActivation.value=c.advanced_profit_activation_pct??0.8;botAdvCallback.value=c.advanced_profit_callback_pct??0.3;botAdvProfitLock.checked=c.advanced_profit_lock!==false;botSmartTrailMode.value=c.smart_trailing_mode||"off";botSmartTrailActivation.value=c.smart_trailing_activation_pct??0.8;botSmartTrailATR.value=c.smart_trailing_atr_multiplier??2;botSmartTrailTF.value=c.smart_trailing_timeframe||"15m";botOpposite.checked=c.exit_on_opposite!==false;botHedgeOpposite.checked=!!c.hedge_opposite_enabled;botState.textContent=c.enabled?'ON':'OFF';botState.style.color=c.enabled?'#53d5aa':'';}catch(e){}}
+async function loadBotSettings(){try{const d=await(await fetch('/api/auto-trade')).json(),c=d.config||{};updateBotExecutionInfo(d);botEnabled.value=String(!!c.enabled);botScore.value=c.min_score??75;botQuality.value=c.min_quality||'A';botStyle.value=['scalp','day','swing'].includes(c.trade_style)?c.trade_style:'day';document.querySelectorAll('input[name="botStyleChoice"]').forEach(x=>x.checked=x.value===botStyle.value);botDirection.value=c.direction||'both';document.getElementById('botMoverUniverse').value=['both','gainers','losers','all'].includes(c.mover_universe)?c.mover_universe:'both';botAmount.value=c.amount_usd??50;botMaxOpen.value=c.max_open??2;botTrail.value=c.trailing_pct??0;document.getElementById('botScheduleEnabled').value=String(!!c.schedule_enabled);document.getElementById('botScheduleStart').value=(c.schedule_start||'').slice(0,16);document.getElementById('botScheduleEnd').value=(c.schedule_end||'').slice(0,16);botMinRR.value=c.min_rr??1.5;botCooldown.value=c.cooldown_minutes??60;botMaxSymbolDay.value=c.max_symbol_trades_day??2;botDailyLoss.value=c.max_daily_loss_pct??2;botSymbols.value=c.symbols||'';botDcaEnabled.value=String(!!c.dca_enabled);botDcaGap.value=c.dca_gap_pct??1.5;botDcaMax.value=c.dca_max_orders??2;botDcaMultiplier.value=c.dca_multiplier??1;botDcaMode.value=c.dca_mode||"traditional";botDcaZoneTF.value=c.dca_zone_timeframe||"1h+4h";botDcaATR.value=c.dca_atr_multiplier??1;botDcaConfirm.value=c.dca_confirmation_score??2;botDcaCooldown.value=c.dca_cooldown_seconds??300;botDcaFallback.checked=c.dca_fixed_fallback!==false;botDcaReference.value=c.dca_reference_mode||"original";botDcaSmart.value=String(c.dca_smart_catchup!==false);botScalpFullExit.checked=!!c.scalp_full_exit;botScalpTP.value=c.scalp_tp_pct??0.5;botScalpSL.value=c.scalp_sl_pct??1;botDcaMinPct.value=c.dca_range_min_pct??0;botDcaMaxPct.value=c.dca_range_max_pct??0;botAdvanced.value=String(!!c.advanced_enabled);botAdvancedFields.style.display=c.advanced_enabled?'block':'none';botAdvSL.value=c.advanced_sl_pct??0;botAdvTP1.value=c.advanced_tp1_pct??0;botAdvTP2.value=c.advanced_tp2_pct??0;botAdvOffset.value=c.entry_offset_pct??c.advanced_limit_offset_pct??0;document.getElementById('botEntryMode').value=c.entry_mode||((Number(c.advanced_limit_offset_pct||0)>0)?'offset_limit':'market');botAdvActivation.value=c.advanced_profit_activation_pct??0.8;botAdvCallback.value=c.advanced_profit_callback_pct??0.3;botAdvProfitLock.checked=c.advanced_profit_lock!==false;botSmartTrailMode.value=c.smart_trailing_mode||"off";botSmartTrailActivation.value=c.smart_trailing_activation_pct??0.8;botSmartTrailATR.value=c.smart_trailing_atr_multiplier??2;botSmartTrailTF.value=c.smart_trailing_timeframe||"15m";botOpposite.checked=c.exit_on_opposite!==false;botHedgeOpposite.checked=!!c.hedge_opposite_enabled;botState.textContent=c.enabled?'ON':'OFF';botState.style.color=c.enabled?'#53d5aa':'';}catch(e){}}
 document.addEventListener('change',e=>{if(e.target.matches('input[name="botStyleChoice"]'))botStyle.value=e.target.value;});
 document.getElementById('botAdvanced').addEventListener('change',()=>{botAdvancedFields.style.display=botAdvanced.value==='true'?'block':'none';});
 async function saveBotSettings(){
@@ -7172,7 +7210,7 @@ async function saveBotSettings(){
  const saveBtn=document.querySelector('#botPanel .bot-footer .btn');
  const oldLabel=saveBtn?.textContent||'Save bot settings';
  if(saveBtn){saveBtn.disabled=true;saveBtn.textContent='Saving…';}
- const p={advanced_enabled:botAdvanced.value==='true',advanced_sl_pct:+botAdvSL.value,advanced_tp1_pct:+botAdvTP1.value,advanced_tp2_pct:+botAdvTP2.value,entry_mode:document.getElementById('botEntryMode').value,entry_offset_pct:+botAdvOffset.value,advanced_limit_offset_pct:+botAdvOffset.value,advanced_profit_lock:botAdvProfitLock.checked,advanced_profit_activation_pct:+botAdvActivation.value,advanced_profit_callback_pct:+botAdvCallback.value,smart_trailing_mode:botSmartTrailMode.value,smart_trailing_activation_pct:+botSmartTrailActivation.value,smart_trailing_atr_multiplier:+botSmartTrailATR.value,smart_trailing_timeframe:botSmartTrailTF.value,enabled:botEnabled.value==='true',min_score:+botScore.value,min_quality:botQuality.value,trade_style:botStyle.value,direction:botDirection.value,amount_usd:+botAmount.value,max_open:+botMaxOpen.value,trailing_pct:+botTrail.value,schedule_enabled:document.getElementById('botScheduleEnabled').value==='true',schedule_start:document.getElementById('botScheduleStart').value,schedule_end:document.getElementById('botScheduleEnd').value,min_rr:+botMinRR.value,cooldown_minutes:+botCooldown.value,max_symbol_trades_day:+botMaxSymbolDay.value,max_daily_loss_pct:+botDailyLoss.value,symbols:botSymbols.value,dca_enabled:botDcaEnabled.value==='true',dca_gap_pct:+botDcaGap.value,dca_max_orders:+botDcaMax.value,dca_multiplier:+botDcaMultiplier.value,dca_mode:botDcaMode.value,dca_zone_timeframe:botDcaZoneTF.value,dca_atr_multiplier:+botDcaATR.value,dca_confirmation_score:+botDcaConfirm.value,dca_fixed_fallback:botDcaFallback.checked,dca_cooldown_seconds:+botDcaCooldown.value,dca_reference_mode:botDcaReference.value,dca_smart_catchup:botDcaSmart.value==="true",scalp_full_exit:botScalpFullExit.checked,scalp_tp_pct:+botScalpTP.value||0.5,scalp_sl_pct:+botScalpSL.value||1,dca_range_min_pct:+botDcaMinPct.value||0,dca_range_max_pct:+botDcaMaxPct.value||0,exit_on_opposite:botOpposite.checked,hedge_opposite_enabled:botHedgeOpposite.checked};
+ const p={advanced_enabled:botAdvanced.value==='true',advanced_sl_pct:+botAdvSL.value,advanced_tp1_pct:+botAdvTP1.value,advanced_tp2_pct:+botAdvTP2.value,entry_mode:document.getElementById('botEntryMode').value,entry_offset_pct:+botAdvOffset.value,advanced_limit_offset_pct:+botAdvOffset.value,advanced_profit_lock:botAdvProfitLock.checked,advanced_profit_activation_pct:+botAdvActivation.value,advanced_profit_callback_pct:+botAdvCallback.value,smart_trailing_mode:botSmartTrailMode.value,smart_trailing_activation_pct:+botSmartTrailActivation.value,smart_trailing_atr_multiplier:+botSmartTrailATR.value,smart_trailing_timeframe:botSmartTrailTF.value,enabled:botEnabled.value==='true',min_score:+botScore.value,min_quality:botQuality.value,trade_style:botStyle.value,direction:botDirection.value,mover_universe:document.getElementById('botMoverUniverse').value,amount_usd:+botAmount.value,max_open:+botMaxOpen.value,trailing_pct:+botTrail.value,schedule_enabled:document.getElementById('botScheduleEnabled').value==='true',schedule_start:document.getElementById('botScheduleStart').value,schedule_end:document.getElementById('botScheduleEnd').value,min_rr:+botMinRR.value,cooldown_minutes:+botCooldown.value,max_symbol_trades_day:+botMaxSymbolDay.value,max_daily_loss_pct:+botDailyLoss.value,symbols:botSymbols.value,dca_enabled:botDcaEnabled.value==='true',dca_gap_pct:+botDcaGap.value,dca_max_orders:+botDcaMax.value,dca_multiplier:+botDcaMultiplier.value,dca_mode:botDcaMode.value,dca_zone_timeframe:botDcaZoneTF.value,dca_atr_multiplier:+botDcaATR.value,dca_confirmation_score:+botDcaConfirm.value,dca_fixed_fallback:botDcaFallback.checked,dca_cooldown_seconds:+botDcaCooldown.value,dca_reference_mode:botDcaReference.value,dca_smart_catchup:botDcaSmart.value==="true",scalp_full_exit:botScalpFullExit.checked,scalp_tp_pct:+botScalpTP.value||0.5,scalp_sl_pct:+botScalpSL.value||1,dca_range_min_pct:+botDcaMinPct.value||0,dca_range_max_pct:+botDcaMaxPct.value||0,exit_on_opposite:botOpposite.checked,hedge_opposite_enabled:botHedgeOpposite.checked};
  try{
   const r=await fetch('/api/auto-trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});
   const d=await r.json();
