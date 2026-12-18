@@ -138,10 +138,14 @@ def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
             continue
         cutoff = now - duration
         values[label] = round(sum(delta for stamp, delta in rows if stamp >= cutoff), 2)
+    latest_event_ms = rows[-1][0] if rows else None
+    age_seconds = max(0, int((now - latest_event_ms) / 1000)) if latest_event_ms else None
     return {
         "values_usdt": values,
         "coverage_since_ms": coverage,
-        "updated_at_ms": now if rows else None,
+        "updated_at_ms": latest_event_ms,
+        "age_seconds": age_seconds,
+        "stale": age_seconds is None or age_seconds > 30,
         "source": "binance_usdm_aggTrade",
         "complete_windows": [k for k, v in values.items() if v is not None],
     }
