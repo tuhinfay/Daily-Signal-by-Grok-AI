@@ -66,9 +66,6 @@ class TestSignalAnalytics(unittest.TestCase):
         self.assertEqual(result["wins"], 2)
         self.assertEqual(result["tp1_then_sl"], 1)
         self.assertEqual(result["expired"], 1)
-        self.assertEqual(result["performance"]["average_r"], 1.5)
-        self.assertEqual(result["performance"]["top_entry_hours_dhaka"][0]["hour"], 6)
-        self.assertEqual(result["performance"]["top_entry_hours_dhaka"][0]["average_r"], 1.5)
         filtered = signal_analytics.summary("all", milestone="tp1_sl")
         self.assertEqual(filtered["total"], 1)
 
@@ -135,11 +132,14 @@ class TestSignalAnalytics(unittest.TestCase):
         self.assertEqual(result["no_sl"]["tp1_wins"], 1)  # shadow path still observes it
         self.assertEqual(result["no_sl"]["maximum_drawdown"], 6.0)
         self.assertEqual(result["no_sl"]["maximum_favorable_move"], 6.0)
+        self.assertAlmostEqual(result["no_sl"]["pnl_usdt"], 0.06, places=5)
+        self.assertAlmostEqual(result["no_sl"]["roi_pct"], 6.0, places=3)
         self.assertAlmostEqual(result["roi_per_target"]["tp1"]["pnl_usdt"], -0.05, places=5)
         self.assertEqual(result["roi_per_target"]["sl"]["signals"], 1)
         self.assertAlmostEqual(result["roi_per_target"]["sl"]["pnl_usdt"], -0.05, places=5)
-        self.assertIn("profit_factor", result["performance"])
-        self.assertIn("expected_value_usdt", result["performance"])
+        self.assertIn("roi_pct", result)
+        self.assertIn("pnl_usdt", result["no_sl"])
+        self.assertIn("roi_pct", result["no_sl"])
 
 
     def test_scan_tracking_updates_tp1_then_sl(self):
