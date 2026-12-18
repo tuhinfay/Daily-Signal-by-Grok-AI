@@ -12,6 +12,7 @@ class OrderFlowTests(unittest.TestCase):
             order_flow._coverage_start.clear()
             order_flow._funding_cache.clear()
             order_flow._funding_refresh_at.clear()
+            order_flow._funding_inflight.clear()
             order_flow._cvd_seeded.clear()
             order_flow._cvd_seed_attempt_at.clear()
 
@@ -48,6 +49,31 @@ class OrderFlowTests(unittest.TestCase):
         self.assertEqual(count, 1)
         snapshot = order_flow._cvd_snapshot("SOLUSDT", now)
         self.assertEqual(snapshot["values_usdt"]["24h"], 200.0)
+
+    def test_funding_refresh_is_queued_only_once_per_symbol(self):
+        class FakeExecutor:
+            def __init__(self):
+                self.calls = []
+
+            def submit(self, fn, symbol):
+                self.calls.append((fn, symbol))
+
+        original = order_flow._funding_executor
+        fake = FakeExecutor()
+        order_flow._funding_executor = fake
+        try:
+            self.assertTrue(order_flow._queue_funding_refresh("SOLUSDT"))
+            self.assertFalse(order_flow._queue_funding_refresh("SOLUSDT"))
+            self.assertEqual(len(fake.calls), 1)
+            self.assertEqual(fake.calls[0][1], "SOLUSDT")
+            with order_flow._lock:
+                order_flow._funding_inflight.discard("SOLUSDT")
+            self.assertTrue(order_flow._queue_funding_refresh("SOLUSDT"))
+            self.assertEqual(len(fake.calls), 2)
+        finally:
+            with order_flow._lock:
+                order_flow._funding_inflight.clear()
+            order_flow._funding_executor = original
 
     def test_funding_signs_are_normalized(self):
         self.assertEqual(order_flow._sign(0.0001), "+")
