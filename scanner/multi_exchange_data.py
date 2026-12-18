@@ -24,6 +24,8 @@ _TIMEOUT_MS = 6000
 _CACHE_TTL = 30.0
 _lock = threading.RLock()
 _clients: Dict[str, Any] = {}
+_client_failures: Dict[str, Dict[str, Any]] = {}
+_CLIENT_FAILURE_TTL = 900.0
 _cache: Dict[str, Dict[str, Any]] = {}
 _marketlight_cache: Dict[str, Dict[str, Any]] = {}
 _oi_history: Dict[str, list[Dict[str, Any]]] = {}
@@ -60,18 +62,27 @@ def _base(symbol: str) -> str:
 
 
 def _client(exchange_id: str):
+    now = time.monotonic()
     with _lock:
         if exchange_id in _clients:
             return _clients[exchange_id]
+        failure = _client_failures.get(exchange_id)
+        if failure and now - float(failure.get("at") or 0) < float(failure.get("ttl") or _CLIENT_FAILURE_TTL):
+            return None
+        if failure:
+            _client_failures.pop(exchange_id, None)
         from scanner.market_data_adapters import create_public_market_data_client
         try:
             instance = create_public_market_data_client(exchange_id)
         except Exception as exc:
-            print(f"[multi-market] public adapter unavailable for {exchange_id}: {str(exc)[:140]}")
+            message = str(exc)[:140]
+            permanent = any(token in message.upper() for token in ("ADAPTER_UNAVAILABLE", "NOT_REGISTERED", "CCXT_PRO_NOT_INSTALLED"))
+            _client_failures[exchange_id] = {"at": now, "ttl": 3600.0 if permanent else _CLIENT_FAILURE_TTL, "error": message}
+            print(f"[multi-market] public adapter unavailable for {exchange_id}; retry suppressed: {message}")
             return None
         _clients[exchange_id] = instance
+        _client_failures.pop(exchange_id, None)
         return instance
-
 
 def _find_perpetual(exchange, base: str):
     markets = exchange.load_markets()
