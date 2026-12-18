@@ -3769,7 +3769,8 @@ def run_movers_signal_scan(force: bool = False):
                     volume = float((row or {}).get("volume") or 0)
                 except (TypeError, ValueError):
                     volume = 0.0
-                if volume > 0 and volume < float(config.MIN_VOLUME_USDT):
+                # Missing/zero quote turnover is not a valid liquid Movers candidate.
+                if volume <= 0 or volume < float(config.MIN_VOLUME_USDT):
                     continue
                 seen.add(symbol)
                 result.append(row)
