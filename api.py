@@ -6677,7 +6677,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="bot-section">
         <div class="bot-section-title"><span>02</span> Signal Filters</div>
         <div class="row2"><div><label>Minimum signal score</label><input id="botScore" type="number" min="60" max="100" value="75"></div><div><label>Minimum TP1 R:R</label><input id="botMinRR" type="number" min="1" max="10" step="0.1" value="1.5"></div></div>
-        <div class="row2"><div><label>Coin universe</label><select id="botMoverUniverse"><option value="all" selected>All eligible coins (default)</option><option value="both">Top Gainers + Top Losers</option><option value="gainers">Top Gainers only</option><option value="losers">Top Losers only</option></select></div><div></div></div>
+        <div class="row2"><div><label>Coin universe</label><select id="botMoverUniverse"><option value="all" selected>All eligible coins (default)</option><option value="both">Current Top 20 Gainers + Top 20 Losers</option><option value="gainers">Current Top 20 Gainers only</option><option value="losers">Current Top 20 Losers only</option></select></div><div></div></div>
         <small class="bot-help">Movers-only modes use the latest Binance USDⓈ-M Futures rolling 24h Top Gainers/Losers list. If the list is stale or unavailable, new entries are paused; open trades keep running.</small>
         <label>Coin watchlist <small class="bot-help">Blank means all coins that pass the filters and selected universe</small></label><input id="botSymbols" placeholder="BTCUSDT, ETHUSDT, SOLUSDT">
       </div>
@@ -6848,7 +6848,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
             <b>Top Gainers / Losers Signal Posting</b>
             <span class="hint">Uses the same current Top-20 Gainers/Losers match as Main Signals and Auto Trade. When enabled, automatic signal posts are limited to your selected Movers group and Bangladesh-time schedule.</span>
             <label><input type="checkbox" id="social_mover_posting_enabled"> Enable Top Gainers / Losers social posting</label>
-            <div class="row2"><div><label>Coin selection</label><select id="social_mover_posting_universe"><option value="both">Top Gainers + Top Losers</option><option value="gainers">Top Gainers only</option><option value="losers">Top Losers only</option></select></div><div><label>Posting mode</label><select id="social_mover_posting_mode"><option value="schedule">Custom time range (BDT)</option><option value="always">Always ON</option></select></div></div>
+            <div class="row2"><div><label>Coin selection</label><select id="social_mover_posting_universe"><option value="both">Current Top 20 Gainers + Top 20 Losers</option><option value="gainers">Current Top 20 Gainers only</option><option value="losers">Current Top 20 Losers only</option></select></div><div><label>Posting mode</label><select id="social_mover_posting_mode"><option value="schedule">Custom time range (BDT)</option><option value="always">Always ON</option></select></div></div>
             <div class="row2"><div><label>Start time · Bangladesh</label><input type="time" id="social_mover_posting_start" value="06:00"></div><div><label>End time · Bangladesh</label><input type="time" id="social_mover_posting_end" value="00:00"></div></div>
             <span class="hint">Default schedule: 06:00–00:00 Bangladesh time (UTC+6). Always ON ignores the time range. Manual posts are not restricted by this schedule.</span>
           </div>
@@ -6937,7 +6937,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <span class="hint">Square has no documented read-only key test endpoint. This checks saved-key status; a real post is the publishing test.</span></div>
         <div class="social-platform"><div class="social-platform-head"><b>Manual Public Post</b><span class="hint">Publishes immediately</span></div>
           <label>Platform</label><select id="social_manual_platform"><option value="telegram">Telegram</option><option value="facebook">Facebook Page</option><option value="binance_square">Binance Square</option></select>
-          <label>Manual signal source · optional</label><div class="row2"><select id="social_manual_mover_source"><option value="both">Latest qualified signal · Top Gainers + Losers</option><option value="gainers">Latest qualified Top Gainer signal</option><option value="losers">Latest qualified Top Loser signal</option></select><button type="button" class="btn dim" onclick="loadManualMoverSignal()">Load signal into post</button></div>
+          <label>Manual signal source · optional</label><div class="row2"><select id="social_manual_mover_source"><option value="both">Latest Main Signal · Top 20 Gainers + Losers</option><option value="gainers">Latest Main Signal · Top 20 Gainers</option><option value="losers">Latest Main Signal · Top 20 Losers</option></select><button type="button" class="btn dim" onclick="loadManualMoverSignal()">Load signal into post</button></div>
           <label>Post text</label><textarea id="social_manual_text" rows="5" maxlength="12000" placeholder="Write the post you want to publish..."></textarea>
           <label>Image attachment (optional · JPG / PNG / WEBP / GIF · max 8 MB)</label><input type="file" id="social_manual_attachment" accept="image/jpeg,image/png,image/webp,image/gif">
           <div class="actions"><button class="btn good" onclick="publishManualSocialPost()">Publish Now</button><span id="socialManualStatus" class="hint">Text-only or image + caption. This action publishes a real post.</span></div></div>
@@ -7484,6 +7484,7 @@ async function loadSocialPublishingSettings(){
   if(checks)checks.innerHTML=templateRows.map(([id,name,desc])=>'<label style="display:flex;align-items:flex-start;gap:8px;padding:7px;border:1px solid rgba(125,153,184,.14);border-radius:8px"><input type="checkbox" value="'+id+'" '+((c.enabled_post_templates||['classic']).includes(id)?'checked':'')+' style="margin-top:2px"><span><b>'+name+'</b><small style="display:block;color:#8fa5bb">'+desc+'</small></span></label>').join('');
   socialField('social_mover_posting_enabled').checked=!!c.mover_posting_enabled;
   socialField('social_mover_posting_universe').value=c.mover_posting_universe||'both';
+   socialField('social_manual_mover_source').value=c.mover_posting_universe||'both';
   socialField('social_mover_posting_mode').value=c.mover_posting_mode||'schedule';
   socialField('social_mover_posting_start').value=c.mover_posting_start||'06:00';
   socialField('social_mover_posting_end').value=c.mover_posting_end||'00:00';
