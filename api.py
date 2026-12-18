@@ -5274,7 +5274,7 @@ def analyze_one(symbol: str, style: str = Query("day")):
     if r["qty_step"] is not None and float(r["qty_step"] or 0) > 0:
         _symbol_qty_step[sym] = float(r["qty_step"])
     daily_context = client.get_daily_market_context(sym, px)
-    _daily_market_context_cache[_market_symbol_key(sym)] = daily_context
+    _bounded_cache_put(_daily_market_context_cache, _market_symbol_key(sym), daily_context, 300)
     strategy_tf = {"scalp": "15m", "day": "1h", "swing": "4h", "hybrid": "1h"}[selected_style]
     r.update(daily_context)
     r.update(_nearest_support_resistance(data.get(strategy_tf), px or r.get("entry")))
@@ -5284,7 +5284,7 @@ def analyze_one(symbol: str, style: str = Query("day")):
     multi_exchange = get_multi_exchange_context(sym)
     r["market_structure"]["market_pressure"]["multi_exchange"] = multi_exchange
     r["market_structure"]["liquidations"] = get_liquidation_summary(sym)
-    _market_structure_cache[_market_symbol_key(sym)] = r["market_structure"]
+    _bounded_cache_put(_market_structure_cache, _market_symbol_key(sym), r["market_structure"], 300)
     # Match Binance USDⓈ-M rolling 24h ticker percentage, not the UTC 1d candle open.
     change_24h_pct = client.get_24h_change_pct(sym)
     if change_24h_pct is not None:
