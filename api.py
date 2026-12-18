@@ -7990,6 +7990,9 @@ async function loadSignalStrategyAnalytics(){
   // silently presenting a misleading date window.
   if(values.period==='today')values.period='1d';
   if(values.period==='yesterday')values.period='all';
+  if(values.outcome==='win')values.outcome='tp1';
+  if(values.outcome==='loss')values.outcome='sl';
+  if(values.outcome==='expired')values.outcome='all';
   Object.entries(values).forEach(([key,value])=>{if(value!==''&&value!=='all')params.set(key,value);});
   const r=await fetch('/api/signal-strategy-analytics?'+params.toString());if(!r.ok)throw new Error('Request failed');
   const d=await r.json();const groups=[['Primary · No Hedge',d.primary],['Hedge Only',d.hedge],['Rejected Setups',d.rejected],['Combined · Primary + Hedge',d.combined]];
