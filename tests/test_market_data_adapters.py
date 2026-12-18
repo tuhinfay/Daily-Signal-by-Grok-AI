@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 from scanner.market_data_adapters import (
@@ -25,6 +26,16 @@ class MarketDataAdapterTests(unittest.TestCase):
         self.assertEqual(client.config["options"]["defaultType"], "swap")
         self.assertNotIn("apiKey", client.config)
 
+    def test_missing_public_adapter_is_negative_cached(self):
+        from scanner import multi_exchange_data
+        exchange_id = "missing_test_adapter"
+        multi_exchange_data._clients.pop(exchange_id, None)
+        multi_exchange_data._client_failures.pop(exchange_id, None)
+        with patch("scanner.market_data_adapters.create_public_market_data_client", side_effect=RuntimeError("CCXT_MARKET_DATA_ADAPTER_UNAVAILABLE")) as factory:
+            self.assertIsNone(multi_exchange_data._client(exchange_id))
+            self.assertIsNone(multi_exchange_data._client(exchange_id))
+            self.assertEqual(factory.call_count, 1)
+        multi_exchange_data._client_failures.pop(exchange_id, None)
     def test_websocket_factory_requires_explicit_ccxt_pro_adapter(self):
         spec = MarketDataAdapterSpec("sample", "sample", supports_websocket=False)
         with self.assertRaisesRegex(RuntimeError, "WEBSOCKET_MARKET_DATA_UNSUPPORTED"):
