@@ -1396,7 +1396,7 @@ def _get_social_publishing_settings():
             for key in ("min_profit_usdt", "max_loss_usdt", "running_min_profit_usdt", "running_max_loss_usdt"):
                 try: merged[key] = max(0.0, min(1e12, float(merged.get(key, 0) or 0)))
                 except (ValueError, TypeError): merged[key] = 0.0
-            for key in ("enabled", "signals_enabled", "results_enabled", "daily_summary_enabled", "running_enabled"): merged[key] = bool(merged.get(key))
+            for key in ("enabled", "signals_enabled", "results_enabled", "win_enabled", "daily_summary_enabled", "running_enabled"): merged[key] = bool(merged.get(key))
             defaults["platforms"][name] = merged
         defaults["referral_code"] = str(saved.get("referral_code") or "")[:80]
         defaults["result_delay_minutes"] = max(0, min(60, int(saved.get("result_delay_minutes", 2))))
@@ -1500,10 +1500,10 @@ def save_social_publishing_settings(body: Dict[str, Any]):
             merged["running_max_loss_usdt"] = max(0.0, min(1e12, float(merged.get("running_max_loss_usdt", 0) or 0)))
         except (ValueError, TypeError):
             return JSONResponse({"ok": False, "error": "Invalid publishing limits: " + name}, status_code=400)
-        clean["platforms"][name] = {key: merged[key] for key in ("enabled", "signals_enabled", "results_enabled", "daily_summary_enabled",
+        clean["platforms"][name] = {key: merged[key] for key in ("enabled", "signals_enabled", "results_enabled", "win_enabled", "daily_summary_enabled",
             "result_filter", "min_profit_usdt", "max_loss_usdt", "running_enabled", "running_filter",
             "running_min_profit_usdt", "running_max_loss_usdt", "running_post_mode", "daily_limit", "min_gap_minutes")}
-        for key in ("enabled", "signals_enabled", "results_enabled", "daily_summary_enabled", "running_enabled"): clean["platforms"][name][key] = bool(clean["platforms"][name][key])
+        for key in ("enabled", "signals_enabled", "results_enabled", "win_enabled", "daily_summary_enabled", "running_enabled"): clean["platforms"][name][key] = bool(clean["platforms"][name][key])
     clean["referral_code"] = str(body.get("referral_code") or "")[:80]
     try: clean["result_delay_minutes"] = max(0, min(60, int(body.get("result_delay_minutes", 2))))
     except (ValueError, TypeError): clean["result_delay_minutes"] = 2
