@@ -1692,6 +1692,10 @@ _trade_indicator_ws_calc_at: Dict[tuple, float] = {}
 _trade_indicator_ws_last_at: Dict[tuple, float] = {}
 _trade_indicator_binance_last_at: Dict[tuple, float] = {}
 _trade_indicator_rest_candle_at: Dict[tuple, Any] = {}
+_TRADE_INDICATOR_REST_REFRESH_SECONDS = 60.0
+_TRADE_INDICATOR_REST_BATCH_SIZE = 4
+_TRADE_INDICATOR_LOOP_SLEEP_SECONDS = 5.0
+_TRADE_INDICATOR_WS_CALC_INTERVAL_SECONDS = 1.0
 _open_trade_rotation = 0
 _movers_advanced_cache: Dict[str, Any] = {"data": {}, "updated_at": 0.0, "updated_by_symbol": {}, "symbols": 0, "errors": 0, "retry_after": 0.0}
 _movers_advanced_lock = threading.Lock()
@@ -1861,7 +1865,7 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
         return
     key = _market_symbol_key(symbol)
     now = time_mod.monotonic()
-    if now - _trade_indicator_refresh_at.get(key, 0.0) < 15:
+    if now - _trade_indicator_refresh_at.get(key, 0.0) < _TRADE_INDICATOR_REST_REFRESH_SECONDS:
         return
     _trade_indicator_refresh_at[key] = now
     frames = {}
@@ -2010,7 +2014,7 @@ def trade_indicator_loop():
             if symbols:
                 if client is None:
                     client = BinanceClient(futures=True)
-                batch = [symbols[(cursor + offset) % len(symbols)] for offset in range(min(10, len(symbols)))]
+                batch = [symbols[(cursor + offset) % len(symbols)] for offset in range(min(_TRADE_INDICATOR_REST_BATCH_SIZE, len(symbols)))]
                 cursor = (cursor + len(batch)) % len(symbols)
                 for symbol in batch:
                     _refresh_open_trade_indicators(client, symbol, grouped.get(symbol, []))
@@ -2023,7 +2027,7 @@ def trade_indicator_loop():
                             pass
                         client = None
                         break
-            time_mod.sleep(3)
+            time_mod.sleep(_TRADE_INDICATOR_LOOP_SLEEP_SECONDS)
         except Exception as exc:
             print(f"[trade-indicators] background refresh failed: {exc}")
             time_mod.sleep(12)
@@ -2060,6 +2064,22 @@ def _active_trade_indicator_streams():
     return sorted(streams)
 
 
+
+def _active_trade_indicator_bybit_topics():
+    """Mirror Binance's minimal open-trade timeframe set for the Bybit backup feed."""
+    intervals = {"5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "D"}
+    topics = []
+    for stream in _active_trade_indicator_streams():
+        try:
+            symbol, timeframe = stream.split("@kline_", 1)
+        except ValueError:
+            continue
+        interval = intervals.get(timeframe)
+        if symbol and interval:
+            topics.append(f"kline.{interval}.{symbol}")
+    return sorted(set(topics))
+
+
 def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, Any], source: str = "BINANCE") -> None:
     """Update intrabar indicators from the preferred live feed; only Binance confirms candle closes."""
     key = _market_symbol_key(symbol)
@@ -2076,7 +2096,7 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
     elif source == "BYBIT" and now - _trade_indicator_binance_last_at.get(cache_key, 0.0) < 3.0:
         return  # Binance is healthy; ignore backup ticks to prevent venue mixing.
     calc_key = (key, timeframe, source)
-    if now - _trade_indicator_ws_calc_at.get(calc_key, 0.0) < 0.5:
+    if now - _trade_indicator_ws_calc_at.get(calc_key, 0.0) < _TRADE_INDICATOR_WS_CALC_INTERVAL_SECONDS:
         return
     _trade_indicator_ws_calc_at[calc_key] = now
     base_frame = (_trade_indicator_frames.get(key) or {}).get(timeframe)
@@ -2222,8 +2242,8 @@ def trade_indicator_bybit_websocket_loop():
     """Bybit V5 is intrabar-only backup; Binance remains the sole candle-close authority."""
     while _monitor_running:
         connection = None
-        symbols = _active_trade_indicator_symbols()
-        if not symbols:
+        topics = _active_trade_indicator_bybit_topics()
+        if not topics:
             time_mod.sleep(2)
             continue
         try:
@@ -2231,16 +2251,13 @@ def trade_indicator_bybit_websocket_loop():
             connection = websocket.create_connection(
                 "wss://stream.bybit.com/v5/public/linear", timeout=5, enable_multithread=True)
             connection.settimeout(1)
-            intervals = {"5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "D"}
-            topics = [f"kline.{interval}.{symbol}" for symbol in symbols for interval in intervals.values()]
             for offset in range(0, len(topics), 10):
                 connection.send(json.dumps({"op": "subscribe", "args": topics[offset:offset + 10]}))
             print(f"[trade-indicator-bybit] connected backup for {len(topics)} kline topics")
             last_message_at = time_mod.monotonic()
             last_ping_at = last_message_at
             while _monitor_running:
-                current_symbols = _active_trade_indicator_symbols()
-                if current_symbols != symbols:
+                if _active_trade_indicator_bybit_topics() != topics:
                     break
                 now = time_mod.monotonic()
                 if now - last_ping_at >= 20:
