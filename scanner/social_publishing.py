@@ -1167,18 +1167,17 @@ def publish_daily_summary(now=None) -> Dict[str, str]:
         rejected = int((stats.get("rejected") or {}).get("signals") or 0)
         win_rate = float(combined.get("win_rate") or 0)
         pnl_1usdt = float(combined.get("pnl_usdt") or 0)
-        # Analytics currently models exactly 1 USDT notional per accepted signal
-        # and resolves at TP1 or SL. Never scale this to an arbitrary account size.
-        estimated_pnl = pnl_1usdt
+        # Analytics models 1 USDT notional per accepted signal and resolves at TP1 or SL.
+        # Publish the percentage only; do not imply a user's account-size PnL.
         estimated_roi = pnl_1usdt * 100.0
         message = (
             "DAILY SIGNAL SUMMARY · LAST 24H\n"
             f"Signals: {signals} · Rejected: {rejected}\n"
             f"TP1: {wins} · SL: {losses} · Running: {running}\n"
             f"Win rate: {win_rate:.2f}% ({resolved} resolved)\n"
-            f"Estimated gross PnL: {estimated_pnl:+.4f} USDT · ROI: {estimated_roi:+.4f}%\n"
-            "Basis: 1 USDT notional per accepted signal. TP2/TP3 are not separately tracked by the current shadow tracker; "
-            "excludes fees, funding and slippage. Not realized exchange PnL."
+            f"Estimated ROI: {estimated_roi:+.4f}%\n"
+            "ROI basis: 1 USDT notional per accepted signal. TP2/TP3 are not separately tracked by the current shadow tracker; "
+            "excludes fees, funding and slippage. Not realized exchange ROI."
         )
         state = json.loads(db.get_meta("social_publishing_state_v1", "{}") or "{}")
         daily = state.get("_daily") if isinstance(state.get("_daily"), dict) else {}
