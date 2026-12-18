@@ -1577,6 +1577,14 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     clean["post_template_id"] = body.get("post_template_id") if body.get("post_template_id") in allowed_templates else "classic"
     clean["enabled_post_templates"] = [item for item in selected_templates if item in allowed_templates] or ["classic"]
     clean["hashtag_mode"] = body.get("hashtag_mode") if body.get("hashtag_mode") in ("template", "none", "light", "standard", "extended") else "template"
+    clean["follow_mode"] = body.get("follow_mode") if body.get("follow_mode") in ("template", "always", "never") else "template"
+    incoming_event_templates = body.get("event_post_templates") if isinstance(body.get("event_post_templates"), dict) else {}
+    clean["event_post_templates"] = {}
+    for category, allowed in social_publishing.EVENT_POST_TEMPLATE_OPTIONS.items():
+        row = incoming_event_templates.get(category) if isinstance(incoming_event_templates.get(category), dict) else {}
+        candidate = str(row.get("template_id") or "")
+        default_id = next((item for item in allowed if item.endswith("_classic")), sorted(allowed)[0])
+        clean["event_post_templates"][category] = {"template_id": candidate if candidate in allowed else default_id}
     clean["signal_time_ranges"] = []
     for row in (body.get("signal_time_ranges") if isinstance(body.get("signal_time_ranges"), list) else [])[:24]:
         if not isinstance(row, dict): continue
