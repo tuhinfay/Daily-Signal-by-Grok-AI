@@ -30,6 +30,7 @@ _funding_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_
 _history_executor = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="cvd-history")
 _cvd_seeded: set[str] = set()
 _cvd_seed_attempt_at: dict[str, float] = {}
+_funding_inflight: set[str] = {}
 
 
 def _clean(symbol: str) -> str:
@@ -198,6 +199,27 @@ def _refresh_funding(symbol: str) -> None:
                 previous["stale"] = True
                 previous["error"] = str(exc)[:120]
                 _funding_cache[key] = previous
+    finally:
+        with _lock:
+            _funding_inflight.discard(key)
+
+
+def _queue_funding_refresh(symbol: str) -> bool:
+    """Queue at most one REST refresh per symbol, even while the worker is busy."""
+    key = _clean(symbol)
+    if not key:
+        return False
+    with _lock:
+        if key in _funding_inflight:
+            return False
+        _funding_inflight.add(key)
+    try:
+        _funding_executor.submit(_refresh_funding, key)
+        return True
+    except Exception:
+        with _lock:
+            _funding_inflight.discard(key)
+        raise
 
 
 def get_order_flow_context(symbol: str) -> dict:
@@ -241,7 +263,7 @@ def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
                     with _lock:
                         due = [s for s in symbols if now - _funding_refresh_at.get(s, 0.0) >= _FUNDING_TTL]
                     for symbol in due:
-                        _funding_executor.submit(_refresh_funding, symbol)
+                        _queue_funding_refresh(symbol)
                     last_funding_refresh = now
                 try:
                     raw = connection.recv()
