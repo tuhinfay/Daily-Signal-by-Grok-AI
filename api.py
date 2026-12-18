@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field
 import pandas as pd
-import uvicorn, os, json, traceback, uuid, threading, time as time_mod, secrets, asyncio
+import uvicorn, os, json, traceback, uuid, threading, time as time_mod, secrets, asyncio, re
 
 from scanner.binance_client import BinanceClient
 from scanner.liquidation_feed import start_liquidation_feed, get_liquidation_summary
