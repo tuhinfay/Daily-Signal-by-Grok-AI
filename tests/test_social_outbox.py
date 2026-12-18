@@ -144,3 +144,25 @@ def test_completed_closed_event_is_not_requeued(monkeypatch):
     assert social._closed_event_already_completed({
         "id": "trade-5", "status": "CLOSED", "realized_pnl": 2.0,
     })
+
+
+def test_incomplete_closed_event_does_not_release_coin_repost_lock(monkeypatch):
+    released = []
+    monkeypatch.setattr(social, "_release_coin_repost_lock", lambda payload: released.append(payload))
+    monkeypatch.setattr(social, "start_worker", lambda: None)
+    monkeypatch.setattr(social, "_closed_event_already_completed", lambda payload: False)
+    monkeypatch.setattr(social, "_read_outbox", lambda: [])
+    monkeypatch.setattr(social, "_write_outbox", lambda rows: None)
+    monkeypatch.setattr(social, "_schedule_outbox_row", lambda row, delay: None)
+    settings = {"platforms": {"binance_square": {"enabled": True, "results_enabled": True}}}
+    monkeypatch.setattr(
+        social.db, "get_meta",
+        lambda key, default="{}": json.dumps(settings) if key == "social_publishing_settings" else "{}",
+    )
+
+    social.enqueue_auto_event("closed", {
+        "id": "trade-pending", "symbol": "SOLUSDT", "status": "CLOSED",
+        "realized_pnl": None, "pnl_sync_pending": True,
+    })
+
+    assert released == []
