@@ -141,9 +141,7 @@ def _queue_cvd_seed(symbol: str) -> bool:
     if not key:
         return False
     with _lock:
-        attempted = _cvd_seed_attempt_at.get(key, 0.0)
-        if (key in _cvd_seeded or key in _cvd_seed_inflight
-                or time.monotonic() - attempted < 300.0):
+        if key in _cvd_seeded or key in _cvd_seed_inflight:
             return False
         _cvd_seed_inflight.add(key)
     try:
