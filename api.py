@@ -6647,6 +6647,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <div id="socialSignalRangesBox"><label>Time ranges · one range per row (Bangladesh time, UTC+6)</label><textarea id="social_signal_time_ranges" rows="3" placeholder="12:00-14:00&#10;19:00-22:00"></textarea><span class="hint">Example: 12:00-14:00 and 19:00-22:00. Overnight ranges are supported, e.g. 22:00-02:00.</span></div>
           <div id="socialSignalHoursBox" style="display:none"><label>Select allowed hours (Bangladesh time)</label><div id="social_signal_hours" class="row2" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:7px"></div></div>
           <label>Maximum automatic signal posts per coin per Bangladesh day</label><input type="number" id="social_coin_daily_limit" min="1" max="100" value="1">
+          <label>Repeat a coin signal</label><select id="social_coin_repost_mode"><option value="until_resolved">Block until its trade closes (maximum 24-hour lock)</option><option value="daily_limit">Use daily coin limit only</option></select>
+          <span class="hint">A closed trade clears the coin lock. If no close event arrives, the lock expires after 24 hours.</span>
           <span class="hint">Default is 1 per coin per day. Manual posts are not counted. Duplicate/retry events do not increase the count.</span>
         </details>
         <details class="social-platform" id="socialPostTemplates" open>
@@ -7259,6 +7261,7 @@ async function loadSocialPublishingSettings(){
   socialField('social_signal_time_mode').value=c.signal_time_mode||'ranges';
   socialField('social_signal_time_ranges').value=(c.signal_time_ranges||[]).map(x=>x.from+'-'+x.to).join('\n');
   socialField('social_coin_daily_limit').value=c.coin_daily_limit??1;
+  if(socialField('social_coin_repost_mode'))socialField('social_coin_repost_mode').value=c.coin_repost_mode||'until_resolved';
   const hourBox=socialField('social_signal_hours');if(hourBox){hourBox.innerHTML=Array.from({length:24},(_,h)=>'<label style="display:flex;align-items:center;gap:5px"><input type="checkbox" value="'+h+'" '+((c.signal_time_hours||[]).includes(h)?'checked':'')+'> '+String(h).padStart(2,'0')+':00</label>').join('');}
   toggleSocialSignalTimeMode();
   for(const [name,row] of Object.entries(d.credentials||{})){const el=socialField('social_'+name+'_credential_status');if(el)el.textContent=row.configured?'Credentials saved · encrypted':(row.legacy_credentials_unreadable?'Previous encrypted credentials need re-entry':'Not configured');}
@@ -7313,6 +7316,7 @@ async function saveSocialPublishingSettings(){
   signal_time_filter_enabled:socialField('social_signal_time_enabled').checked,signal_time_mode:socialField('social_signal_time_mode').value,
   signal_time_ranges:ranges,signal_time_hours:[...socialField('social_signal_hours').querySelectorAll('input:checked')].map(x=>Number(x.value)),
   coin_daily_limit:Number(socialField('social_coin_daily_limit').value||1),
+  coin_repost_mode:socialField('social_coin_repost_mode').value,
   post_template_mode:socialField('social_post_template_mode').value,post_template_id:socialField('social_post_template_id').value,
   custom_post_templates:(socialField('social_custom_template_body').value.trim()?[{id:socialField('social_custom_template_id').value.trim(),name:socialField('social_custom_template_name').value.trim(),body:socialField('social_custom_template_body').value}]:[]),
   enabled_post_templates:[...socialField('social_template_checks').querySelectorAll('input:checked')].map(x=>x.value),
