@@ -76,8 +76,10 @@ class LiveMarketDataTests(unittest.TestCase):
         manager._websocket_clients["bybit"] = ws
         rest = FakePublicExchange()
         clock = {"now": 100.0}
-        with patch("scanner.live_market_data.time.monotonic", side_effect=lambda: clock["now"]), \\
-             patch("scanner.live_market_data.create_public_market_data_client", return_value=rest):
+        with (
+            patch("scanner.live_market_data.time.monotonic", side_effect=lambda: clock["now"]),
+            patch("scanner.live_market_data.create_public_market_data_client", return_value=rest),
+        ):
             first = asyncio.run(manager.get_ticker("bybit", "BTCUSDT"))
             second = asyncio.run(manager.get_ticker("bybit", "BTCUSDT"))
             self.assertEqual(first["source"], "rest_fallback")
