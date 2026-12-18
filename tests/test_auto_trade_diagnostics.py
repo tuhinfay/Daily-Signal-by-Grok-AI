@@ -327,3 +327,10 @@ class AutoTradeMoverUniverseTests(unittest.TestCase):
         self.assertTrue(allowed)
         self.assertIsNone(reason)
 
+    def test_legacy_config_without_mover_setting_keeps_unrestricted_universe(self):
+        allowed, reason = api._auto_trade_mover_universe_allows(
+            "DOGEUSDT", {}, {}, now=1301.0
+        )
+        self.assertTrue(allowed)
+        self.assertIsNone(reason)
+
