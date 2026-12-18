@@ -121,6 +121,10 @@ def init_db(default_balance: float = 10000.0):
                     )
                     """
                 )
+                strategy_cleanup = conn.execute("SELECT value FROM meta WHERE key='signal_strategy_analytics_removed_v1'").fetchone()
+                if not strategy_cleanup:
+                    conn.execute("DROP TABLE IF EXISTS signal_strategy_records")
+                    conn.execute("INSERT INTO meta (key,value) VALUES ('signal_strategy_analytics_removed_v1','1') ON CONFLICT (key) DO UPDATE SET value='1'")
                 row = conn.execute("SELECT id FROM account WHERE id=1").fetchone()
                 if not row:
                     conn.execute(
@@ -149,6 +153,10 @@ def init_db(default_balance: float = 10000.0):
                 );
                 """
             )
+            strategy_cleanup = con.execute("SELECT value FROM meta WHERE key='signal_strategy_analytics_removed_v1'").fetchone()
+            if not strategy_cleanup:
+                con.execute("DROP TABLE IF EXISTS signal_strategy_records")
+                con.execute("INSERT INTO meta (key,value) VALUES ('signal_strategy_analytics_removed_v1','1') ON CONFLICT(key) DO UPDATE SET value='1'")
             row = con.execute("SELECT id FROM account WHERE id=1").fetchone()
             if not row:
                 con.execute(
