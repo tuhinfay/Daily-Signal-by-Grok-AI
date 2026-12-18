@@ -7568,7 +7568,7 @@ async function saveSocialPublishingSettings(){
   hashtag_mode:socialField('social_hashtag_mode').value,follow_mode:socialField('social_follow_mode').value,
   event_post_templates:Object.fromEntries(['tp_hit','daily_summary','profit','closed_trade'].map(category=>[category,{template_id:socialField('social_event_'+category).value}]))};
  try{const r=await fetch('/api/social-publishing/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();
-  if(!r.ok||!d.ok)throw new Error(d.error||'Save failed');status.textContent='Publishing preferences saved';toast('Publishing preferences saved');
+  if(!r.ok||!d.ok)throw new Error(d.error||'Save failed');socialField('social_manual_mover_source').value=body.mover_posting_universe;status.textContent='Publishing preferences saved';toast('Publishing preferences saved');
  }catch(e){status.textContent=e.message||'Save failed';}
 }
 async function previewSocialEventTemplate(){
