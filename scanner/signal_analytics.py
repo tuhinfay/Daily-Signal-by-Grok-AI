@@ -480,7 +480,7 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             "zero_drawdown":sum(x==0 for x in dd_values),
             "avg_drawdown":round(sum(dd_values)/len(dd_values),3) if dd_values else 0,
             "max_drawdown":round(max(dd_values),3) if dd_values else 0,
-            "net_pnl_usdt":round(net_pnl,6),"roi_pct":round(roi_pct,4),
+            "net_pnl_usdt":round(net_pnl,6),"roi_pct":round(roi_pct,4),"target_scenarios":roi,
             "side_stats":side_stats,
             "no_sl":{"signals":total,"tp1_wins":no_sl_tp1,"tp2_hits":no_sl_tp2,"tp3_hits":no_sl_tp3,
                 "win_rate":round(no_sl_tp1*100/total,1) if total else 0,
