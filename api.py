@@ -1725,6 +1725,7 @@ _movers_signal_state: Dict[str, Any] = {
 }
 _MOVERS_SIGNAL_INTERVAL_SECONDS = 180
 _MOVERS_SIGNAL_BATCH_PER_SIDE = 2
+_MOVERS_SIGNAL_RANKING_LIMIT = 1000
 _MOVERS_SIGNAL_MAX_ITEMS = 60
 
 def _order_flow_symbols():
@@ -3750,7 +3751,7 @@ def run_movers_signal_scan(force: bool = False):
         losers = list(_cache.get("losers") or [])
         movers_age = time_mod.time() - float(_cache.get("movers_updated_at") or 0)
         if (not gainers and not losers) or movers_age >= 300:
-            movers = client.get_movers(top_n=100, min_volume=0)
+            movers = client.get_movers(top_n=_MOVERS_SIGNAL_RANKING_LIMIT, min_volume=0)
             if client.rate_limited:
                 _pause_scans_for_rate_limit(client)
                 raise RuntimeError("Binance Futures rate limit while refreshing Movers")
