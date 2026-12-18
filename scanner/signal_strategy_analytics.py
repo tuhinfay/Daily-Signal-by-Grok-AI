@@ -123,10 +123,10 @@ def _write(row):
 
 def _write_many(rows):
     """Insert a scan's new shadow records in one DB transaction."""
-    _invalidate_summary_cache()
     rows = [row for row in rows if isinstance(row, dict)]
     if not rows:
         return
+    _invalidate_summary_cache()
     backend = db._detect_backend()
     values = [(row["id"], row["symbol"], row["role"], row["side"], row["status"],
                row["created_at"], row["fingerprint"],
