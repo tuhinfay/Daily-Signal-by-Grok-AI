@@ -34,6 +34,21 @@ _WORKER_STARTED = False
 _OUTBOX_META_KEY = "social_publishing_outbox_v1"
 _OUTBOX_MAX_ITEMS = 1000
 _OUTBOX_MAX_ATTEMPTS = 5
+_LOG_THROTTLE: Dict[str, float] = {}
+
+def _log_limited(key: str, message: str, interval: float = 300.0) -> None:
+    now = time.monotonic()
+    with _LOCK:
+        previous = _LOG_THROTTLE.get(key, 0.0)
+        if now - previous < interval:
+            return
+        _LOG_THROTTLE[key] = now
+        if len(_LOG_THROTTLE) > 256:
+            cutoff = now - max(300.0, interval)
+            for old_key, stamp in list(_LOG_THROTTLE.items()):
+                if stamp < cutoff: _LOG_THROTTLE.pop(old_key, None)
+    print(message)
+
 
 def _read_outbox():
     try:
@@ -1257,13 +1272,13 @@ def _event_worker() -> None:
             failed = any(str(status).startswith("FAILED:") for status in (results or {}).values())
             deferred = any(str(status).startswith("DEFERRED:") for status in (results or {}).values())
             if not results:
-                print(f"[social-publishing] auto {event_type} {symbol}: no post (check eligibility, platform toggles, time window, dedupe and limits)")
+                _log_limited("no_post:" + event_type, f"[social-publishing] auto {event_type} {symbol}: no post (check eligibility, platform toggles, time window, dedupe and limits)")
             else:
                 for platform, status in results.items():
                     if status == "POSTED":
                         print(f"[social-publishing] auto {event_type} {symbol} {platform}: POSTED")
                     else:
-                        print(f"[social-publishing] auto {event_type} {symbol} {platform}: {status}")
+                        _log_limited("event:" + event_type + ":" + platform + ":" + str(status).split(":", 1)[0], f"[social-publishing] auto {event_type} {symbol} {platform}: {status}")
             retry = failed
         except Exception as exc:
             print("[social-publishing] background event failed:", safe_error(exc))
