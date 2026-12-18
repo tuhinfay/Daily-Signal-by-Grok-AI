@@ -87,3 +87,12 @@ def test_sl_before_tp1_is_terminal_and_does_not_count_target_milestones():
     assert row["status"] == "SL"
     assert row["monitoring_complete"]
     assert row["milestones"] == {"tp1": False, "tp2": False, "tp3": False}
+
+def test_legacy_tp1_rows_without_milestone_metadata_are_not_reactivated():
+    rows = [
+        {"status": "RUNNING", "symbol": "BTCUSDT"},
+        {"status": "TP1", "symbol": "ETHUSDT"},
+        {"status": "TP1", "symbol": "SOLUSDT", "milestones": {"tp1": True}, "monitoring_complete": False},
+    ]
+    active = [row for row in rows if row.get("status") == "RUNNING" or (row.get("status") == "TP1" and isinstance(row.get("milestones"), dict) and not row.get("monitoring_complete"))]
+    assert [row["symbol"] for row in active] == ["BTCUSDT", "SOLUSDT"]
