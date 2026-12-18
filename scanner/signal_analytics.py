@@ -141,7 +141,7 @@ def record_scan(signals, prices, scan_id=None):
                     _migrate_legacy_record(row)
                     migrated = migrated or before != json.dumps(row, sort_keys=True)
             state["milestones_migrated_v2"] = True
-            changed = True
+            migrated = True
         now = _now()
         now_iso = now.isoformat()
         price_map = prices if isinstance(prices, dict) else {}
