@@ -129,6 +129,10 @@ class TestSignalAnalytics(unittest.TestCase):
         self.assertEqual(result["wins"], 0)
         self.assertEqual(result["losses"], 1)
         self.assertEqual(result["tp1_hit"], 0)  # post-SL TP1 must not enter actual Basic stats
+        self.assertEqual(result["sl_then_tp"], 1)
+        self.assertEqual(result["side_stats"]["LONG"], {"wins": 0, "losses": 1})
+        self.assertAlmostEqual(result["net_pnl_usdt"], -0.05, places=5)
+        self.assertAlmostEqual(result["roi_pct"], -5.0, places=3)
         self.assertEqual(result["no_sl"]["tp1_wins"], 1)  # shadow path still observes it
         self.assertEqual(result["no_sl"]["maximum_drawdown"], 6.0)
         self.assertEqual(result["no_sl"]["maximum_favorable_move"], 6.0)
