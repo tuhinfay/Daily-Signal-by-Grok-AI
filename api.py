@@ -21,7 +21,7 @@ from scanner.risk_sizing import calculate_position_size
 from scanner.forward_validation import evaluate_forward_trades
 from scanner.indicators import add_indicators, get_latest, get_prev
 from scanner.trade_management import adaptive_stop_candidate
-from scanner.movers_analysis import analyze_daily_history
+from scanner.movers_analysis import analyze_daily_history, select_mover_page
 from scanner import db
 from scanner import signal_analytics
 from scanner import exchange_manager
@@ -4947,9 +4947,9 @@ def api_movers_advanced(
     cached = _movers_advanced_cache
     gainers = list(_cache.get("gainers") or [])
     losers = list(_cache.get("losers") or [])
-    symbols = (select_mover_batch(gainers, [], offset=offset, limit=limit) if side == "gainers"
-               else select_mover_batch([], losers, offset=offset, limit=limit) if side == "losers"
-               else select_mover_batch(gainers, losers, offset=offset, limit=limit))
+    symbols = (select_mover_page(gainers, [], offset=offset, limit=limit) if side == "gainers"
+               else select_mover_page([], losers, offset=offset, limit=limit) if side == "losers"
+               else select_mover_page(gainers, losers, offset=offset, limit=limit))
     data = cached.get("data") or {}
     updated_by_symbol = cached.get("updated_by_symbol") or {}
     stale = [
