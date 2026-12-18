@@ -27,7 +27,8 @@ def test_daily_summary_publishes_once_after_2355_bangladesh(monkeypatch):
     now = datetime(2026, 12, 18, 23, 56, tzinfo=ZoneInfo("Asia/Dhaka"))
     result = social.publish_daily_summary(now)
     assert result["binance_square"] == "POSTED"
-    assert len(posted) == 1 and "+0.0250 USDT" in posted[0][1]
+    assert len(posted) == 1 and "Estimated ROI: +2.5000%" in posted[0][1]
+    assert "USDT" not in posted[0][1]
     assert "ROI: +2.5000%" in posted[0][1]
     assert "TP2/TP3 are not separately tracked" in posted[0][1]
     assert "excludes fees" in posted[0][1]
