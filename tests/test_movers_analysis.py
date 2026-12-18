@@ -31,6 +31,20 @@ def test_abnormal_breakout_is_flagged():
     assert result["range_status"] == "Above 7D high"
 
 
+def test_movers_ui_pages_top_lists_without_running_a_signal_scan():
+    from scanner.movers_analysis import select_mover_page
+
+    gainers = [{"symbol": f"G{i}USDT"} for i in range(30)]
+    losers = [{"symbol": f"L{i}USDT"} for i in range(30)]
+    losers[0] = {"symbol": "G20USDT"}
+    assert select_mover_page(gainers, losers, offset=0, limit=2) == [
+        "G0USDT", "G20USDT", "G1USDT", "L1USDT"
+    ]
+    assert select_mover_page(gainers, [], offset=1, limit=2) == [
+        "G1USDT", "G2USDT"
+    ]
+
+
 def test_daily_history_exposes_display_only_atr_adx_and_directional_indicators():
     result = analyze_daily_history(_rows(40), 141.0)
     assert result["available"] is True
