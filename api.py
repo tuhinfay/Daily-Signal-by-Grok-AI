@@ -1540,12 +1540,28 @@ def preview_manual_mover_signal(body: Dict[str, Any]):
     universe = str(body.get("universe") or "both").lower()
     if universe not in ("both", "gainers", "losers"):
         return JSONResponse({"ok": False, "error": "Choose Top Gainers, Top Losers or Both."}, status_code=400)
-    updated_at = float(_cache.get("movers_updated_at") or 0)
-    if not updated_at or time_mod.time() - updated_at > 300:
+    current_groups = _current_mover_groups(_cache)
+    if current_groups is None:
         return JSONResponse({"ok": False, "error": "Current Binance Futures Top Movers data is stale. Refresh market data and try again."}, status_code=409)
     allowed_groups = {"GAINER", "LOSER"} if universe == "both" else {"GAINER" if universe == "gainers" else "LOSER"}
-    candidates = [dict(row) for row in (_cache.get("signals") or [])
-                  if str(row.get("mover_group") or "").upper() in allowed_groups]
+    current_changes = {}
+    for group, key in (("GAINER", "gainers"), ("LOSER", "losers")):
+        for row in list(_cache.get(key) or [])[:MOVER_MEMBERSHIP_PER_SIDE]:
+            if isinstance(row, dict):
+                symbol = _normalize_mover_symbol(row.get("symbol"))
+                if symbol:
+                    current_changes[symbol] = float(row.get("change") or 0)
+    candidates = []
+    for row in (_cache.get("signals") or []):
+        if not isinstance(row, dict):
+            continue
+        symbol = _normalize_mover_symbol(row.get("symbol"))
+        group = current_groups.get(symbol)
+        if group in allowed_groups:
+            candidate = dict(row)
+            candidate["mover_group"] = group
+            candidate["mover_change_pct"] = round(current_changes.get(symbol, 0.0), 2)
+            candidates.append(candidate)
     if not candidates:
         return JSONResponse({"ok": False, "error": "No qualified main signal is currently available for the selected Top Movers group."}, status_code=404)
     candidates.sort(key=lambda row: (int(row.get("score") or 0), str(row.get("created_at") or "")), reverse=True)
