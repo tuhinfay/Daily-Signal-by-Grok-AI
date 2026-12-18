@@ -119,6 +119,12 @@ class OrderFlowTests(unittest.TestCase):
         finally:
             order_flow._history_executor = original
 
+    def test_reconnect_backoff_doubles_and_caps(self):
+        self.assertEqual(order_flow._next_reconnect_delay(3), 6)
+        self.assertEqual(order_flow._next_reconnect_delay(6), 12)
+        self.assertEqual(order_flow._next_reconnect_delay(30), 60)
+        self.assertEqual(order_flow._next_reconnect_delay(60), 60)
+
     def test_funding_signs_are_normalized(self):
         self.assertEqual(order_flow._sign(0.0001), "+")
         self.assertEqual(order_flow._sign(-0.0001), "-")
