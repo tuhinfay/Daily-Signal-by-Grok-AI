@@ -1261,6 +1261,9 @@ def _event_worker() -> None:
                     if not event_id:
                         print(f"[social-publishing] closed trade {queued_payload.get('id') or 'unknown'} is waiting for final PnL")
                     continue
+                # Release repost locks only after the durable trade record confirms
+                # final realized PnL and all exchange execution fee syncs are complete.
+                _release_coin_repost_lock(queued_payload)
 
             results = publish_auto_event(event_type, queued_payload)
             symbol = str(queued_payload.get("symbol") or "unknown")
@@ -1350,8 +1353,8 @@ def enqueue_auto_event(event_type: str, payload: Dict[str, Any]) -> None:
     event_type = str(event_type or "").lower()
     if event_type not in ("signal", "closed", "running"):
         return
-    if event_type == "closed":
-        _release_coin_repost_lock(payload or {})
+    # A close notification may arrive before exchange fees/PnL have synced.
+    # The worker releases the coin lock only after _closed_trade_pnl_ready passes.
     # Avoid waking/starting the worker for events that no enabled platform can post.
     try:
         settings = json.loads(db.get_meta("social_publishing_settings", "{}") or "{}")
