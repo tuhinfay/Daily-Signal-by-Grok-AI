@@ -950,9 +950,10 @@ def _sync_exchange_execution_state():
                         trade_changed = True
                 if row.get("status") == "OPEN":
                     if _exchange_position_poll_due(row):
+                        # Stamp before I/O too, so a failed venue request is not retried every 5s.
+                        row["position_checked_at"] = datetime.now(timezone.utc).isoformat()
                         pos = execution_manager.fetch_position_state(
                             execution=row, exchange_id=exchange_id, mode=mode, side=trade["side"])
-                        row["position_checked_at"] = datetime.now(timezone.utc).isoformat()
                         if pos.get("found"):
                             row["missing_position_checks"] = 0
                             row["actual_position_amount"] = pos.get("contracts")
