@@ -207,7 +207,7 @@ class LiveIndicatorStreamTests(unittest.TestCase):
         }
         self.assertEqual(set(api._active_trade_indicator_bybit_topics()), {
             "kline.5.btcusdt", "kline.15.btcusdt", "kline.60.btcusdt",
-            "kline.60.ethusdt", "kline.240.ethusdt",
+            "kline.15.ethusdt", "kline.60.ethusdt", "kline.240.ethusdt",
         })
 
     def test_indicator_streams_only_subscribe_to_open_trade_timeframes(self):
