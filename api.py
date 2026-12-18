@@ -8153,7 +8153,7 @@ async function loadSignalStrategyAnalytics(){
   Object.entries(values).forEach(([key,value])=>{if(value!==''&&value!=='all')params.set(key,value);});
   const r=await fetch('/api/signal-strategy-analytics?'+params.toString());if(!r.ok)throw new Error('Request failed');
   const d=await r.json();const groups=[['Primary · No Hedge',d.primary],['Hedge Only',d.hedge],['Rejected Setups',d.rejected],['Combined · Primary + Hedge',d.combined]];
-  root.innerHTML=groups.map(([name,g])=>'<div class="metric"><label>'+name+'</label><b>'+Number(g.signals||0)+' signals · '+Number(g.win_rate||0)+'% WR</b><small>'+g.wins+' TP1 · '+g.losses+' SL · '+g.running+' running · '+g.rejected+' rejected</small><small>Gross PNL: '+(Number(g.pnl_usdt||0)>=0?'+':'')+Number(g.pnl_usdt||0).toFixed(6)+' USDT</small></div>').join('');
+  root.innerHTML=groups.map(([name,g])=>'<div class="metric"><label>'+name+'</label><b>'+Number(g.signals||0)+' signals · '+Number(g.win_rate||0)+'% WR</b><small>'+g.tp1_hits+' TP1 · '+g.tp2_hits+' TP2 · '+g.tp3_hits+' TP3 · '+g.losses+' SL</small><small>'+g.running+' running · '+g.rejected+' rejected</small><small>Gross PNL: '+(Number(g.pnl_usdt||0)>=0?'+':'')+Number(g.pnl_usdt||0).toFixed(6)+' USDT</small></div>').join('');
  }catch(e){root.innerHTML='<div class="hint">Strategy analytics temporarily unavailable.</div>';}
 }
 async function clearSignalStrategyAnalytics(){
