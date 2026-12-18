@@ -274,14 +274,13 @@ def save_trades_and_account(trades, acc: Dict[str, float]):
     with _lock:
         if backend == "postgres":
             with _pg_conn() as conn:
-                for trade in trades:
-                    conn.execute(
-                        """
-                        INSERT INTO trades (id, data) VALUES (%s, %s::jsonb)
-                        ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data
-                        """,
-                        (trade["id"], json.dumps(trade)),
-                    )
+                conn.executemany(
+                    """
+                    INSERT INTO trades (id, data) VALUES (%s, %s::jsonb)
+                    ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data
+                    """,
+                    [(trade["id"], json.dumps(trade)) for trade in trades],
+                )
                 conn.execute(
                     "UPDATE account SET balance=%s, equity=%s, realized_pnl=%s, start_balance=%s WHERE id=1",
                     (acc["balance"], acc["equity"], acc["realized_pnl"], acc["start_balance"]),
@@ -289,11 +288,10 @@ def save_trades_and_account(trades, acc: Dict[str, float]):
                 conn.commit()
             return
         con = _sqlite_conn()
-        for trade in trades:
-            con.execute(
-                "INSERT OR REPLACE INTO trades (id, data) VALUES (?, ?)",
-                (trade["id"], json.dumps(trade)),
-            )
+        con.executemany(
+            "INSERT OR REPLACE INTO trades (id, data) VALUES (?, ?)",
+            [(trade["id"], json.dumps(trade)) for trade in trades],
+        )
         con.execute(
             "UPDATE account SET balance=?, equity=?, realized_pnl=?, start_balance=? WHERE id=1",
             (acc["balance"], acc["equity"], acc["realized_pnl"], acc["start_balance"]),
@@ -307,20 +305,18 @@ def save_all_trades(trades: Dict[str, Dict]):
         if backend == "postgres":
             with _pg_conn() as conn:
                 conn.execute("DELETE FROM trades")
-                for t in trades.values():
-                    conn.execute(
-                        "INSERT INTO trades (id, data) VALUES (%s, %s::jsonb)",
-                        (t["id"], json.dumps(t)),
-                    )
+                conn.executemany(
+                    "INSERT INTO trades (id, data) VALUES (%s, %s::jsonb)",
+                    [(t["id"], json.dumps(t)) for t in trades.values()],
+                )
                 conn.commit()
             return
         con = _sqlite_conn()
         con.execute("DELETE FROM trades")
-        for t in trades.values():
-            con.execute(
-                "INSERT INTO trades (id, data) VALUES (?, ?)",
-                (t["id"], json.dumps(t)),
-            )
+        con.executemany(
+            "INSERT INTO trades (id, data) VALUES (?, ?)",
+            [(t["id"], json.dumps(t)) for t in trades.values()],
+        )
         con.commit()
         con.close()
 
