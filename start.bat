@@ -72,6 +72,12 @@ if errorlevel 1 (
 )
 
 echo.
+echo Rotating oversized server logs (10 MB threshold, keep 5 archives)...
+powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\rotate_logs.ps1"
+if errorlevel 1 (
+  echo WARNING: Log rotation could not complete. Startup will continue.
+)
+
 echo Starting Daily Signal hidden in the background...
 echo Waiting for the server health check. Dashboard will NOT be opened.
 echo Logs: logs\server.log and logs\server-error.log
