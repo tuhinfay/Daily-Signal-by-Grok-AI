@@ -1883,7 +1883,8 @@ def _refresh_open_trade_indicators(client, symbol: str, positions: List[Dict[str
         return
     key = _market_symbol_key(symbol)
     now = time_mod.monotonic()
-    if now - _trade_indicator_refresh_at.get(key, 0.0) < _TRADE_INDICATOR_REST_REFRESH_SECONDS:
+    last_refresh = _trade_indicator_refresh_at.get(key)
+    if last_refresh is not None and now - float(last_refresh) < _TRADE_INDICATOR_REST_REFRESH_SECONDS:
         return
     _trade_indicator_refresh_at[key] = now
     frames = {}
