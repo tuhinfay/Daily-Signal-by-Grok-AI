@@ -1386,7 +1386,10 @@ def _social_publishing_defaults():
         "referral_code": "", "result_delay_minutes": 2, "manual_approval": False,
         "signal_time_filter_enabled": True, "signal_time_mode": "ranges",
         "signal_time_ranges": [{"from": "05:00", "to": "00:00"}],
-        "signal_time_hours": [], "signal_time_defaults_version": 1, "coin_daily_limit": 1, "coin_repost_mode": "until_resolved",
+        "signal_time_hours": [], "signal_time_defaults_version": 1,
+        "mover_posting_enabled": False, "mover_posting_universe": "both",
+        "mover_posting_mode": "schedule", "mover_posting_start": "06:00", "mover_posting_end": "00:00",
+        "coin_daily_limit": 1, "coin_repost_mode": "until_resolved",
         "post_template_mode": "default", "post_template_id": "classic",
         "enabled_post_templates": ["classic", "hook_market", "minimal_clean", "analysis_brief",
             "analysis_deep", "no_emoji_pro", "levels_first", "community_question",
@@ -1455,6 +1458,12 @@ def _get_social_publishing_settings():
         defaults["enabled_post_templates"] = list(dict.fromkeys(defaults["enabled_post_templates"] + [row["id"] for row in clean_custom if row["id"] in selected_templates]))
         defaults["hashtag_mode"] = saved.get("hashtag_mode") if saved.get("hashtag_mode") in ("template", "none", "light", "standard", "extended") else "template"
         defaults["follow_mode"] = saved.get("follow_mode") if saved.get("follow_mode") in ("template", "always", "never") else "template"
+        defaults["mover_posting_enabled"] = bool(saved.get("mover_posting_enabled", False))
+        defaults["mover_posting_universe"] = saved.get("mover_posting_universe") if saved.get("mover_posting_universe") in ("both", "gainers", "losers") else "both"
+        defaults["mover_posting_mode"] = saved.get("mover_posting_mode") if saved.get("mover_posting_mode") in ("schedule", "always") else "schedule"
+        for key, fallback in (("mover_posting_start", "06:00"), ("mover_posting_end", "00:00")):
+            value = str(saved.get(key) or fallback)
+            defaults[key] = value if re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", value) else fallback
         saved_event_templates = saved.get("event_post_templates") if isinstance(saved.get("event_post_templates"), dict) else {}
         for category, allowed in social_publishing.EVENT_POST_TEMPLATE_OPTIONS.items():
             row = saved_event_templates.get(category) if isinstance(saved_event_templates.get(category), dict) else {}
@@ -1581,6 +1590,14 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     clean["enabled_post_templates"] = [item for item in selected_templates if item in allowed_templates] or ["classic"]
     clean["hashtag_mode"] = body.get("hashtag_mode") if body.get("hashtag_mode") in ("template", "none", "light", "standard", "extended") else "template"
     clean["follow_mode"] = body.get("follow_mode") if body.get("follow_mode") in ("template", "always", "never") else "template"
+    clean["mover_posting_enabled"] = bool(body.get("mover_posting_enabled", False))
+    clean["mover_posting_universe"] = body.get("mover_posting_universe") if body.get("mover_posting_universe") in ("both", "gainers", "losers") else "both"
+    clean["mover_posting_mode"] = body.get("mover_posting_mode") if body.get("mover_posting_mode") in ("schedule", "always") else "schedule"
+    for key, fallback in (("mover_posting_start", "06:00"), ("mover_posting_end", "00:00")):
+        value = str(body.get(key) or fallback)
+        if not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", value):
+            return JSONResponse({"ok": False, "error": "Use valid Bangladesh time in HH:MM format for Top Gainers/Losers posting."}, status_code=400)
+        clean[key] = value
     incoming_event_templates = body.get("event_post_templates") if isinstance(body.get("event_post_templates"), dict) else {}
     clean["event_post_templates"] = {}
     for category, allowed in social_publishing.EVENT_POST_TEMPLATE_OPTIONS.items():
@@ -7045,6 +7062,14 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <details class="social-platform" id="socialAdvancedSignalSettings">
           <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">⚙️ Advanced · Smart Signal Posting</summary>
           <div class="hint">Live-only posting. Signals found outside your selected hours are skipped, never queued.</div>
+          <div class="social-platform" id="socialMoverPostingSettings">
+            <b>Top Gainers / Losers Signal Posting</b>
+            <span class="hint">Independent from Auto Trade Movers. OFF by default. When enabled, automatic signal posts are limited to the selected Binance Futures Top Movers universe.</span>
+            <label><input type="checkbox" id="social_mover_posting_enabled"> Enable Top Gainers / Losers social posting</label>
+            <div class="row2"><div><label>Coin selection</label><select id="social_mover_posting_universe"><option value="both">Top Gainers + Top Losers</option><option value="gainers">Top Gainers only</option><option value="losers">Top Losers only</option></select></div><div><label>Posting mode</label><select id="social_mover_posting_mode"><option value="schedule">Custom time range (BDT)</option><option value="always">Always ON</option></select></div></div>
+            <div class="row2"><div><label>Start time · Bangladesh</label><input type="time" id="social_mover_posting_start" value="06:00"></div><div><label>End time · Bangladesh</label><input type="time" id="social_mover_posting_end" value="00:00"></div></div>
+            <span class="hint">Default schedule: 06:00–00:00 Bangladesh time (UTC+6). Always ON ignores the time range. Manual posts are not restricted by this schedule.</span>
+          </div>
           <label><input type="checkbox" id="social_signal_time_enabled"> Enable smart posting time filter</label>
           <label>Schedule type</label><select id="social_signal_time_mode" onchange="toggleSocialSignalTimeMode()"><option value="ranges">Custom time ranges</option><option value="hours">Select individual hours</option></select>
           <div id="socialSignalRangesBox"><label>Time ranges · one range per row (Bangladesh time, UTC+6)</label><textarea id="social_signal_time_ranges" rows="3" placeholder="12:00-14:00&#10;19:00-22:00"></textarea><span class="hint">Example: 12:00-14:00 and 19:00-22:00. Overnight ranges are supported, e.g. 22:00-02:00.</span></div>
@@ -7674,6 +7699,11 @@ async function loadSocialPublishingSettings(){
   if(templateSelect&&c.post_template_id)templateSelect.value=c.post_template_id;
   const checks=socialField('social_template_checks');
   if(checks)checks.innerHTML=templateRows.map(([id,name,desc])=>'<label style="display:flex;align-items:flex-start;gap:8px;padding:7px;border:1px solid rgba(125,153,184,.14);border-radius:8px"><input type="checkbox" value="'+id+'" '+((c.enabled_post_templates||['classic']).includes(id)?'checked':'')+' style="margin-top:2px"><span><b>'+name+'</b><small style="display:block;color:#8fa5bb">'+desc+'</small></span></label>').join('');
+  socialField('social_mover_posting_enabled').checked=!!c.mover_posting_enabled;
+  socialField('social_mover_posting_universe').value=c.mover_posting_universe||'both';
+  socialField('social_mover_posting_mode').value=c.mover_posting_mode||'schedule';
+  socialField('social_mover_posting_start').value=c.mover_posting_start||'06:00';
+  socialField('social_mover_posting_end').value=c.mover_posting_end||'00:00';
   socialField('social_signal_time_enabled').checked=!!c.signal_time_filter_enabled;
   socialField('social_signal_time_mode').value=c.signal_time_mode||'ranges';
   socialField('social_signal_time_ranges').value=(c.signal_time_ranges||[]).map(x=>x.from+'-'+x.to).join('\n');
@@ -7732,6 +7762,11 @@ async function saveSocialPublishingSettings(){
  const body={platforms,referral_code:socialField('social_referral_code').value,result_delay_minutes:Number(socialField('social_result_delay').value||2),manual_approval:false,
   signal_time_filter_enabled:socialField('social_signal_time_enabled').checked,signal_time_mode:socialField('social_signal_time_mode').value,
   signal_time_ranges:ranges,signal_time_hours:[...socialField('social_signal_hours').querySelectorAll('input:checked')].map(x=>Number(x.value)),
+  mover_posting_enabled:socialField('social_mover_posting_enabled').checked,
+  mover_posting_universe:socialField('social_mover_posting_universe').value,
+  mover_posting_mode:socialField('social_mover_posting_mode').value,
+  mover_posting_start:socialField('social_mover_posting_start').value||'06:00',
+  mover_posting_end:socialField('social_mover_posting_end').value||'00:00',
   coin_daily_limit:Number(socialField('social_coin_daily_limit').value||1),
   coin_repost_mode:socialField('social_coin_repost_mode').value,
   post_template_mode:socialField('social_post_template_mode').value,post_template_id:socialField('social_post_template_id').value,
