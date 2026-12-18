@@ -577,6 +577,49 @@ if __name__ == "__main__":
 
 
 class ExchangePositionPollingThrottleTests(unittest.TestCase):
+
+
+    def test_native_exchange_tp1_fill_emits_one_win_event_only_after_all_venues_fill(self):
+        from unittest.mock import patch
+
+        trade = {
+            "id": "native-tp1-win-test", "symbol": "BTCUSDT", "side": "LONG",
+            "exchange_mode": "demo", "status": "OPEN", "entry": 100.0,
+            "tp1": 110.0,
+            "exchange_executions": {
+                "binance": {
+                    "status": "OPEN", "actual_position_amount": 0.0,
+                    "take_profit_order_ids": {"tp1": "binance-tp1"},
+                },
+                "bybit": {
+                    "status": "OPEN", "actual_position_amount": 0.0,
+                    "take_profit_order_ids": {"tp1": "bybit-tp1"},
+                },
+            },
+        }
+        venue_status = {"binance": "filled", "bybit": "open"}
+        queued = []
+
+        def order_status(**kwargs):
+            return {"status": venue_status[kwargs["exchange_id"]]}
+
+        with patch.object(api.execution_manager, "fetch_protection_order_status", side_effect=order_status), \
+             patch.object(api.social_publishing, "enqueue_auto_event",
+                          side_effect=lambda event, payload: queued.append((event, payload["id"]))):
+            api._sync_exchange_take_profits(trade, only_slots=("tp1",))
+            self.assertFalse(trade.get("tp1_filled", False))
+            self.assertEqual(queued, [])
+
+            venue_status["bybit"] = "filled"
+            api._sync_exchange_take_profits(trade, only_slots=("tp1",))
+            self.assertTrue(trade["tp1_filled"])
+            self.assertEqual(queued, [("win", "native-tp1-win-test")])
+
+            api._sync_exchange_take_profits(trade, only_slots=("tp1",))
+            self.assertEqual(queued, [("win", "native-tp1-win-test")])
+
+
+
     def test_open_exchange_position_reconciliation_is_throttled_to_ten_seconds(self):
         from datetime import datetime, timedelta, timezone
 
