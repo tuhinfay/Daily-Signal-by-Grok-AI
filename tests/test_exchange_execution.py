@@ -800,3 +800,42 @@ def test_close_history_returns_protective_fill_order_ids_and_fee_adjusted_net_pn
     assert result["close_order_types"] == ["TAKE_PROFIT_MARKET"]
     assert result["net_realized_pnl"] == 10.01
 
+
+
+def test_leverage_tier_cache_survives_memory_cache_reset(monkeypatch):
+    import json
+    import scanner.execution_manager as manager
+
+    store = {}
+    calls = {"count": 0}
+
+    def get_meta(key, default=""):
+        return store.get(key, default)
+
+    def set_meta(key, value):
+        store[key] = value
+
+    monkeypatch.setattr("scanner.db.get_meta", get_meta)
+    monkeypatch.setattr("scanner.db.set_meta", set_meta)
+    manager._LEVERAGE_CACHE.clear()
+
+    class TierClient(FakeExchange):
+        def fetch_leverage_tiers(self, symbols):
+            calls["count"] += 1
+            return {symbols[0]: [{"minNotional": 0, "maxNotional": 10000, "maxLeverage": 40}]}
+
+    client = TierClient()
+    client.load_markets()
+    market = client.market("BTC/USDT:USDT")
+    first = manager._cached_max_tier_leverage(
+        client, "binance", "demo", "BTC/USDT:USDT", market, 250
+    )
+    manager._LEVERAGE_CACHE.clear()
+    second = manager._cached_max_tier_leverage(
+        client, "binance", "demo", "BTC/USDT:USDT", market, 250
+    )
+
+    assert first == second == 40
+    assert calls["count"] == 1
+    saved = json.loads(store["execution_leverage_cache_v1"])
+    assert saved
