@@ -46,5 +46,37 @@ class MemoryBoundTests(unittest.TestCase):
         liquidation_feed._last_prune_at.pop(id(target), None)
 
 
+    def test_order_flow_symbol_state_is_bounded_and_evicts_old_symbols(self):
+        from scanner import order_flow
+
+        with order_flow._lock:
+            order_flow._events.clear()
+            order_flow._last_agg_id.clear()
+            order_flow._coverage_start.clear()
+            order_flow._funding_cache.clear()
+            order_flow._funding_refresh_at.clear()
+            order_flow._cvd_seeded.clear()
+            order_flow._cvd_seed_attempt_at.clear()
+            order_flow._symbol_state_lru.clear()
+            order_flow._events["OLDUSDT"] = __import__("collections").deque([(1, 1.0)])
+            order_flow._funding_cache["OLDUSDT"] = {"rate": 0.01}
+            order_flow._touch_symbol_state_locked("OLDUSDT")
+            with patch.object(order_flow, "_MAX_STATE_SYMBOLS", 2):
+                order_flow._touch_symbol_state_locked("BTCUSDT")
+                order_flow._touch_symbol_state_locked("ETHUSDT")
+                self.assertNotIn("OLDUSDT", order_flow._events)
+                self.assertNotIn("OLDUSDT", order_flow._funding_cache)
+                self.assertEqual(list(order_flow._symbol_state_lru), ["BTCUSDT", "ETHUSDT"])
+                self.assertLessEqual(len(order_flow._symbol_state_lru), 2)
+            order_flow._events.clear()
+            order_flow._last_agg_id.clear()
+            order_flow._coverage_start.clear()
+            order_flow._funding_cache.clear()
+            order_flow._funding_refresh_at.clear()
+            order_flow._cvd_seeded.clear()
+            order_flow._cvd_seed_attempt_at.clear()
+            order_flow._symbol_state_lru.clear()
+
+
 if __name__ == "__main__":
     unittest.main()
