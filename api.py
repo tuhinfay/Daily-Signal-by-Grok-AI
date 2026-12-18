@@ -4256,7 +4256,19 @@ def _persist_live_prices(symbols):
             except Exception as persist_exc:
                 print("[trade-persist] save skipped:", str(persist_exc)[:180])
     _calc_equity()
-    db.save_account(_account)
+    # Mark-price callbacks can arrive several times per second. Account equity
+    # is volatile, but persisting the whole account on every callback creates
+    # avoidable SQLite/PostgreSQL write pressure. Trade status/balance mutations
+    # are persisted by their own paths; this snapshot is refreshed at most every
+    # five seconds from the live-price path.
+    global _live_account_last_persist
+    try:
+        if now - float(_live_account_last_persist or 0) >= 5.0:
+            db.save_account(_account)
+            _live_account_last_persist = now
+    except NameError:
+        db.save_account(_account)
+        _live_account_last_persist = now
 
 
 
