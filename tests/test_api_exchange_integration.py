@@ -574,3 +574,19 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExchangePositionPollingThrottleTests(unittest.TestCase):
+    def test_open_exchange_position_reconciliation_is_throttled_to_ten_seconds(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime(2026, 12, 18, 4, 0, tzinfo=timezone.utc)
+        row = {"position_checked_at": (now - timedelta(seconds=9)).isoformat()}
+        self.assertFalse(api._exchange_position_poll_due(row, now=now))
+        row["position_checked_at"] = (now - timedelta(seconds=10)).isoformat()
+        self.assertTrue(api._exchange_position_poll_due(row, now=now))
+        row["position_checked_at"] = "invalid timestamp"
+        self.assertTrue(api._exchange_position_poll_due(row, now=now))
+        self.assertTrue(api._exchange_position_poll_due({}, now=now))
+
+
