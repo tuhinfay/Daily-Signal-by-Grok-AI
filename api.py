@@ -2993,7 +2993,7 @@ def _run_paper_auto_bot(signals):
         **engine_info,
         "status": "SCANNING",
         "signal_count": len(signals or []),
-        "mover_universe": str(cfg.get("mover_universe") or "both").lower(),
+        "mover_universe": str(cfg.get("mover_universe") or "all").lower(),
         "mover_filter_skips": 0,
         "qualified_candidates": 0,
         "attempted": 0,
