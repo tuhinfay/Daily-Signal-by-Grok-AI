@@ -1393,7 +1393,13 @@ def _social_publishing_defaults():
             "trader_journal", "hashtag_discovery", "premium_thesis", "hook_plan",
             "trade_card", "discussion", "how_read", "long_short_poll", "if_then",
             "risk_lesson", "closed_result", "pretrade_checklist"],
-        "hashtag_mode": "template", "follow_mode": "template"}
+        "hashtag_mode": "template", "follow_mode": "template",
+        "event_post_templates": {
+            "tp_hit": {"template_id": "tp_hit_classic"},
+            "daily_summary": {"template_id": "daily_summary_classic"},
+            "profit": {"template_id": "profit_classic"},
+            "closed_trade": {"template_id": "closed_trade_classic"},
+        }}
 
 
 def _get_social_publishing_settings():
@@ -1449,6 +1455,11 @@ def _get_social_publishing_settings():
         defaults["enabled_post_templates"] = list(dict.fromkeys(defaults["enabled_post_templates"] + [row["id"] for row in clean_custom if row["id"] in selected_templates]))
         defaults["hashtag_mode"] = saved.get("hashtag_mode") if saved.get("hashtag_mode") in ("template", "none", "light", "standard", "extended") else "template"
         defaults["follow_mode"] = saved.get("follow_mode") if saved.get("follow_mode") in ("template", "always", "never") else "template"
+        saved_event_templates = saved.get("event_post_templates") if isinstance(saved.get("event_post_templates"), dict) else {}
+        for category, allowed in social_publishing.EVENT_POST_TEMPLATE_OPTIONS.items():
+            row = saved_event_templates.get(category) if isinstance(saved_event_templates.get(category), dict) else {}
+            candidate = str(row.get("template_id") or defaults["event_post_templates"][category]["template_id"])
+            defaults["event_post_templates"][category] = {"template_id": candidate if candidate in allowed else defaults["event_post_templates"][category]["template_id"]}
         ranges = saved.get("signal_time_ranges") if isinstance(saved.get("signal_time_ranges"), list) else list(defaults["signal_time_ranges"])
         clean_ranges = []
         import re
@@ -1476,6 +1487,18 @@ def get_social_publishing_settings():
 @app.post("/api/social-publishing/preview")
 def preview_social_signal_post(body: Dict[str, Any]):
     settings = _get_social_publishing_settings()
+    category = str(body.get("category") or "").lower()
+    if category in social_publishing.EVENT_POST_TEMPLATE_OPTIONS:
+        row = settings.get("event_post_templates", {}).get(category, {})
+        template_id = str(body.get("template_id") or row.get("template_id") or "")
+        samples = {
+            "tp_hit": {"symbol":"BTCUSDT","side":"LONG","entry":87500,"tp1":88900,"status":"OPEN"},
+            "daily_summary": {"signals":42,"rejected":8,"wins":24,"losses":6,"running":12,"resolved":30,"win_rate":80.0,"estimated_roi":3.25},
+            "profit": {"symbol":"BTCUSDT","side":"LONG","entry":87500,"current_price":88900,"unrealized_pnl":14.2},
+            "closed_trade": {"symbol":"BTCUSDT","side":"LONG","entry":87500,"average_close_price":88900,"realized_pnl":14.2,"status":"CLOSED","tp1_hit":True},
+        }
+        return {"ok": True, "category": category, "template_id": template_id,
+                "text": social_publishing.render_event_post(category, samples[category], template_id)}
     mode = settings.get("post_template_mode", "default")
     custom_rows = settings.get("custom_post_templates") if isinstance(settings.get("custom_post_templates"), list) else []
     custom_by_id = {str(row.get("id")): row for row in custom_rows if isinstance(row, dict) and row.get("id")}
@@ -6894,7 +6917,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 </section>
 
 <section id="tab-movers" style="display:none">
-  <div class="mv-head"><div class="mv-controls"><button type="button" id="moversAdvancedBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(false)" aria-label="Top 20 advanced analysis" title="Top 20 advanced analysis"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg></button><button type="button" id="moversAdvancedAllBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(true)" aria-label="All coins advanced analysis" title="Analyze all coins" ><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z"/><path d="m4 12 8 4 8-4"/><path d="m4 17 8 4 8-4"/></svg></button><button type="button" class="btn dim" onclick="startMoversAdvancedSide(&quot;gainers&quot;)">Gainers Analysis</button><button type="button" class="btn dim" onclick="startMoversAdvancedSide(&quot;losers&quot;)">Losers Analysis</button></div></div>
+  <div class="mv-head"><div class="mv-controls"><button type="button" id="moversAdvancedBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(false)" aria-label="Top 20 advanced analysis" title="Top 20 advanced analysis"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg></button><button type="button" id="moversAdvancedAllBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(true)" aria-label="All coins advanced analysis" title="Analyze all coins" ><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z"/><path d="m4 12 8 4 8-4"/><path d="m4 17 8 4 8-4"/></svg></button> </div></div>
   <div class="sec">Top gainers</div><div class="mv" id="gainers"></div>
   <div class="sec">Top losers</div><div class="mv" id="losers"></div><div class="hint" id="moversAdvancedStatus" style="padding:0 12px 10px"></div><button type="button" id="moversLoadMoreBtn" class="mv-advanced-all" onclick="loadMoreMovers()" style="display:none;margin:0 12px 12px">Show 20 more coins</button>
   <details class="card" id="moverSignalScanPanel" style="margin:10px">
@@ -7074,6 +7097,14 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
             </select></div>
           </div>
           <div class="hint">No template can guarantee viral reach. Extended hashtags are available for testing, but the recommended starting point is Template Hashtags + Template Follow.</div>
+        </details>
+        <details class="social-platform" id="socialEventPostTemplates" open>
+          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">Event Post Templates · Independent</summary>
+          <div class="hint">Each event keeps its own saved template. Changing one category never changes another.</div>
+          <div class="row2"><div><label>TP Hit Post</label><select id="social_event_tp_hit"><option value="tp_hit_classic">TP Hit · Standard</option><option value="tp_hit_compact">TP Hit · Compact</option></select></div><div><label>Daily Summary</label><select id="social_event_daily_summary"><option value="daily_summary_classic">Daily Summary · Detailed</option><option value="daily_summary_compact">Daily Summary · Compact</option></select></div></div>
+          <div class="row2"><div><label>Profit Post</label><select id="social_event_profit"><option value="profit_classic">Profit · Detailed</option><option value="profit_compact">Profit · Compact</option></select></div><div><label>Closed Trade Post</label><select id="social_event_closed_trade"><option value="closed_trade_classic">Closed Trade · Detailed</option><option value="closed_trade_compact">Closed Trade · Compact</option></select></div></div>
+          <div class="row2"><div><label>Preview category</label><select id="social_event_preview_category"><option value="tp_hit">TP Hit</option><option value="daily_summary">Daily Summary</option><option value="profit">Profit</option><option value="closed_trade">Closed Trade</option></select></div><div class="actions" style="align-items:end"><button type="button" class="btn dim" onclick="previewSocialEventTemplate()">Preview selected event</button></div></div>
+          <pre id="socialEventTemplatePreview" class="hint" style="white-space:pre-wrap;max-height:240px;overflow:auto">Choose an event category and preview its selected template.</pre>
         </details>
         <div class="social-platform"><div class="social-platform-head"><b>Telegram API</b><span id="social_telegram_credential_status" class="hint">Not connected</span></div>
           <div class="row2"><div><label>Bot Token</label><input type="password" id="social_telegram_bot_token" autocomplete="new-password" placeholder="Paste Telegram bot token"></div><div><label>Chat ID / Channel @username</label><input id="social_telegram_chat_id" placeholder="@yourchannel or chat ID"></div></div>
@@ -7605,6 +7636,11 @@ async function loadSocialPublishingSettings(){
   socialField('social_post_template_id').value=c.post_template_id||'classic';
   socialField('social_hashtag_mode').value=c.hashtag_mode||'template';
   socialField('social_follow_mode').value=c.follow_mode||'template';
+  const eventTemplates=c.event_post_templates||{};
+  for(const category of ['tp_hit','daily_summary','profit','closed_trade']){
+   const el=socialField('social_event_'+category);
+   if(el)el.value=eventTemplates[category]?.template_id||el.options[0].value;
+  }
   const templateRows=[
    ['classic','01 · Classic Signal','Current approved format · unchanged'],['hook_market','02 · Hook First','Market hook + context'],
    ['minimal_clean','03 · Minimal Clean','Short, low clutter'],['analysis_brief','04 · Analysis Summary','Reason before levels'],
@@ -7690,10 +7726,20 @@ async function saveSocialPublishingSettings(){
   post_template_mode:socialField('social_post_template_mode').value,post_template_id:socialField('social_post_template_id').value,
   custom_post_templates:(socialField('social_custom_template_body').value.trim()?[{id:socialField('social_custom_template_id').value.trim(),name:socialField('social_custom_template_name').value.trim(),body:socialField('social_custom_template_body').value}]:[]),
   enabled_post_templates:[...socialField('social_template_checks').querySelectorAll('input:checked')].map(x=>x.value),
-  hashtag_mode:socialField('social_hashtag_mode').value,follow_mode:socialField('social_follow_mode').value};
+  hashtag_mode:socialField('social_hashtag_mode').value,follow_mode:socialField('social_follow_mode').value,
+  event_post_templates:Object.fromEntries(['tp_hit','daily_summary','profit','closed_trade'].map(category=>[category,{template_id:socialField('social_event_'+category).value}]))};
  try{const r=await fetch('/api/social-publishing/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();
   if(!r.ok||!d.ok)throw new Error(d.error||'Save failed');status.textContent='Publishing preferences saved';toast('Publishing preferences saved');
  }catch(e){status.textContent=e.message||'Save failed';}
+}
+async function previewSocialEventTemplate(){
+ const category=socialField('social_event_preview_category').value,template_id=socialField('social_event_'+category).value;
+ const box=socialField('socialEventTemplatePreview');box.textContent='Generating '+category.replaceAll('_',' ')+' preview…';
+ try{
+  const response=await fetch('/api/social-publishing/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({category,template_id})});
+  const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||'Preview unavailable');
+  box.textContent='Template: '+String(data.template_id||'').replaceAll('_',' ')+'\\n\\n'+String(data.text||'');
+ }catch(error){box.textContent='Preview failed: '+(error.message||'unknown error');}
 }
 async function previewSocialTemplate(){
  const box=socialField('socialTemplatePreview');if(!box)return;
