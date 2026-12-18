@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable
 import hashlib
+import json
 import threading
 import time
 
@@ -49,11 +50,54 @@ def _load_markets_cached(client, exchange_id, mode):
     return markets
 
 
+def _persistent_leverage_cache_key(exchange_id, mode, symbol, notional_usd):
+    raw = "|".join((str(exchange_id).lower(), str(mode).lower(),
+                    str(symbol).upper(), f"{float(notional_usd or 0):.2f}"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+def _read_persistent_leverage_cache(cache_key):
+    """Read a small DB-backed cache; failures never block exchange execution."""
+    try:
+        from scanner import db
+        rows = json.loads(db.get_meta("execution_leverage_cache_v1", "{}") or "{}")
+        item = rows.get(cache_key) if isinstance(rows, dict) else None
+        if not isinstance(item, dict):
+            return None
+        age = max(0.0, time.time() - float(item.get("saved_at") or 0))
+        ttl = 86400.0 if item.get("status") == "ok" else 900.0
+        if age > ttl:
+            return None
+        if item.get("status") == "error":
+            return ("error", str(item.get("value") or "LEVERAGE_TIERS_UNAVAILABLE")[:180])
+        value = float(item.get("value") or 0)
+        return ("ok", value) if value > 0 else None
+    except Exception:
+        return None
+
+
+def _write_persistent_leverage_cache(cache_key, cached_value):
+    try:
+        from scanner import db
+        rows = json.loads(db.get_meta("execution_leverage_cache_v1", "{}") or "{}")
+        if not isinstance(rows, dict):
+            rows = {}
+        status, value = cached_value
+        rows[cache_key] = {"status": status, "value": value, "saved_at": time.time()}
+        # Keep this metadata bounded on long-running installations.
+        if len(rows) > 3000:
+            rows = dict(sorted(rows.items(), key=lambda pair: float(
+                (pair[1] or {}).get("saved_at") or 0), reverse=True)[:2500])
+        db.set_meta("execution_leverage_cache_v1", json.dumps(rows, separators=(",", ":")))
+    except Exception as exc:
+        # The in-memory cache remains useful if the database is temporarily unavailable.
+        print(f"[execution-cache] leverage cache persistence skipped: {str(exc)[:120]}")
+
+
 def _cached_max_tier_leverage(client, exchange_id, mode, symbol, market, notional_usd):
     token = _credential_cache_token(client)
-    if not token:
-        return _max_tier_leverage(client, symbol, market, notional_usd)
-    key = (str(exchange_id), str(mode), token, str(symbol), round(float(notional_usd or 0), 2))
+    key = (str(exchange_id), str(mode), token or "public", str(symbol),
+           round(float(notional_usd or 0), 2))
     now = time.monotonic()
     with _EXECUTION_CACHE_LOCK:
         item = _LEVERAGE_CACHE.get(key)
@@ -63,15 +107,19 @@ def _cached_max_tier_leverage(client, exchange_id, mode, symbol, market, notiona
                 if cached_value[0] == "error":
                     raise RuntimeError(cached_value[1])
                 return cached_value[1]
-            # Backward compatibility with entries created before tagged values.
             return cached_value
-    try:
-        value = _max_tier_leverage(client, symbol, market, notional_usd)
-        cached_value = ("ok", value)
-    except Exception as exc:
-        # Negative-cache unavailable tiers as well, otherwise every scan/trade
-        # repeats the same unsupported endpoint request and warning.
-        cached_value = ("error", str(exc)[:180])
+
+    persistent_key = _persistent_leverage_cache_key(exchange_id, mode, symbol, notional_usd)
+    cached_value = _read_persistent_leverage_cache(persistent_key)
+    if cached_value is None:
+        try:
+            value = _max_tier_leverage(client, symbol, market, notional_usd)
+            cached_value = ("ok", value)
+        except Exception as exc:
+            # Negative-cache unsupported tiers briefly to avoid repeated API calls.
+            cached_value = ("error", str(exc)[:180])
+        _write_persistent_leverage_cache(persistent_key, cached_value)
+
     with _EXECUTION_CACHE_LOCK:
         _LEVERAGE_CACHE[key] = (time.monotonic(), cached_value)
     if cached_value[0] == "error":
