@@ -172,6 +172,44 @@ class LiveIndicatorStreamTests(unittest.TestCase):
         self.assertIsNotNone(self.position.get("management_atr"))
 
 
+
+
+    def test_indicator_rest_fallback_is_throttled_to_sixty_seconds_per_symbol(self):
+        import unittest.mock as mock
+        api._trades = {"trade-1": self.position}
+        client = FakeBinanceClient(self.frames)
+
+        with mock.patch.object(api.time_mod, "monotonic", return_value=1000.0):
+            api._refresh_open_trade_indicators(client, "BTCUSDT", [self.position])
+        first_count = len(client.calls)
+        self.assertEqual(first_count, 5)
+
+        with mock.patch.object(api.time_mod, "monotonic", return_value=1059.0):
+            api._refresh_open_trade_indicators(client, "BTCUSDT", [self.position])
+        self.assertEqual(len(client.calls), first_count)
+
+        with mock.patch.object(api.time_mod, "monotonic", return_value=1061.0):
+            api._refresh_open_trade_indicators(client, "BTCUSDT", [self.position])
+        self.assertEqual(len(client.calls), first_count + 5)
+
+    def test_bybit_backup_topics_match_only_open_trade_timeframes(self):
+        api._trades = {
+            "trade-1": {
+                "id": "trade-1", "symbol": "BTCUSDT", "status": "OPEN",
+                "trade_style": "scalp", "entry_timeframe": "5m",
+                "smart_trailing_timeframe": "15m",
+            },
+            "trade-2": {
+                "id": "trade-2", "symbol": "ETHUSDT", "status": "OPEN",
+                "trade_style": "swing", "entry_timeframe": "1h",
+                "smart_trailing_timeframe": "4h",
+            },
+        }
+        self.assertEqual(set(api._active_trade_indicator_bybit_topics()), {
+            "kline.5.btcusdt", "kline.15.btcusdt", "kline.60.btcusdt",
+            "kline.60.ethusdt", "kline.240.ethusdt",
+        })
+
     def test_indicator_streams_only_subscribe_to_open_trade_timeframes(self):
         api._trades = {
             "trade-1": {
