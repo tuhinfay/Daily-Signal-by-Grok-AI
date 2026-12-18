@@ -1463,7 +1463,7 @@ def _get_social_publishing_settings():
         defaults["mover_posting_mode"] = saved.get("mover_posting_mode") if saved.get("mover_posting_mode") in ("schedule", "always") else "schedule"
         for key, fallback in (("mover_posting_start", "06:00"), ("mover_posting_end", "00:00")):
             value = str(saved.get(key) or fallback)
-            defaults[key] = value if re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", value) else fallback
+            defaults[key] = value if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value) else fallback
         saved_event_templates = saved.get("event_post_templates") if isinstance(saved.get("event_post_templates"), dict) else {}
         for category, allowed in social_publishing.EVENT_POST_TEMPLATE_OPTIONS.items():
             row = saved_event_templates.get(category) if isinstance(saved_event_templates.get(category), dict) else {}
@@ -1531,6 +1531,39 @@ def preview_social_signal_post(body: Dict[str, Any]):
             hashtag_mode=settings.get("hashtag_mode", "template"),
             follow_mode=settings.get("follow_mode", "template"))
     return {"ok": True, "template_id": template_id, "text": text}
+
+
+@app.post("/api/social-publishing/manual-mover-preview")
+def preview_manual_mover_signal(body: Dict[str, Any]):
+    """Load the latest currently tagged main signal from the selected top-mover side."""
+    universe = str(body.get("universe") or "both").lower()
+    if universe not in ("both", "gainers", "losers"):
+        return JSONResponse({"ok": False, "error": "Choose Top Gainers, Top Losers or Both."}, status_code=400)
+    updated_at = float(_cache.get("movers_updated_at") or 0)
+    if not updated_at or time_mod.time() - updated_at > 300:
+        return JSONResponse({"ok": False, "error": "Current Binance Futures Top Movers data is stale. Refresh market data and try again."}, status_code=409)
+    allowed_groups = {"GAINER", "LOSER"} if universe == "both" else {"GAINER" if universe == "gainers" else "LOSER"}
+    candidates = [dict(row) for row in (_cache.get("signals") or [])
+                  if str(row.get("mover_group") or "").upper() in allowed_groups]
+    if not candidates:
+        return JSONResponse({"ok": False, "error": "No qualified main signal is currently available for the selected Top Movers group."}, status_code=404)
+    candidates.sort(key=lambda row: (int(row.get("score") or 0), str(row.get("created_at") or "")), reverse=True)
+    payload = candidates[0]
+    settings = _get_social_publishing_settings()
+    template_id = str(settings.get("post_template_id") or "classic")
+    custom_rows = settings.get("custom_post_templates") if isinstance(settings.get("custom_post_templates"), list) else []
+    custom = next((row for row in custom_rows if isinstance(row, dict) and row.get("id") == template_id), None)
+    if custom:
+        message = social_publishing.render_custom_signal_post(payload, custom)
+    else:
+        if template_id not in social_publishing._SIGNAL_TEMPLATE_IDS:
+            template_id = "classic"
+        message = social_publishing.render_signal_post(payload, template_id,
+            hashtag_mode=settings.get("hashtag_mode", "template"),
+            follow_mode=settings.get("follow_mode", "template"))
+    return {"ok": True, "symbol": payload.get("symbol"), "side": payload.get("side"),
+            "mover_group": payload.get("mover_group"), "mover_change_pct": payload.get("mover_change_pct"),
+            "score": payload.get("score"), "template_id": template_id, "text": message}
 
 
 @app.post("/api/social-publishing/settings")
@@ -3817,7 +3850,27 @@ def run_scan(top_n: int = 12):
             signal_strategy_analytics.record_scan(signals, prices, scan_id=scan_marker)
         except Exception as strategy_exc:
             print("[signal-strategy-analytics] scan update skipped:", str(strategy_exc)[:180])
+        mover_lookup = {}
+        movers_fresh = (time_mod.time() - float(_cache.get("movers_updated_at") or 0)) <= 300
+        if movers_fresh:
+            for group, rows in (("GAINER", _cache.get("gainers") or []), ("LOSER", _cache.get("losers") or [])):
+                for row in list(rows)[:20]:
+                    mover_symbol = str((row or {}).get("symbol") or "").upper().replace("/", "").replace(":USDT", "")
+                    if mover_symbol.endswith("USDT"):
+                        mover_symbol = mover_symbol[:-4]
+                    if mover_symbol:
+                        mover_lookup[mover_symbol] = (group, float((row or {}).get("change") or 0))
         for public_signal in signals:
+            signal_symbol = str(public_signal.get("symbol") or "").upper().replace("/", "").replace(":USDT", "")
+            if signal_symbol.endswith("USDT"):
+                signal_symbol = signal_symbol[:-4]
+            mover_match = mover_lookup.get(signal_symbol)
+            if mover_match:
+                public_signal["mover_group"] = mover_match[0]
+                public_signal["mover_change_pct"] = round(mover_match[1], 2)
+            else:
+                public_signal.pop("mover_group", None)
+                public_signal.pop("mover_change_pct", None)
             try: social_publishing.enqueue_auto_event("signal", public_signal)
             except Exception as social_exc: print("[social-publishing] signal post skipped:", str(social_exc)[:180])
         _run_paper_auto_bot(signals)
@@ -6945,7 +6998,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 </section>
 
 <section id="tab-movers" style="display:none">
-  <div class="mv-head"><div class="mv-controls"><button type="button" id="moversAdvancedBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(false)" aria-label="Top 20 advanced analysis" title="Top 20 advanced analysis"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg></button><button type="button" id="moversAdvancedAllBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(true)" aria-label="All coins advanced analysis" title="Analyze all coins" ><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z"/><path d="m4 12 8 4 8-4"/><path d="m4 17 8 4 8-4"/></svg></button> </div></div>
+  <div class="mv-head"><div class="mv-controls"><button type="button" id="moversAdvancedBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(false)" aria-label="Top 20 movers details" title="Top 20 movers details"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg></button><button type="button" id="moversAdvancedAllBtn" class="mv-advanced-toggle" onclick="toggleMoversAdvanced(true)" aria-label="All coins advanced analysis" title="Analyze all coins" ><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z"/><path d="m4 12 8 4 8-4"/><path d="m4 17 8 4 8-4"/></svg></button> </div></div>
   <div class="sec">Top gainers</div><div class="mv" id="gainers"></div>
   <div class="sec">Top losers</div><div class="mv" id="losers"></div><div class="hint" id="moversAdvancedStatus" style="padding:0 12px 10px"></div><button type="button" id="moversLoadMoreBtn" class="mv-advanced-all" onclick="loadMoreMovers()" style="display:none;margin:0 12px 12px">Show 20 more coins</button>
   <details class="card" id="moverSignalScanPanel" style="margin:10px">
@@ -7155,6 +7208,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <span class="hint">Square has no documented read-only key test endpoint. This checks saved-key status; a real post is the publishing test.</span></div>
         <div class="social-platform"><div class="social-platform-head"><b>Manual Public Post</b><span class="hint">Publishes immediately</span></div>
           <label>Platform</label><select id="social_manual_platform"><option value="telegram">Telegram</option><option value="facebook">Facebook Page</option><option value="binance_square">Binance Square</option></select>
+          <label>Manual signal source · optional</label><div class="row2"><select id="social_manual_mover_source"><option value="both">Latest qualified signal · Top Gainers + Losers</option><option value="gainers">Latest qualified Top Gainer signal</option><option value="losers">Latest qualified Top Loser signal</option></select><button type="button" class="btn dim" onclick="loadManualMoverSignal()">Load signal into post</button></div>
           <label>Post text</label><textarea id="social_manual_text" rows="5" maxlength="12000" placeholder="Write the post you want to publish..."></textarea>
           <label>Image attachment (optional · JPG / PNG / WEBP / GIF · max 8 MB)</label><input type="file" id="social_manual_attachment" accept="image/jpeg,image/png,image/webp,image/gif">
           <div class="actions"><button class="btn good" onclick="publishManualSocialPost()">Publish Now</button><span id="socialManualStatus" class="hint">Text-only or image + caption. This action publishes a real post.</span></div></div>
@@ -7728,6 +7782,15 @@ async function testSocialCredentials(platform){
  try{const r=await fetch('/api/social-publishing/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({platform})}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Connection test failed');
   status.textContent=d.verification==='manual_post_required'?'Key saved · actual post required':'Connected · '+(d.account||'Verified');toast(status.textContent);
  }catch(e){status.textContent=e.message||'Connection failed';}
+}
+async function loadManualMoverSignal(){
+ const status=socialField('socialManualStatus');status.textContent='Finding latest qualified Top Movers signal…';
+ try{
+  const r=await fetch('/api/social-publishing/manual-mover-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({universe:socialField('social_manual_mover_source').value})});
+  const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'No matching mover signal');
+  socialField('social_manual_text').value=d.text||'';
+  status.textContent='Loaded '+d.symbol+' · '+d.mover_group+' · '+(Number(d.mover_change_pct)>=0?'+':'')+d.mover_change_pct+'% · Score '+d.score+'. Review and publish manually.';
+ }catch(e){status.textContent=e.message||'Could not load mover signal';}
 }
 async function publishManualSocialPost(){
  const platform=socialField('social_manual_platform').value,text=socialField('social_manual_text').value.trim(),status=socialField('socialManualStatus'),file=socialField('social_manual_attachment')?.files?.[0];
@@ -8516,7 +8579,7 @@ async function startMoversAdvanced(all){
  const top=document.getElementById('moversAdvancedBtn'),every=document.getElementById('moversAdvancedAllBtn');
  if(top)top.setAttribute('aria-pressed',String(!all));
  if(every)every.setAttribute('aria-pressed',String(!!all));
- if(status)status.textContent=all?'Starting all Movers analysis in small batches…':window._moversAdvancedSide==='gainers'?'Starting Top 20 Gainers analysis…':window._moversAdvancedSide==='losers'?'Starting Top 20 Losers analysis…':'Starting Top 20 Gainers + Top 20 Losers analysis…';
+ if(status)status.textContent=all?'Loading all Movers in small batches…':window._moversAdvancedSide==='gainers'?'Loading Top 20 Gainers…':window._moversAdvancedSide==='losers'?'Loading Top 20 Losers…':'Loading Top 20 Gainers + Top 20 Losers…';
  loadMovers();
  await requestMoversAdvanced();
 }
