@@ -169,3 +169,58 @@ def test_incomplete_closed_event_does_not_release_coin_repost_lock(monkeypatch):
     })
 
     assert released == []
+
+
+def test_win_post_is_a_separate_tp1_milestone_template():
+    text = social.render_win_trade_post({
+        "symbol": "SOLUSDT", "side": "LONG", "entry": 100,
+        "tp1": 110, "status": "OPEN",
+    })
+    assert "SOL" in text and "TP1 HIT" in text
+    assert "LONG" in text and "Entry 100" in text and "TP1 110" in text
+    assert "remaining position continues" in text
+    assert "Realized result" not in text
+
+
+def test_win_event_posts_once_per_trade_when_platform_win_toggle_is_enabled(monkeypatch):
+    state = {}
+    settings = {
+        "hashtag_mode": "light",
+        "platforms": {
+            "telegram": {
+                "enabled": True, "win_enabled": True,
+                "daily_limit": 100, "min_gap_minutes": 0,
+            }
+        },
+    }
+    monkeypatch.setattr(
+        social.db, "get_meta",
+        lambda key, default="{}": json.dumps(
+            settings if key == "social_publishing_settings" else state
+        ),
+    )
+    monkeypatch.setattr(
+        social.db, "set_meta",
+        lambda key, value: state.update(json.loads(value))
+        if key == "social_publishing_state_v1" else None,
+    )
+    posted = []
+    monkeypatch.setattr(
+        social, "publish_post",
+        lambda platform, text, *args, **kwargs: posted.append((platform, text)) or {"ok": True},
+    )
+    monkeypatch.setattr(social, "render_binance_trade_card", lambda payload: None)
+    payload = {
+        "id": "trade-win-1", "symbol": "SOLUSDT", "side": "LONG",
+        "entry": 100, "tp1": 110, "status": "OPEN",
+    }
+
+    first = social.publish_auto_event("win", payload)
+    second = social.publish_auto_event("win", payload)
+
+    assert first == {"telegram": "POSTED"}
+    assert second == {}
+    assert len(posted) == 1
+    assert "TP1 HIT" in posted[0][1]
+
+
