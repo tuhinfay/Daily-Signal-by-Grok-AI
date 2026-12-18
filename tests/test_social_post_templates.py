@@ -106,6 +106,31 @@ class TestSocialPostTemplates(unittest.TestCase):
         self.assertIn("TP2  2.29 (+2.55%)", text)
 
 
+    def test_event_template_categories_have_independent_renderers(self):
+        tp = {"symbol": "BTCUSDT", "side": "LONG", "entry": 100, "tp1": 110, "status": "OPEN"}
+        closed = {"symbol": "BTCUSDT", "side": "LONG", "entry": 100, "average_close_price": 110,
+                  "realized_pnl": 10, "status": "CLOSED", "tp1_hit": True}
+        profit = {"symbol": "BTCUSDT", "side": "LONG", "entry": 100, "current_price": 105,
+                  "unrealized_pnl": 5}
+        summary = {"signals": 20, "rejected": 2, "wins": 12, "losses": 3, "running": 5,
+                   "resolved": 15, "win_rate": 80, "estimated_roi": 2.5}
+        for category, payload in (("tp_hit", tp), ("closed_trade", closed),
+                                  ("profit", profit), ("daily_summary", summary)):
+            with self.subTest(category=category):
+                options = social_publishing.EVENT_POST_TEMPLATE_OPTIONS[category]
+                self.assertEqual(len(options), 2)
+                standard = social_publishing.render_event_post(category, payload, next(x for x in options if x.endswith("_classic")))
+                compact = social_publishing.render_event_post(category, payload, next(x for x in options if x.endswith("_compact")))
+                self.assertTrue(standard.strip())
+                self.assertTrue(compact.strip())
+                self.assertNotEqual(standard, compact)
+
+    def test_unknown_event_template_falls_back_to_category_default(self):
+        payload = {"symbol": "BTCUSDT", "side": "LONG", "entry": 100, "tp1": 110}
+        actual = social_publishing.render_event_post("tp_hit", payload, "not_a_tp_template")
+        expected = social_publishing.render_event_post("tp_hit", payload, "tp_hit_classic")
+        self.assertEqual(actual, expected)
+
     def test_coin_hashtag_is_kept_even_in_coin_only_mode(self):
         text = social_publishing.render_signal_post(self.signal, "minimal_clean", hashtag_mode="none")
         self.assertTrue(text.endswith("#BTC"))
