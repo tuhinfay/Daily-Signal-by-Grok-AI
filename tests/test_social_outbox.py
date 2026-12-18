@@ -5,6 +5,33 @@ from datetime import datetime, timezone
 import scanner.social_publishing as social
 
 
+def test_closed_trade_releases_coin_repost_lock(monkeypatch):
+    state = {"_coin_open": {"telegram:SOL": "2026-12-18T00:00:00+00:00", "binance_square:SOL": "2026-12-18T00:00:00+00:00", "facebook:BTC": "2026-12-18T00:00:00+00:00"}}
+    writes = []
+    monkeypatch.setattr(social.db, "get_meta", lambda key, default="{}": json.dumps(state))
+    monkeypatch.setattr(social.db, "set_meta", lambda key, value: writes.append(json.loads(value)))
+    social._release_coin_repost_lock({"symbol": "SOLUSDT", "status": "CLOSED"})
+    assert writes[-1]["_coin_open"] == {"facebook:BTC": "2026-12-18T00:00:00+00:00"}
+
+
+def test_daily_summary_publishes_once_after_2355_bangladesh(monkeypatch):
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    state = {}
+    settings = {"platforms": {"binance_square": {"enabled": True, "daily_summary_enabled": True, "daily_limit": 100, "min_gap_minutes": 0}}}
+    monkeypatch.setattr(social.db, "get_meta", lambda key, default="{}": json.dumps(settings) if key == "social_publishing_settings" else json.dumps(state))
+    monkeypatch.setattr(social.db, "set_meta", lambda key, value: state.update(json.loads(value)))
+    monkeypatch.setattr("scanner.signal_strategy_analytics.summary", lambda filters: {"combined": {"signals": 12, "wins": 7, "losses": 3, "running": 2, "resolved": 10, "win_rate": 70.0, "pnl_usdt": 0.025}, "rejected": {"signals": 1}})
+    posted = []
+    monkeypatch.setattr(social, "publish_post", lambda platform, message: posted.append((platform, message)) or {"ok": True})
+    now = datetime(2026, 12, 18, 23, 56, tzinfo=ZoneInfo("Asia/Dhaka"))
+    result = social.publish_daily_summary(now)
+    assert result["binance_square"] == "POSTED"
+    assert len(posted) == 1 and "250.00 USDT" in posted[0][1]
+    assert "excludes fees" in posted[0][1]
+    assert social.publish_daily_summary(now) == {}
+    assert len(posted) == 1
+
 def test_new_signal_is_transient_and_not_saved_to_outbox(monkeypatch):
     pending = queue.Queue()
     writes = []
