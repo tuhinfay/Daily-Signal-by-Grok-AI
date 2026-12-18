@@ -131,6 +131,37 @@ class TestSocialPostTemplates(unittest.TestCase):
         expected = social_publishing.render_event_post("tp_hit", payload, "tp_hit_classic")
         self.assertEqual(actual, expected)
 
+    def test_mover_social_posting_is_off_by_default_and_preserves_normal_signals(self):
+        from datetime import datetime, timezone
+        payload = {**self.signal, "mover_group": "GAINER"}
+        now = datetime(2026, 12, 18, 0, 30, tzinfo=timezone.utc)  # 06:30 Bangladesh
+        self.assertTrue(social_publishing.mover_signal_post_allowed({}, payload, now))
+        self.assertTrue(social_publishing.mover_signal_post_allowed(
+            {"mover_posting_enabled": False, "mover_posting_universe": "losers"}, payload, now))
+
+    def test_mover_social_posting_filters_group_and_bangladesh_schedule(self):
+        from datetime import datetime, timezone
+        settings = {"mover_posting_enabled": True, "mover_posting_universe": "gainers",
+                    "mover_posting_mode": "schedule", "mover_posting_start": "06:00",
+                    "mover_posting_end": "00:00"}
+        gainer = {**self.signal, "mover_group": "GAINER"}
+        loser = {**self.signal, "mover_group": "LOSER"}
+        in_window = datetime(2026, 12, 18, 0, 30, tzinfo=timezone.utc)  # 06:30 Bangladesh
+        before_window = datetime(2026, 12, 17, 23, 30, tzinfo=timezone.utc)  # 05:30 Bangladesh
+        self.assertTrue(social_publishing.mover_signal_post_allowed(settings, gainer, in_window))
+        self.assertFalse(social_publishing.mover_signal_post_allowed(settings, loser, in_window))
+        self.assertFalse(social_publishing.mover_signal_post_allowed(settings, gainer, before_window))
+        self.assertFalse(social_publishing.mover_signal_post_allowed(settings, self.signal, in_window))
+
+    def test_mover_social_posting_always_mode_ignores_schedule(self):
+        from datetime import datetime, timezone
+        settings = {"mover_posting_enabled": True, "mover_posting_universe": "both",
+                    "mover_posting_mode": "always", "mover_posting_start": "06:00",
+                    "mover_posting_end": "00:00"}
+        at_night = datetime(2026, 12, 18, 18, 30, tzinfo=timezone.utc)  # 00:30 Bangladesh
+        self.assertTrue(social_publishing.mover_signal_post_allowed(
+            settings, {**self.signal, "mover_group": "LOSER"}, at_night))
+
     def test_coin_hashtag_is_kept_even_in_coin_only_mode(self):
         text = social_publishing.render_signal_post(self.signal, "minimal_clean", hashtag_mode="none")
         self.assertTrue(text.endswith("#BTC"))
