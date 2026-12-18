@@ -220,7 +220,7 @@ def record_scan(signals, prices, scan_id=None):
     price_map = prices if isinstance(prices, dict) else {}
 
     # One active-row read per scan; do not query the same symbol for every signal.
-    active = _query("SELECT data FROM signal_strategy_records WHERE status IN ('RUNNING','TP1')")
+    active = [row for row in _query("SELECT data FROM signal_strategy_records WHERE status IN ('RUNNING','TP1')") if row.get("status") == "RUNNING" or (row.get("status") == "TP1" and isinstance(row.get("milestones"), dict) and not row.get("monitoring_complete"))]
     by_symbol = {}
     for row in active:
         by_symbol.setdefault(row["symbol"], []).append(row)
