@@ -332,6 +332,23 @@ class AutoTradeMoverUniverseTests(unittest.TestCase):
             "BTCUSDT", {"mover_universe": "losers"}, self.cache, now=1100.0
         )[0])
 
+    def test_auto_trade_uses_same_visible_top20_membership_as_main_signals(self):
+        self.cache["gainers"] = [{"symbol": f"G{i}USDT"} for i in range(21)]
+        self.cache["losers"] = [{"symbol": f"L{i}USDT"} for i in range(21)]
+        self.assertTrue(api._auto_trade_mover_universe_allows(
+            "G19USDT", {"mover_universe": "gainers"}, self.cache, now=1100.0
+        )[0])
+        self.assertFalse(api._auto_trade_mover_universe_allows(
+            "G20USDT", {"mover_universe": "gainers"}, self.cache, now=1100.0
+        )[0])
+        self.assertTrue(api._auto_trade_mover_universe_allows(
+            "L19/USDT", {"mover_universe": "losers"}, self.cache, now=1100.0
+        )[0])
+        groups = api._current_mover_groups(self.cache, now=1100.0)
+        self.assertEqual(groups["G19"], "GAINER")
+        self.assertEqual(groups["L19"], "LOSER")
+        self.assertNotIn("G20", groups)
+
     def test_movers_only_modes_fail_closed_when_list_is_stale(self):
         allowed, reason = api._auto_trade_mover_universe_allows(
             "BTCUSDT", {"mover_universe": "both"}, self.cache, now=1301.0
