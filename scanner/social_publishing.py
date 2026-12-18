@@ -1174,11 +1174,11 @@ def publish_daily_summary(now=None) -> Dict[str, str]:
         pnl_1usdt = float(combined.get("pnl_usdt") or 0)
         estimated_pnl = pnl_1usdt * 10000.0
         message = (
-            "DAILY SIGNAL SUMMARY · LAST 24H\\n"
-            f"Signals: {signals} · Rejected: {rejected}\\n"
-            f"TP1 wins: {wins} · SL: {losses} · Running: {running}\\n"
-            f"Win rate: {win_rate:.2f}% ({resolved} resolved)\\n"
-            f"Estimated gross PnL: {estimated_pnl:+.2f} USDT\\n"
+            "DAILY SIGNAL SUMMARY · LAST 24H\n"
+            f"Signals: {signals} · Rejected: {rejected}\n"
+            f"TP1 wins: {wins} · SL: {losses} · Running: {running}\n"
+            f"Win rate: {win_rate:.2f}% ({resolved} resolved)\n"
+            f"Estimated gross PnL: {estimated_pnl:+.2f} USDT\n"
             "Estimate assumes 10,000 USDT notional per signal; excludes fees, funding and slippage. "
             "Not an account balance or realized exchange PnL."
         )
