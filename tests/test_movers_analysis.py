@@ -76,7 +76,7 @@ def test_independent_movers_signal_scan_is_separate_and_processes_a_small_batch(
                 "gainers": [
                     {"symbol": f"G{i}USDT", "change": 5 - i, "volume": 50_000_000, "price": 100}
                     for i in range(5)
-                ],
+                ] + [{"symbol": "NOVOLUMEUSDT", "change": 99, "volume": 0, "price": 1}],
                 "losers": [
                     {"symbol": f"L{i}USDT", "change": -5 + i, "volume": 50_000_000, "price": 100}
                     for i in range(5)
@@ -131,6 +131,7 @@ def test_independent_movers_signal_scan_is_separate_and_processes_a_small_batch(
 
         assert api._movers_signal_state["enabled"] is True
         assert api._movers_signal_state["processed_batches"] == 1
+        assert api._movers_signal_state["candidate_count"] == 10
 
         # A second scheduled batch advances independently on both ranking lists.
         assert api.run_movers_signal_scan(force=True) is True
