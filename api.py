@@ -878,6 +878,22 @@ def _apply_exchange_realized_accounting(trade: Dict[str, Any]) -> float:
     return delta
 
 
+_EXCHANGE_POSITION_POLL_SECONDS = 10.0
+
+
+def _exchange_position_poll_due(row: Dict[str, Any], now=None) -> bool:
+    """Throttle expensive per-position REST reconciliation while keeping closure detection bounded."""
+    stamp = (row or {}).get("position_checked_at")
+    if not stamp:
+        return True
+    try:
+        checked_at = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        current = now or datetime.now(timezone.utc)
+        return (current - checked_at).total_seconds() >= _EXCHANGE_POSITION_POLL_SECONDS
+    except (TypeError, ValueError):
+        return True
+
+
 def _sync_exchange_execution_state():
     """Reconcile pending orders and open positions from each selected venue."""
     changed = 0
@@ -933,107 +949,108 @@ def _sync_exchange_execution_state():
                             row["protection_reconcile_error"] = str(protection_exc)[:180]
                         trade_changed = True
                 if row.get("status") == "OPEN":
-                    pos = execution_manager.fetch_position_state(
-                        execution=row, exchange_id=exchange_id, mode=mode, side=trade["side"])
-                    row["position_checked_at"] = datetime.now(timezone.utc).isoformat()
-                    if pos.get("found"):
-                        row["missing_position_checks"] = 0
-                        row["actual_position_amount"] = pos.get("contracts")
-                        row["actual_entry_price"] = pos.get("entry_price")
-                        row["actual_mark_price"] = pos.get("mark_price")
-                        row["actual_leverage"] = pos.get("leverage")
-                        row["actual_liquidation_price"] = pos.get("liquidation_price")
-                        row["actual_unrealized_pnl"] = pos.get("unrealized_pnl")
-                        row["actual_stop_loss"] = pos.get("stop_loss")
-                        row["actual_take_profit"] = pos.get("take_profit")
-                        configured_trailing = float(trade.get("callback_rate") or trade.get("trailing_pct") or 0)
-                        configured_activation = float(trade.get("trailing_activation_price") or trade.get("entry") or 0)
-                        if (not trade.get("trailing_activation_price") and not trade.get("tp1_filled")
-                                and trade.get("profit_lock_enabled") and float(trade.get("profit_activation_pct") or 0) > 0):
-                            activation_pct = float(trade.get("profit_activation_pct") or 0) / 100.0
-                            avg_entry = float(trade.get("entry") or pos.get("entry_price") or 0)
-                            configured_activation = avg_entry * (1 + activation_pct if str(trade.get("side")).upper() == "LONG" else 1 - activation_pct)
-                        actual_contracts = float(pos.get("contracts") or 0)
-                        if configured_trailing >= 0.1:
-                            needs_trailing_update = _native_trailing_config_needs_update(
-                                row, exchange_id, min(configured_trailing, 5.0),
-                                configured_activation, actual_contracts)
-                            last_attempt = row.get("native_trailing_last_attempt")
-                            retry_ready = True
-                            if last_attempt:
-                                try:
-                                    retry_ready = (datetime.now(timezone.utc) - datetime.fromisoformat(last_attempt)).total_seconds() >= 30
-                                except Exception:
-                                    retry_ready = True
-                            if needs_trailing_update and retry_ready:
-                                row["native_trailing_last_attempt"] = datetime.now(timezone.utc).isoformat()
-                                try:
-                                    row.update(execution_manager.update_position_trailing(
-                                        execution=row, exchange_id=exchange_id, mode=mode,
-                                        side=trade["side"], callback_rate=min(configured_trailing, 5.0),
-                                        activation_price=configured_activation))
-                                    row.pop("native_trailing_error", None)
-                                except Exception as trailing_exc:
-                                    # Keep the last confirmed exchange-side protection state.
-                                    # A failed update must not make an existing trailing order look removed.
-                                    row["native_trailing_error"] = str(trailing_exc)[:220]
-                                trade_changed = True
-                        row["leverage_verified"] = bool(pos.get("leverage") is not None and int(float(pos.get("leverage"))) == int(row.get("leverage") or 0))
-                        expected_sl = float(row.get("stop_loss") or 0)
-                        expected_tp = float(row.get("take_profit") or 0)
-                        actual_sl = float(pos.get("stop_loss") or 0)
-                        actual_tp = float(pos.get("take_profit") or 0)
-                        row["protection_verified"] = bool(actual_sl > 0 and abs(actual_sl - expected_sl) / expected_sl < 0.002 if expected_sl > 0 else False) and (expected_tp <= 0 or (actual_tp > 0 and abs(actual_tp - expected_tp) / expected_tp < 0.002))
-                        trade.setdefault("leverage_verified_by_exchange", {})[exchange_id] = row["leverage_verified"]
-                        trade.setdefault("protection_verified_by_exchange", {})[exchange_id] = row["protection_verified"]
-                    else:
-                        row["missing_position_checks"] = int(row.get("missing_position_checks") or 0) + 1
-                        if row["missing_position_checks"] >= 2:
-                            last_checked = row.get("close_history_checked_at")
-                            should_retry_history = True
-                            if last_checked:
-                                try:
-                                    should_retry_history = (datetime.now(timezone.utc) - datetime.fromisoformat(last_checked)).total_seconds() >= 10
-                                except Exception:
-                                    should_retry_history = True
-                            row["status"] = "CLOSED"
-                            row["close_reason"] = "EXCHANGE_POSITION_CLOSED"
-                            row.setdefault("closed_at", datetime.now(timezone.utc).isoformat())
-                            if row.get("protection_reconcile_pending") or not row.get("protection_cleanup_checked_at"):
-                                try:
-                                    cleanup = execution_manager.cancel_protection_orders(
-                                        execution={**row, "side": trade["side"]}, exchange_id=exchange_id, mode=mode)
-                                    row.update(cleanup)
-                                    row["protection_reconcile_pending"] = bool(row.get("stale_protection_order_ids"))
-                                    row["protection_cleanup_checked_at"] = datetime.now(timezone.utc).isoformat()
-                                    row.pop("protection_cleanup_error", None)
-                                except Exception as cleanup_exc:
-                                    row["protection_reconcile_pending"] = True
-                                    row["protection_cleanup_error"] = str(cleanup_exc)[:220]
-                            if should_retry_history:
-                                try:
-                                    close_summary = execution_manager.fetch_position_close_summary(
-                                        execution=row, exchange_id=exchange_id, mode=mode,
-                                        side=trade["side"], entry_price=row.get("actual_entry_price") or row.get("average_price"))
-                                    row["close_history_checked_at"] = datetime.now(timezone.utc).isoformat()
-                                    if close_summary.get("available"):
-                                        row.update({
-                                            "actual_close_price": close_summary.get("close_price"),
-                                            "actual_closed_amount": close_summary.get("closed_amount"),
-                                            "gross_realized_pnl": close_summary.get("gross_realized_pnl"),
-                                            "trading_fees": close_summary.get("trading_fees"),
-                                            "funding_pnl": close_summary.get("funding_pnl"),
-                                            "net_realized_pnl": close_summary.get("net_realized_pnl"),
-                                            "accounting_status": close_summary.get("accounting_status"),
-                                            "close_history_pending": close_summary.get("net_realized_pnl") is None,
-                                        })
-                                    else:
+                    if _exchange_position_poll_due(row):
+                        pos = execution_manager.fetch_position_state(
+                            execution=row, exchange_id=exchange_id, mode=mode, side=trade["side"])
+                        row["position_checked_at"] = datetime.now(timezone.utc).isoformat()
+                        if pos.get("found"):
+                            row["missing_position_checks"] = 0
+                            row["actual_position_amount"] = pos.get("contracts")
+                            row["actual_entry_price"] = pos.get("entry_price")
+                            row["actual_mark_price"] = pos.get("mark_price")
+                            row["actual_leverage"] = pos.get("leverage")
+                            row["actual_liquidation_price"] = pos.get("liquidation_price")
+                            row["actual_unrealized_pnl"] = pos.get("unrealized_pnl")
+                            row["actual_stop_loss"] = pos.get("stop_loss")
+                            row["actual_take_profit"] = pos.get("take_profit")
+                            configured_trailing = float(trade.get("callback_rate") or trade.get("trailing_pct") or 0)
+                            configured_activation = float(trade.get("trailing_activation_price") or trade.get("entry") or 0)
+                            if (not trade.get("trailing_activation_price") and not trade.get("tp1_filled")
+                                    and trade.get("profit_lock_enabled") and float(trade.get("profit_activation_pct") or 0) > 0):
+                                activation_pct = float(trade.get("profit_activation_pct") or 0) / 100.0
+                                avg_entry = float(trade.get("entry") or pos.get("entry_price") or 0)
+                                configured_activation = avg_entry * (1 + activation_pct if str(trade.get("side")).upper() == "LONG" else 1 - activation_pct)
+                            actual_contracts = float(pos.get("contracts") or 0)
+                            if configured_trailing >= 0.1:
+                                needs_trailing_update = _native_trailing_config_needs_update(
+                                    row, exchange_id, min(configured_trailing, 5.0),
+                                    configured_activation, actual_contracts)
+                                last_attempt = row.get("native_trailing_last_attempt")
+                                retry_ready = True
+                                if last_attempt:
+                                    try:
+                                        retry_ready = (datetime.now(timezone.utc) - datetime.fromisoformat(last_attempt)).total_seconds() >= 30
+                                    except Exception:
+                                        retry_ready = True
+                                if needs_trailing_update and retry_ready:
+                                    row["native_trailing_last_attempt"] = datetime.now(timezone.utc).isoformat()
+                                    try:
+                                        row.update(execution_manager.update_position_trailing(
+                                            execution=row, exchange_id=exchange_id, mode=mode,
+                                            side=trade["side"], callback_rate=min(configured_trailing, 5.0),
+                                            activation_price=configured_activation))
+                                        row.pop("native_trailing_error", None)
+                                    except Exception as trailing_exc:
+                                        # Keep the last confirmed exchange-side protection state.
+                                        # A failed update must not make an existing trailing order look removed.
+                                        row["native_trailing_error"] = str(trailing_exc)[:220]
+                                    trade_changed = True
+                            row["leverage_verified"] = bool(pos.get("leverage") is not None and int(float(pos.get("leverage"))) == int(row.get("leverage") or 0))
+                            expected_sl = float(row.get("stop_loss") or 0)
+                            expected_tp = float(row.get("take_profit") or 0)
+                            actual_sl = float(pos.get("stop_loss") or 0)
+                            actual_tp = float(pos.get("take_profit") or 0)
+                            row["protection_verified"] = bool(actual_sl > 0 and abs(actual_sl - expected_sl) / expected_sl < 0.002 if expected_sl > 0 else False) and (expected_tp <= 0 or (actual_tp > 0 and abs(actual_tp - expected_tp) / expected_tp < 0.002))
+                            trade.setdefault("leverage_verified_by_exchange", {})[exchange_id] = row["leverage_verified"]
+                            trade.setdefault("protection_verified_by_exchange", {})[exchange_id] = row["protection_verified"]
+                        else:
+                            row["missing_position_checks"] = int(row.get("missing_position_checks") or 0) + 1
+                            if row["missing_position_checks"] >= 2:
+                                last_checked = row.get("close_history_checked_at")
+                                should_retry_history = True
+                                if last_checked:
+                                    try:
+                                        should_retry_history = (datetime.now(timezone.utc) - datetime.fromisoformat(last_checked)).total_seconds() >= 10
+                                    except Exception:
+                                        should_retry_history = True
+                                row["status"] = "CLOSED"
+                                row["close_reason"] = "EXCHANGE_POSITION_CLOSED"
+                                row.setdefault("closed_at", datetime.now(timezone.utc).isoformat())
+                                if row.get("protection_reconcile_pending") or not row.get("protection_cleanup_checked_at"):
+                                    try:
+                                        cleanup = execution_manager.cancel_protection_orders(
+                                            execution={**row, "side": trade["side"]}, exchange_id=exchange_id, mode=mode)
+                                        row.update(cleanup)
+                                        row["protection_reconcile_pending"] = bool(row.get("stale_protection_order_ids"))
+                                        row["protection_cleanup_checked_at"] = datetime.now(timezone.utc).isoformat()
+                                        row.pop("protection_cleanup_error", None)
+                                    except Exception as cleanup_exc:
+                                        row["protection_reconcile_pending"] = True
+                                        row["protection_cleanup_error"] = str(cleanup_exc)[:220]
+                                if should_retry_history:
+                                    try:
+                                        close_summary = execution_manager.fetch_position_close_summary(
+                                            execution=row, exchange_id=exchange_id, mode=mode,
+                                            side=trade["side"], entry_price=row.get("actual_entry_price") or row.get("average_price"))
+                                        row["close_history_checked_at"] = datetime.now(timezone.utc).isoformat()
+                                        if close_summary.get("available"):
+                                            row.update({
+                                                "actual_close_price": close_summary.get("close_price"),
+                                                "actual_closed_amount": close_summary.get("closed_amount"),
+                                                "gross_realized_pnl": close_summary.get("gross_realized_pnl"),
+                                                "trading_fees": close_summary.get("trading_fees"),
+                                                "funding_pnl": close_summary.get("funding_pnl"),
+                                                "net_realized_pnl": close_summary.get("net_realized_pnl"),
+                                                "accounting_status": close_summary.get("accounting_status"),
+                                                "close_history_pending": close_summary.get("net_realized_pnl") is None,
+                                            })
+                                        else:
+                                            row["close_history_pending"] = True
+                                            row["close_history_error"] = close_summary.get("reason") or "Closing fills not returned yet"
+                                    except Exception as history_exc:
                                         row["close_history_pending"] = True
-                                        row["close_history_error"] = close_summary.get("reason") or "Closing fills not returned yet"
-                                except Exception as history_exc:
-                                    row["close_history_pending"] = True
-                                    row["close_history_error"] = str(history_exc)[:180]
-                    trade_changed = True
+                                        row["close_history_error"] = str(history_exc)[:180]
+                        trade_changed = True
                 elif row.get("status") == "CLOSED" and (
                     row.get("close_history_pending") or row.get("protection_reconcile_pending")
                 ):
