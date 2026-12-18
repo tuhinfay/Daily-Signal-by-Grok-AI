@@ -280,6 +280,7 @@ def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
                         running_provider: Callable[[], bool]) -> None:
     """Keep a bounded combined aggTrade stream for currently relevant symbols."""
     reconnect_delay = _RECONNECT_BASE_SECONDS
+    recover_cvd_gap = False
     while running_provider():
         connection = None
         try:
@@ -295,10 +296,12 @@ def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
             last_message = time.monotonic()
             last_funding_refresh = 0.0
             print(f"[order-flow] Binance aggTrade connected for {len(symbols)} symbols")
-            # Re-seed after reconnect: otherwise CVD would silently omit trades
-            # executed while the WebSocket was disconnected.
+            # Initial connections and symbol-set changes use normal warm-up.
+            # Force a history refresh only after a real socket failure so rapid
+            # symbol churn cannot trigger repeated 1,440-candle REST backfills.
             for symbol in symbols:
-                _queue_cvd_seed(symbol, force=True)
+                _queue_cvd_seed(symbol, force=recover_cvd_gap)
+            recover_cvd_gap = False
             while running_provider():
                 current = list(dict.fromkeys(_clean(x) for x in (symbol_provider() or []) if _clean(x)))[:_MAX_SYMBOLS]
                 if current != symbols:
@@ -326,6 +329,7 @@ def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
                         reconnect_delay = _RECONNECT_BASE_SECONDS
         except Exception as exc:
             if running_provider():
+                recover_cvd_gap = True
                 print(f"[order-flow] WebSocket reconnecting in {reconnect_delay}s; CVD remains unavailable/stale safely: {str(exc)[:160]}")
                 time.sleep(reconnect_delay)
                 reconnect_delay = _next_reconnect_delay(reconnect_delay)
