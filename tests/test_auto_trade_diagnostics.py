@@ -1,5 +1,6 @@
 ﻿import unittest
 from unittest.mock import patch
+from datetime import datetime, timezone
 
 from fastapi.responses import JSONResponse
 
@@ -239,3 +240,44 @@ class AutoTradeDiagnosticsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutoTradeScheduleTests(unittest.TestCase):
+    def test_schedule_off_never_blocks_entries(self):
+        self.assertEqual(api._auto_trade_schedule_status({
+            "schedule_enabled": False
+        })[0], True)
+
+    def test_schedule_waits_before_start_in_dhaka_time(self):
+        now = datetime(2026, 12, 18, 3, 0, tzinfo=timezone.utc)
+        allowed, message = api._auto_trade_schedule_status({
+            "schedule_enabled": True,
+            "schedule_start": "2026-12-18T10:00",
+            "schedule_end": "2026-12-18T18:00",
+        }, now=now)
+        self.assertFalse(allowed)
+        self.assertIn("Waiting", message)
+
+    def test_schedule_allows_entries_inside_dhaka_window(self):
+        now = datetime(2026, 12, 18, 6, 0, tzinfo=timezone.utc)
+        allowed, message = api._auto_trade_schedule_status({
+            "schedule_enabled": True,
+            "schedule_start": "2026-12-18T10:00",
+            "schedule_end": "2026-12-18T18:00",
+        }, now=now)
+        self.assertTrue(allowed)
+        self.assertIn("active", message)
+
+    def test_schedule_rejects_missing_or_reversed_window(self):
+        allowed, message = api._auto_trade_schedule_status({
+            "schedule_enabled": True, "schedule_start": "", "schedule_end": "",
+        })
+        self.assertFalse(allowed)
+        self.assertIn("missing", message)
+        allowed, message = api._auto_trade_schedule_status({
+            "schedule_enabled": True,
+            "schedule_start": "2026-12-18T18:00",
+            "schedule_end": "2026-12-18T10:00",
+        })
+        self.assertFalse(allowed)
+        self.assertIn("later", message)
