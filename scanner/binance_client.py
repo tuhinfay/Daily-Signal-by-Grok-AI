@@ -190,7 +190,11 @@ class BinanceClient:
         Binance's ranking is not restricted by our local liquidity threshold.
         """
         gainers, losers = [], []
-        if self.rate_limited:
+        try:
+            count = max(0, int(top_n))
+        except (TypeError, ValueError, OverflowError):
+            count = 0
+        if self.rate_limited or count == 0:
             return {"gainers": gainers, "losers": losers}
         try:
             # Use Binance's authoritative USDⓈ-M exchangeInfo universe rather
@@ -240,7 +244,6 @@ class BinanceClient:
 
             # Gainers: highest percentage first. Losers: lowest percentage first.
             rows.sort(key=lambda row: row["change"])
-            count = max(0, int(top_n))
             losers = rows[:count]
             gainers = list(reversed(rows[-count:])) if count else []
         except Exception as e:
