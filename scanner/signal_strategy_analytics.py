@@ -110,6 +110,37 @@ def _write(row):
             con.close()
 
 
+def _write_many(rows):
+    """Insert a scan's new shadow records in one DB transaction."""
+    rows = [row for row in rows if isinstance(row, dict)]
+    if not rows:
+        return
+    backend = db._detect_backend()
+    values = [(row["id"], row["symbol"], row["role"], row["side"], row["status"],
+               row["created_at"], row["fingerprint"],
+               json.dumps(row, separators=(",", ":"))) for row in rows]
+    with db._lock:
+        if backend == "postgres":
+            with db._pg_conn() as conn:
+                conn.executemany("""
+                    INSERT INTO signal_strategy_records
+                    (id,symbol,role,side,status,created_at,fingerprint,data)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
+                    ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,data=EXCLUDED.data
+                """, values)
+                conn.commit()
+        else:
+            con = db._sqlite_conn()
+            con.executemany("""
+                INSERT INTO signal_strategy_records
+                (id,symbol,role,side,status,created_at,fingerprint,data)
+                VALUES (?,?,?,?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET status=excluded.status,data=excluded.data
+            """, values)
+            con.commit()
+            con.close()
+
+
 def _fingerprint(symbol, side, style, entry, stop, tp1):
     raw = "|".join((symbol,side,style,f"{entry:.8f}",f"{stop:.8f}",f"{tp1:.8f}"))
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -147,11 +178,13 @@ def _resolve(row, price, now):
 
 
 def record_scan(signals, prices, scan_id=None):
-    """Update active shadow positions, then classify each unique qualifying setup."""
+    """Update active shadow positions, then classify unique setups with bounded queries."""
     _ensure()
-    now = _iso(_now())
+    now_dt = _now()
+    now = _iso(now_dt)
     price_map = prices if isinstance(prices, dict) else {}
-    # Only active rows are fetched; history is never loaded into the scan loop.
+
+    # One active-row read per scan; do not query the same symbol for every signal.
     active = _query("SELECT data FROM signal_strategy_records WHERE status='RUNNING'")
     by_symbol = {}
     for row in active:
@@ -161,31 +194,46 @@ def record_scan(signals, prices, scan_id=None):
         if price is not None:
             for row in rows:
                 _resolve(row, price, now)
+    # Drop rows resolved by this scan before matching newly received setups.
+    by_symbol = {
+        symbol: [row for row in rows if row.get("status") == "RUNNING"]
+        for symbol, rows in by_symbol.items()
+    }
 
+    # Fetch recent fingerprints once, rather than one SELECT for every candidate.
+    recent_rows = _query(
+        "SELECT data FROM signal_strategy_records WHERE created_at>=?",
+        (_iso(now_dt - timedelta(minutes=90)),)
+    )
+    recent_fingerprints = {str(row.get("fingerprint") or "") for row in recent_rows}
     received = added = hedges = rejected = duplicates = invalid = 0
+    new_rows = []
+    immediate_rows = []
+
     for signal in signals or []:
         received += 1
         if not isinstance(signal, dict):
             invalid += 1
             continue
-        symbol = str(signal.get("symbol") or signal.get("coin") or "").upper().replace("/","").replace("-","")
+        symbol = str(signal.get("symbol") or signal.get("coin") or "").upper().replace("/", "").replace("-", "")
         side = str(signal.get("side") or signal.get("direction") or "").upper()
         entry = _price(signal.get("entry") or signal.get("entry_price"))
         stop = _price(signal.get("stop_loss") or signal.get("sl"))
         tp1 = _price(signal.get("tp1") or signal.get("take_profit_1"))
-        if not symbol or side not in ("LONG","SHORT") or not entry or not stop or not tp1:
+        if not symbol or side not in ("LONG", "SHORT") or not entry or not stop or not tp1:
             invalid += 1
             continue
         styles = signal.get("styles")
-        style = str((styles[0] if isinstance(styles,(list,tuple)) and styles else signal.get("style") or signal.get("trade_style") or "day")).lower()
-        fp = _fingerprint(symbol,side,style,entry,stop,tp1)
-        recent = _query("SELECT data FROM signal_strategy_records WHERE fingerprint=? AND created_at>=?", (fp,_iso(_now()-timedelta(minutes=90))))
-        if recent:
+        style = str((styles[0] if isinstance(styles, (list, tuple)) and styles else signal.get("style") or signal.get("trade_style") or "day")).lower()
+        fp = _fingerprint(symbol, side, style, entry, stop, tp1)
+        if fp in recent_fingerprints:
             duplicates += 1
             continue
-        current = _query("SELECT data FROM signal_strategy_records WHERE symbol=? AND status='RUNNING'", (symbol,))
-        primary = next((r for r in current if r["role"]=="PRIMARY"),None)
-        hedge = next((r for r in current if r["role"]=="HEDGE"),None)
+        recent_fingerprints.add(fp)
+
+        current = by_symbol.setdefault(symbol, [])
+        primary = next((row for row in current if row.get("role") == "PRIMARY"), None)
+        hedge = next((row for row in current if row.get("role") == "HEDGE"), None)
         if primary is None:
             role, status = "PRIMARY", "RUNNING"
             added += 1
@@ -199,23 +247,31 @@ def record_scan(signals, prices, scan_id=None):
             role, status = "REJECTED", "REJECTED"
             rejected += 1
         row = {
-            "id":uuid.uuid4().hex,"symbol":symbol,"role":role,"side":side,"style":style,
-            "status":status,"created_at":now,"fingerprint":fp,"entry":entry,"sl":stop,
-            "tp1":tp1,"tp2":_price(signal.get("tp2")),"tp3":_price(signal.get("tp3")),
-            "score":signal.get("score"),"quality":str(signal.get("quality") or "").upper(),
-            "grade":str(signal.get("grade") or signal.get("quality") or "").upper(),
-            "entry_timeframe":str(signal.get("entry_timeframe") or signal.get("timeframe") or ""),
-            "resolved_at":None,"exit_price":None,"pnl_usdt":0.0,
-            "notional_usdt":1.0,"scan_id":str(scan_id) if scan_id is not None else None,
+            "id": uuid.uuid4().hex, "symbol": symbol, "role": role, "side": side, "style": style,
+            "status": status, "created_at": now, "fingerprint": fp, "entry": entry, "sl": stop,
+            "tp1": tp1, "tp2": _price(signal.get("tp2")), "tp3": _price(signal.get("tp3")),
+            "score": signal.get("score"), "quality": str(signal.get("quality") or "").upper(),
+            "grade": str(signal.get("grade") or signal.get("quality") or "").upper(),
+            "entry_timeframe": str(signal.get("entry_timeframe") or signal.get("timeframe") or ""),
+            "resolved_at": None, "exit_price": None, "pnl_usdt": 0.0,
+            "notional_usdt": 1.0, "scan_id": str(scan_id) if scan_id is not None else None,
         }
-        _write(row)
-        # If price is already through a level, resolve immediately.
+        new_rows.append(row)
+        if status == "RUNNING":
+            current.append(row)
         current_price = _price(price_map.get(symbol))
-        if status=="RUNNING" and current_price is not None:
-            _resolve(row,current_price,now)
-    return {"received":received,"primary_added":added,"hedge_added":hedges,
-            "rejected":rejected,"duplicates":duplicates,"invalid":invalid}
+        if status == "RUNNING" and current_price is not None:
+            if _resolve(row, current_price, now):
+                immediate_rows.append(row)
+                current.remove(row)
 
+    # Batch insert new records; immediate resolutions are persisted afterwards.
+    _write_many(new_rows)
+    for row in immediate_rows:
+        _write(row)
+    return {"received": received, "added": added, "hedges": hedges,
+            "rejected": rejected, "duplicates": duplicates, "invalid": invalid,
+            "active": sum(len(rows) for rows in by_symbol.values())}
 
 def summary(filters=None):
     """Return Primary/Hedge statistics for the requested Signal Analytics filters.
