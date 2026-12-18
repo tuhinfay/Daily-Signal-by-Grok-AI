@@ -1631,6 +1631,8 @@ def save_social_publishing_settings(body: Dict[str, Any]):
         if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
             return JSONResponse({"ok": False, "error": "Use valid Bangladesh time in HH:MM format for Top Gainers/Losers posting."}, status_code=400)
         clean[key] = value
+    if clean["mover_posting_start"] == clean["mover_posting_end"]:
+        return JSONResponse({"ok": False, "error": "Top Gainers/Losers start and end times cannot be the same. Use Always ON for all-day posting."}, status_code=400)
     incoming_event_templates = body.get("event_post_templates") if isinstance(body.get("event_post_templates"), dict) else {}
     clean["event_post_templates"] = {}
     for category, allowed in social_publishing.EVENT_POST_TEMPLATE_OPTIONS.items():
