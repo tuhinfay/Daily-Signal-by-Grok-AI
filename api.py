@@ -7044,6 +7044,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         </div>
       </details>
       <div class="stats" id="signalAnalyticsStats"></div>
+      <div id="signalAnalyticsBestHours"></div>
       <div id="signalAnalyticsAdvancedStats"></div>
       <div id="signalAnalyticsDiag" class="analytics-diagnostic">Waiting for scan diagnostics...</div>
 
@@ -8643,6 +8644,10 @@ async function loadSignalAnalytics(){
     ['Unique Coins',d.unique_coins],['Running',d.running],['Expired',d.expired]];
   const root=document.getElementById('signalAnalyticsStats');
   if(root)root.innerHTML=cells.map(([label,value])=>'<div class="metric"><label>'+label+'</label><b>'+analyticsEsc(value??0)+'</b></div>').join('');
+  const bestHours=document.getElementById('signalAnalyticsBestHours');
+  const hourRows=d.top_entry_hours_dhaka||[];
+  if(bestHours)bestHours.innerHTML='<div class="analytics-subhead">Best Entry Hours · Dhaka Time (BDT)</div>'+
+    (hourRows.length?'<div class="analytics-roi-grid">'+hourRows.map((h,i)=>'<div class="metric"><label>#'+(i+1)+' · '+String(h.hour).padStart(2,'0')+':00–'+String(h.hour).padStart(2,'0')+':59</label><b>'+Number(h.win_rate||0).toFixed(1)+'% Win Rate</b><small>'+h.wins+' Wins / '+h.losses+' Losses · '+h.signals+' Signals</small></div>').join('')+'</div>':'<div class="hint">Not enough resolved signals yet. Each hour needs at least 2 resolved signals to qualify.</div>');
   const adv=document.getElementById('signalAnalyticsAdvancedStats');
   const targetPnl=d.target_scenarios||{};
   if(adv)adv.innerHTML='<div class="analytics-subhead">No-SL Shadow Analysis</div>'+
