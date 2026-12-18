@@ -69,6 +69,10 @@ class LiveMarketDataManager:
     def __init__(self):
         self._websocket_clients: Dict[str, Any] = {}
         self._client_lock = asyncio.Lock()
+        # Avoid hammering unsupported or disconnected streams on every poll.
+        self._ws_failures: Dict[str, int] = {}
+        self._ws_retry_after: Dict[str, float] = {}
+        self._ws_last_error: Dict[str, str] = {}
 
     async def _websocket_client(self, exchange_id: str):
         async with self._client_lock:
@@ -108,17 +112,33 @@ class LiveMarketDataManager:
 
     async def get_ticker(self, exchange_id: str, symbol: str, max_age_ms: int = 5000) -> dict:
         """Prefer a fresh WebSocket tick; fall back to a public REST snapshot."""
+        key = f"{str(exchange_id).lower()}:{_clean_symbol(symbol)}"
         websocket_error = None
-        try:
-            result = await self.watch_ticker(exchange_id, symbol)
-            if result["age_ms"] <= max(0, int(max_age_ms)):
-                return result
-            websocket_error = "WEBSOCKET_TICKER_STALE"
-        except Exception as exc:
-            websocket_error = str(exc)[:180]
+        now = time.monotonic()
+        retry_after = self._ws_retry_after.get(key, 0.0)
+        delay = 0.0
+        if now < retry_after:
+            websocket_error = self._ws_last_error.get(key) or "WEBSOCKET_BACKOFF"
+        else:
+            try:
+                result = await self.watch_ticker(exchange_id, symbol)
+                if result["age_ms"] <= max(0, int(max_age_ms)):
+                    self._ws_failures.pop(key, None)
+                    self._ws_retry_after.pop(key, None)
+                    self._ws_last_error.pop(key, None)
+                    return result
+                websocket_error = "WEBSOCKET_TICKER_STALE"
+            except Exception as exc:
+                websocket_error = str(exc)[:180]
+            failures = min(8, self._ws_failures.get(key, 0) + 1)
+            self._ws_failures[key] = failures
+            delay = min(60.0, 2.0 ** failures)
+            self._ws_retry_after[key] = now + delay
+            self._ws_last_error[key] = websocket_error
         try:
             result = await self.fetch_ticker_fallback(exchange_id, symbol)
             result["websocket_error"] = websocket_error
+            result["websocket_retry_in_seconds"] = round(max(0.0, (retry_after if now < retry_after else now + delay) - now), 1)
             return result
         except Exception as exc:
             return {
