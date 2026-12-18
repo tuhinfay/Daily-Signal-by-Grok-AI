@@ -1352,7 +1352,7 @@ def update_exchange_settings(body: Dict[str, Any]):
 
 
 def _social_publishing_defaults():
-    return {"platforms": {name: {"enabled": False, "signals_enabled": False, "results_enabled": False,
+    return {"platforms": {name: {"enabled": False, "signals_enabled": False, "results_enabled": False, "daily_summary_enabled": False,
         "result_filter": "all", "min_profit_usdt": 0.0, "max_loss_usdt": 0.0,
         "running_enabled": False, "running_filter": "all", "running_min_profit_usdt": 0.0,
         "running_max_loss_usdt": 0.0, "running_post_mode": "once",
@@ -1390,7 +1390,7 @@ def _get_social_publishing_settings():
             for key in ("min_profit_usdt", "max_loss_usdt", "running_min_profit_usdt", "running_max_loss_usdt"):
                 try: merged[key] = max(0.0, min(1e12, float(merged.get(key, 0) or 0)))
                 except (ValueError, TypeError): merged[key] = 0.0
-            for key in ("enabled", "signals_enabled", "results_enabled", "running_enabled"): merged[key] = bool(merged.get(key))
+            for key in ("enabled", "signals_enabled", "results_enabled", "daily_summary_enabled", "running_enabled"): merged[key] = bool(merged.get(key))
             defaults["platforms"][name] = merged
         defaults["referral_code"] = str(saved.get("referral_code") or "")[:80]
         defaults["result_delay_minutes"] = max(0, min(60, int(saved.get("result_delay_minutes", 2))))
@@ -1492,10 +1492,10 @@ def save_social_publishing_settings(body: Dict[str, Any]):
             merged["running_max_loss_usdt"] = max(0.0, min(1e12, float(merged.get("running_max_loss_usdt", 0) or 0)))
         except (ValueError, TypeError):
             return JSONResponse({"ok": False, "error": "Invalid publishing limits: " + name}, status_code=400)
-        clean["platforms"][name] = {key: merged[key] for key in ("enabled", "signals_enabled", "results_enabled",
+        clean["platforms"][name] = {key: merged[key] for key in ("enabled", "signals_enabled", "results_enabled", "daily_summary_enabled",
             "result_filter", "min_profit_usdt", "max_loss_usdt", "running_enabled", "running_filter",
             "running_min_profit_usdt", "running_max_loss_usdt", "running_post_mode", "daily_limit", "min_gap_minutes")}
-        for key in ("enabled", "signals_enabled", "results_enabled", "running_enabled"): clean["platforms"][name][key] = bool(clean["platforms"][name][key])
+        for key in ("enabled", "signals_enabled", "results_enabled", "daily_summary_enabled", "running_enabled"): clean["platforms"][name][key] = bool(clean["platforms"][name][key])
     clean["referral_code"] = str(body.get("referral_code") or "")[:80]
     try: clean["result_delay_minutes"] = max(0, min(60, int(body.get("result_delay_minutes", 2))))
     except (ValueError, TypeError): clean["result_delay_minutes"] = 2
@@ -3667,6 +3667,10 @@ def run_scan(top_n: int = 12):
 
 def auto_scan_loop():
     while _monitor_running:
+        try:
+            social_publishing.publish_daily_summary()
+        except Exception as summary_exc:
+            print("[social-publishing] daily summary check skipped:", str(summary_exc)[:160])
         if _cache.get("auto_scan"):
             try:
                 run_scan(26)
