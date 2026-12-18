@@ -163,3 +163,24 @@ def analyze_daily_history(rows: Iterable[Iterable[Any]], current_price: float) -
         "history_days": len(candles),
     }
 
+def select_mover_page(gainers: Iterable[Dict[str, Any]], losers: Iterable[Dict[str, Any]],
+                      offset: int = 0, limit: int = 20) -> List[str]:
+    """Page through Movers symbols for the on-demand Movers UI analysis only."""
+    start = max(0, int(offset))
+    size = max(1, min(1000, int(limit)))
+    gain_page = list(gainers or [])[start:start + size]
+    loss_page = list(losers or [])[start:start + size]
+    selected = []
+    for index in range(max(len(gain_page), len(loss_page))):
+        if index < len(gain_page):
+            selected.append(gain_page[index])
+        if index < len(loss_page):
+            selected.append(loss_page[index])
+    symbols, seen = [], set()
+    for row in selected:
+        symbol = str((row or {}).get("symbol") or "").strip().upper()
+        if symbol and symbol not in seen:
+            seen.add(symbol)
+            symbols.append(symbol)
+    return symbols
+
