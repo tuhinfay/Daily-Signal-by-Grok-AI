@@ -2350,6 +2350,19 @@ _bot_config = {
 _auto_trade_runtime = {}
 _auto_trade_runtime_lock = threading.RLock()
 
+def _restore_auto_trade_config(raw):
+    """Load persisted Auto Trade settings without changing legacy defaults."""
+    try:
+        saved = json.loads(raw or "{}") if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        saved = {}
+    restored = dict(saved) if isinstance(saved, dict) else {}
+    restored.setdefault("entry_mode", "offset_limit" if float(restored.get("advanced_limit_offset_pct") or 0) > 0 else "market")
+    restored.setdefault("entry_offset_pct", float(restored.get("advanced_limit_offset_pct") or 0.2))
+    restored.setdefault("mover_universe", "all")
+    return restored
+
+
 def _auto_trade_schedule_status(cfg=None, now=None):
     """Return whether new entries are allowed by the optional Asia/Dhaka window."""
     cfg = cfg if isinstance(cfg, dict) else _bot_config
@@ -4805,11 +4818,7 @@ def startup():
         _cache["auto_scan"] = db.get_meta("auto_scan", "1") == "1"
         _movers_signal_state["enabled"] = db.get_meta("movers_signal_scan_enabled", "0") == "1"
         try:
-            _bot_config.update(json.loads(db.get_meta("auto_trade_config", "{}") or "{}"))
-            # Backward-compatible defaults: preserve saved user choices, add only new keys.
-            _bot_config.setdefault("entry_mode", "offset_limit" if float(_bot_config.get("advanced_limit_offset_pct") or 0) > 0 else "market")
-            _bot_config.setdefault("entry_offset_pct", float(_bot_config.get("advanced_limit_offset_pct") or 0.2))
-            _bot_config.setdefault("mover_universe", "both")
+            _bot_config.update(_restore_auto_trade_config(db.get_meta("auto_trade_config", "{}")))
         except Exception: pass
         try:
             saved_runtime = json.loads(db.get_meta("auto_trade_runtime", "{}") or "{}")
@@ -5088,7 +5097,7 @@ def set_auto_trade(body: Dict[str, Any]):
         _bot_config.update({
             "enabled": bool(body.get("enabled", False)),
             "symbols": str(body.get("symbols") or "").upper().replace(" ", "")[:500],
-            "mover_universe": str(body.get("mover_universe") or "both").strip().lower(),
+            "mover_universe": str(body.get("mover_universe") or "all").strip().lower(),
             "min_score": max(60, min(int(body.get("min_score", 75)), 100)),
             "min_quality": str(body.get("min_quality") or "A").upper(),
             "trade_style": str(body.get("trade_style") or "day").lower(),
@@ -5149,7 +5158,7 @@ def set_auto_trade(body: Dict[str, Any]):
                 return JSONResponse({"ok": False, "error": schedule_message}, status_code=400)
 
         if _bot_config["mover_universe"] not in ("both", "gainers", "losers", "all"):
-            _bot_config["mover_universe"] = "both"
+            _bot_config["mover_universe"] = "all"
         if _bot_config["trade_style"] not in ("scalp", "day", "swing"): _bot_config["trade_style"] = "day"
         if _bot_config["entry_mode"] not in ("market", "signal_limit", "offset_limit"):
             _bot_config["entry_mode"] = "market"
