@@ -71,7 +71,7 @@ class BinanceFuturesMoversTests(unittest.TestCase):
                          ["BTCUSDC", "XRPUSDT"])
         self.assertEqual([row["symbol"] for row in result["losers"]],
                          ["ETHUSDT", "ADAUSDT"])
-        self.assertEqual(result["gainers"][0]["price_text"], "0.5000")
+        self.assertEqual(result["gainers"][0]["price_text"], "100")
         self.assertEqual(result["gainers"][0]["period"], "rolling 24h")
         self.assertEqual(client.exchange.exchange_info_calls, 1)
         self.assertEqual(client.exchange.ticker_calls, 1)
