@@ -4913,10 +4913,24 @@ def clear_signal_analytics():
 
 
 @app.get("/api/signal-strategy-analytics")
-def api_signal_strategy_analytics():
+def api_signal_strategy_analytics(
+    period: str = Query("all"),
+    style: str = Query("all"),
+    timeframe: str = Query("all"),
+    coin: str = Query("all"),
+    outcome: str = Query("all"),
+    role: str = Query("all"),
+    min_score: float = Query(None),
+    max_score: float = Query(None),
+    grade: str = Query("all"),
+):
     from scanner import signal_strategy_analytics
     try:
-        return signal_strategy_analytics.summary()
+        return signal_strategy_analytics.summary({
+            "period": period, "style": style, "timeframe": timeframe,
+            "coin": coin, "outcome": outcome, "role": role,
+            "min_score": min_score, "max_score": max_score, "grade": grade,
+        })
     except Exception as exc:
         print("[signal-strategy-analytics] summary unavailable:", str(exc)[:180])
         return JSONResponse({"ok": False, "error": "Strategy analytics unavailable"}, status_code=503)
