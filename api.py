@@ -2375,6 +2375,10 @@ def _restore_auto_trade_config(raw):
     restored.setdefault("entry_mode", "offset_limit" if float(restored.get("advanced_limit_offset_pct") or 0) > 0 else "market")
     restored.setdefault("entry_offset_pct", float(restored.get("advanced_limit_offset_pct") or 0.2))
     restored.setdefault("mover_universe", "all")
+    if str(restored.get("mover_universe") or "all").strip().lower() not in ("all", "both", "gainers", "losers"):
+        restored["mover_universe"] = "all"
+    else:
+        restored["mover_universe"] = str(restored.get("mover_universe") or "all").strip().lower()
     return restored
 
 
@@ -2996,8 +3000,10 @@ def _auto_trade_mover_universe_allows(symbol, cfg=None, cache=None, now=None):
     mode = str(cfg.get("mover_universe", "all") or "all").strip().lower()
     if mode == "all":
         return True, None
-    if mode not in ("both", "gainers", "losers"):
-        mode = "both"
+    if mode not in ("all", "both", "gainers", "losers"):
+        mode = "all"
+    if mode == "all":
+        return True, None
     updated_at = float(cache.get("movers_updated_at") or 0)
     current = time_mod.time() if now is None else float(now)
     if updated_at <= 0 or current - updated_at > 300 or current < updated_at:
