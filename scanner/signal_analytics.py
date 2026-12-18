@@ -134,11 +134,14 @@ def record_scan(signals, prices, scan_id=None):
             records = []
             state["records"] = records
         migrated = False
-        for row in records:
-            if isinstance(row, dict):
-                before = json.dumps(row, sort_keys=True)
-                _migrate_legacy_record(row)
-                migrated = migrated or before != json.dumps(row, sort_keys=True)
+        if not state.get("milestones_migrated_v2"):
+            for row in records:
+                if isinstance(row, dict):
+                    before = json.dumps(row, sort_keys=True)
+                    _migrate_legacy_record(row)
+                    migrated = migrated or before != json.dumps(row, sort_keys=True)
+            state["milestones_migrated_v2"] = True
+            changed = True
         now = _now()
         now_iso = now.isoformat()
         price_map = prices if isinstance(prices, dict) else {}
@@ -296,11 +299,14 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
     with _LOCK:
         state=_load(); now=_now(); yesterday_end=None
         migrated = False
-        for row in state.get("records") or []:
-            if isinstance(row, dict):
-                before = json.dumps(row, sort_keys=True)
-                _migrate_legacy_record(row)
-                migrated = migrated or before != json.dumps(row, sort_keys=True)
+        if not state.get("milestones_migrated_v2"):
+            for row in state.get("records") or []:
+                if isinstance(row, dict):
+                    before = json.dumps(row, sort_keys=True)
+                    _migrate_legacy_record(row)
+                    migrated = migrated or before != json.dumps(row, sort_keys=True)
+            state["milestones_migrated_v2"] = True
+            migrated = True
         if migrated:
             _save(state)
         if period=="today":
@@ -379,6 +385,16 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
         tp3=sum(bool(m.get("tp3")) for m in ms); full=sum(bool(m.get("tp2") or m.get("tp3")) for m in ms)
         sl=sum(bool(m.get("sl")) for m in ms); wins=sum(r["result"]=="WIN" for r in rows)
         losses=sum(r["result"]=="LOSS" for r in rows); running=sum(r.get("final_status")=="RUNNING" for r in rows)
+        # Count shadow-path targets reached strictly after an actual SL.
+        # These are post-stop hypothetical recoveries, not actual-path wins.
+        sl_then_tp = 0
+        for row in rows:
+            actual_times = row.get("milestone_times") or {}
+            shadow_times = row.get("shadow_milestone_times") or {}
+            sl_at = _parse(actual_times.get("sl") or shadow_times.get("sl"))
+            if sl_at and any((tp_at := _parse(shadow_times.get(key))) and tp_at > sl_at
+                             for key in ("tp1", "tp2", "tp3")):
+                sl_then_tp += 1
         expired=sum(r.get("final_status")=="EXPIRED" for r in rows)
         tp1_then_sl=sum(bool((r.get("milestones") or {}).get("tp1")) and bool((r.get("milestones") or {}).get("sl"))
                         and bool((r.get("milestone_times") or {}).get("tp1"))
@@ -548,7 +564,7 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             "total":total,"unique_coins":len({r.get("symbol") for r in rows}),"wins":wins,"losses":losses,
             "win_ratio":round(wins*100/resolved,1) if resolved else 0,"resolved":resolved,
             "tp1_hit":tp1,"tp2_hit":tp2,"tp3_hit":tp3,"full_profit":full,"sl_hit":sl,
-            "tp1_then_sl":tp1_then_sl,"running":running,"expired":expired,
+            "tp1_then_sl":tp1_then_sl,"sl_then_tp":sl_then_tp,"running":running,"expired":expired,
             "tp1_rate":round(tp1*100/total,1) if total else 0,"full_rate":round(full*100/total,1) if total else 0,
             "sl_rate":round(sl*100/total,1) if total else 0,
             "zero_drawdown":sum(x==0 for x in dd_values),
