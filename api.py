@@ -1409,6 +1409,17 @@ def _get_social_publishing_settings():
         if set(selected_templates) == original_templates:
             selected_templates = list(allowed_templates)
         defaults["enabled_post_templates"] = [item for item in selected_templates if item in allowed_templates] or ["classic"]
+        custom_rows = saved.get("custom_post_templates") if isinstance(saved.get("custom_post_templates"), list) else []
+        clean_custom = []
+        for row in custom_rows[:10]:
+            if not isinstance(row, dict): continue
+            template_id = str(row.get("id") or "").strip().lower()
+            name = str(row.get("name") or "Custom template").strip()[:48]
+            template_body = str(row.get("body") or "")[:5000]
+            if re.fullmatch(r"custom_[a-z0-9_]{1,32}", template_id) and template_body.strip():
+                clean_custom.append({"id": template_id, "name": name, "body": template_body})
+        defaults["custom_post_templates"] = clean_custom
+        defaults["enabled_post_templates"] = list(dict.fromkeys(defaults["enabled_post_templates"] + [row["id"] for row in clean_custom if row["id"] in selected_templates]))
         defaults["hashtag_mode"] = saved.get("hashtag_mode") if saved.get("hashtag_mode") in ("template", "none", "light", "standard", "extended") else "template"
         defaults["follow_mode"] = saved.get("follow_mode") if saved.get("follow_mode") in ("template", "always", "never") else "template"
         ranges = saved.get("signal_time_ranges") if isinstance(saved.get("signal_time_ranges"), list) else list(defaults["signal_time_ranges"])
@@ -1439,7 +1450,9 @@ def get_social_publishing_settings():
 def preview_social_signal_post(body: Dict[str, Any]):
     settings = _get_social_publishing_settings()
     mode = settings.get("post_template_mode", "default")
-    allowed = [x for x in settings.get("enabled_post_templates", []) if x in social_publishing._SIGNAL_ONLY_TEMPLATE_IDS]
+    custom_rows = settings.get("custom_post_templates") if isinstance(settings.get("custom_post_templates"), list) else []
+    custom_by_id = {str(row.get("id")): row for row in custom_rows if isinstance(row, dict) and row.get("id")}
+    allowed = [x for x in settings.get("enabled_post_templates", []) if x in social_publishing._SIGNAL_ONLY_TEMPLATE_IDS or x in custom_by_id]
     if not allowed:
         allowed = ["classic"]
     if mode == "random":
@@ -1449,9 +1462,12 @@ def preview_social_signal_post(body: Dict[str, Any]):
     else:
         template_id = "classic"
     payload = body.get("signal") if isinstance(body.get("signal"), dict) else body
-    text = social_publishing.render_signal_post(payload, template_id,
-        hashtag_mode=settings.get("hashtag_mode", "template"),
-        follow_mode=settings.get("follow_mode", "template"))
+    if template_id in custom_by_id:
+        text = social_publishing.render_custom_signal_post(payload, custom_by_id[template_id])
+    else:
+        text = social_publishing.render_signal_post(payload, template_id,
+            hashtag_mode=settings.get("hashtag_mode", "template"),
+            follow_mode=settings.get("follow_mode", "template"))
     return {"ok": True, "template_id": template_id, "text": text}
 
 
@@ -1491,6 +1507,22 @@ def save_social_publishing_settings(body: Dict[str, Any]):
     clean["post_template_mode"] = body.get("post_template_mode") if body.get("post_template_mode") in ("default", "selected", "random") else "default"
     clean["post_template_id"] = body.get("post_template_id") if body.get("post_template_id") in allowed_templates else "classic"
     selected_templates = body.get("enabled_post_templates") if isinstance(body.get("enabled_post_templates"), list) else ["classic"]
+    custom_rows = body.get("custom_post_templates") if isinstance(body.get("custom_post_templates"), list) else []
+    clean_custom = []
+    for row in custom_rows[:10]:
+        if not isinstance(row, dict): continue
+        template_id = str(row.get("id") or "").strip().lower()
+        name = str(row.get("name") or "Custom template").strip()[:48]
+        template_body = str(row.get("body") or "")[:5000]
+        if not re.fullmatch(r"custom_[a-z0-9_]{1,32}", template_id):
+            return JSONResponse({"ok": False, "error": "Custom template IDs must start with custom_ and use letters, numbers or underscores."}, status_code=400)
+        if not template_body.strip():
+            return JSONResponse({"ok": False, "error": "Custom template body cannot be empty."}, status_code=400)
+        clean_custom.append({"id": template_id, "name": name, "body": template_body})
+    if len({row["id"] for row in clean_custom}) != len(clean_custom):
+        return JSONResponse({"ok": False, "error": "Custom template IDs must be unique."}, status_code=400)
+    clean["custom_post_templates"] = clean_custom
+    allowed_templates = allowed_templates | {row["id"] for row in clean_custom}
     clean["enabled_post_templates"] = [item for item in selected_templates if item in allowed_templates] or ["classic"]
     clean["hashtag_mode"] = body.get("hashtag_mode") if body.get("hashtag_mode") in ("template", "none", "light", "standard", "extended") else "template"
     import re
