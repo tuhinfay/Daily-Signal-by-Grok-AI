@@ -1505,7 +1505,10 @@ def preview_social_signal_post(body: Dict[str, Any]):
     allowed = [x for x in settings.get("enabled_post_templates", []) if x in social_publishing._SIGNAL_ONLY_TEMPLATE_IDS or x in custom_by_id]
     if not allowed:
         allowed = ["classic"]
-    if mode == "random":
+    explicit_template = str(body.get("template_id") or "")
+    if explicit_template and (explicit_template in allowed or explicit_template in custom_by_id):
+        template_id = explicit_template
+    elif mode == "random":
         template_id = secrets.choice(allowed)
     elif mode == "selected":
         template_id = settings.get("post_template_id", "classic")
@@ -7758,7 +7761,7 @@ async function previewSocialTemplate(){
   analysis_details:'ADX 26 · RSI 58 · VWAP support'};
  try{
   const response=await fetch('/api/social-publishing/preview',{method:'POST',
-   headers:{'Content-Type':'application/json'},body:JSON.stringify({signal})});
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({signal,template_id:socialField('social_post_template_id').value})});
   const data=await response.json();
   if(!response.ok||!data.ok)throw new Error(data.error||'Preview unavailable');
   box.textContent='Template: '+String(data.template_id||'classic').replaceAll('_',' ')+'\n\n'+String(data.text||'');
