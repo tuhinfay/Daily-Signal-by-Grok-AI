@@ -224,3 +224,32 @@ def test_win_event_posts_once_per_trade_when_platform_win_toggle_is_enabled(monk
     assert "TP1 HIT" in posted[0][1]
 
 
+
+
+def test_enqueue_win_event_is_durable_and_waits_one_second(monkeypatch):
+    settings = {
+        "platforms": {"telegram": {"enabled": True, "win_enabled": True}},
+    }
+    outbox = []
+    scheduled = []
+    monkeypatch.setattr(
+        social.db, "get_meta",
+        lambda key, default="{}": json.dumps(settings) if key == "social_publishing_settings" else "[]",
+    )
+    monkeypatch.setattr(social, "start_worker", lambda: None)
+    monkeypatch.setattr(social, "_read_outbox", lambda: list(outbox))
+    monkeypatch.setattr(social, "_write_outbox", lambda rows: outbox.__setitem__(slice(None), rows))
+    monkeypatch.setattr(social, "_schedule_outbox_row", lambda row, delay: scheduled.append((row, delay)))
+
+    social.enqueue_auto_event("win", {
+        "id": "trade-win-queued", "symbol": "SOLUSDT", "side": "LONG",
+        "tp1_filled": True, "tp1": 110,
+    })
+
+    assert len(outbox) == 1
+    assert outbox[0]["event_type"] == "win"
+    assert outbox[0]["payload"]["tp1_filled"] is True
+    assert len(scheduled) == 1
+    assert 0.8 <= scheduled[0][1] <= 1.1
+
+
