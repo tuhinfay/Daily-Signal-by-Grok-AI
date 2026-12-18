@@ -58,7 +58,13 @@ def _cached_max_tier_leverage(client, exchange_id, mode, symbol, market, notiona
     with _EXECUTION_CACHE_LOCK:
         item = _LEVERAGE_CACHE.get(key)
         if item and now - item[0] < _LEVERAGE_CACHE_TTL:
-            return item[1]
+            cached_value = item[1]
+            if isinstance(cached_value, tuple) and len(cached_value) == 2:
+                if cached_value[0] == "error":
+                    raise RuntimeError(cached_value[1])
+                return cached_value[1]
+            # Backward compatibility with entries created before tagged values.
+            return cached_value
     try:
         value = _max_tier_leverage(client, symbol, market, notional_usd)
         cached_value = ("ok", value)
