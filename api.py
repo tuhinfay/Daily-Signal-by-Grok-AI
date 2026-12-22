@@ -1040,8 +1040,13 @@ def _sync_exchange_execution_state():
                                                 "actual_closed_amount": close_summary.get("closed_amount"),
                                                 "gross_realized_pnl": close_summary.get("gross_realized_pnl"),
                                                 "trading_fees": close_summary.get("trading_fees"),
+                                                "fee_rate_source": close_summary.get("fee_rate_source"),
+                                                "fee_rates_verified": close_summary.get("fee_rates_verified"),
                                                 "funding_pnl": close_summary.get("funding_pnl"),
                                                 "net_realized_pnl": close_summary.get("net_realized_pnl"),
+                                                "close_order_ids": close_summary.get("close_order_ids") or [],
+                                                "close_order_types": close_summary.get("close_order_types") or [],
+                                                "close_order_details": close_summary.get("close_order_details") or [],
                                                 "accounting_status": close_summary.get("accounting_status"),
                                                 "close_history_pending": close_summary.get("net_realized_pnl") is None,
                                             })
@@ -1099,6 +1104,9 @@ def _sync_exchange_execution_state():
                                 "net_realized_pnl": close_summary.get("net_realized_pnl"),
                                 "close_order_ids": close_summary.get("close_order_ids") or [],
                                 "close_order_types": close_summary.get("close_order_types") or [],
+                                "close_order_details": close_summary.get("close_order_details") or [],
+                                "fee_rate_source": close_summary.get("fee_rate_source"),
+                                "fee_rates_verified": close_summary.get("fee_rates_verified"),
                                 "accounting_status": close_summary.get("accounting_status"),
                                 "close_history_pending": close_summary.get("net_realized_pnl") is None,
                             })
