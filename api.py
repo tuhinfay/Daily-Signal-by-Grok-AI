@@ -5298,13 +5298,14 @@ def analyze_one(symbol: str, style: str = Query("day")):
         r["orderbook_imbalance_pct"] = book.get("book_imbalance_pct")
         r["spread_pct"] = book.get("spread_pct")
         mark_price = derivatives.get("mark_price") or client.get_mark_price(sym)
+        flow_context = get_order_flow_context(sym)
         r, qualified, reason = qualify_v5_signal(r, {
             "funding_rate": r.get("funding_rate"),
             "oi_change_pct": r.get("oi_change_1h_pct"),
             "book_imbalance_pct": r.get("orderbook_imbalance_pct"),
             "spread_pct": r.get("spread_pct"),
             "mark_price": mark_price,
-            "cvd": (flow_context := get_order_flow_context(sym)).get("cvd"),
+            "cvd": flow_context.get("cvd"),
             "footprint": flow_context.get("footprint"),
             "style": selected_style,
         })
