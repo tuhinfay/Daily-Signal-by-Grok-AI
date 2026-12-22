@@ -46,6 +46,7 @@ from scanner import execution_manager
 from scanner import social_publishing
 from scanner import broadcast as broadcast_manager
 from scanner.us_stocks import scan_us_stocks, provider_status as us_stock_provider_status
+from scanner.spot_market import scan_spot_signals
 exchange_manager.load_local_env()  # Load local credentials before APP_USERNAME / APP_PASSWORD are read.
 import config
 
@@ -1839,6 +1840,8 @@ _cache: Dict[str, Any] = {
     "gainers": [], "losers": [], "prices": {}, "movers_updated_at": 0.0,
     "auto_scan": True,
 }
+_spot_signal_cache: Dict[str, Any] = {"signals": [], "updated_at": 0.0, "scanning": False, "error": None, "scanned_count": 0, "universe_size": 0}
+_spot_scan_lock = threading.Lock()
 _trades: Dict[str, Dict] = {}
 _account: Dict[str, float] = {}
 _monitor_running = False
@@ -5136,6 +5139,67 @@ def api_signals(style: str = Query("all")):
     }
 
 
+
+def _spot_scan_worker():
+    try:
+        result = scan_spot_signals(limit=8)
+        _spot_signal_cache.update({
+            "signals": result.get("signals") or [],
+            "updated_at": result.get("updated_at") or time_mod.time(),
+            "scanned_count": int(result.get("scanned_count") or 0),
+            "universe_size": int(result.get("universe_size") or 0),
+            "error": result.get("error"),
+        })
+    except Exception as exc:
+        _spot_signal_cache["error"] = str(exc)[:240]
+        print("[spot-scan] failed:", str(exc)[:240])
+    finally:
+        _spot_signal_cache["scanning"] = False
+        _spot_scan_lock.release()
+
+
+def _start_spot_scan():
+    if not _spot_scan_lock.acquire(blocking=False):
+        return False
+    _spot_signal_cache["scanning"] = True
+    try:
+        threading.Thread(target=_spot_scan_worker, name="spot-signal-scan", daemon=True).start()
+        return True
+    except Exception:
+        _spot_signal_cache["scanning"] = False
+        _spot_scan_lock.release()
+        raise
+
+
+@app.get("/api/spot/signals")
+def api_spot_signals(style: str = Query("all")):
+    updated_at = float(_spot_signal_cache.get("updated_at") or 0)
+    if not _spot_signal_cache.get("scanning") and time_mod.time() - updated_at > 180:
+        _start_spot_scan()
+    signals = [
+        dict(item) for item in (_spot_signal_cache.get("signals") or [])
+        if style == "all" or style in (item.get("styles") or [])
+    ]
+    return {
+        "market_type": "SPOT",
+        "last_updated": datetime.fromtimestamp(updated_at, timezone.utc).isoformat() if updated_at else None,
+        "scanning": bool(_spot_signal_cache.get("scanning")),
+        "error": _spot_signal_cache.get("error"),
+        "scanned_count": _spot_signal_cache.get("scanned_count", 0),
+        "count": len(signals),
+        "signals": signals,
+        "gainers": [],
+        "losers": [],
+        "auto_scan": False,
+    }
+
+
+@app.post("/api/spot/scan")
+def api_spot_scan():
+    started = _start_spot_scan()
+    return {"ok": True, "started": started, "scanning": bool(_spot_signal_cache.get("scanning"))}
+
+
 def _movers_advanced_worker(symbols):
     """Refresh a small historical-data batch in the background; never block a page request."""
     result = dict(_movers_advanced_cache.get("data") or {})
@@ -6750,6 +6814,7 @@ PAGE = r"""<!DOCTYPE html>
 :root{--bg:#060a12;--card:#0c1322;--line:#1a2336;--text:#eef3ff;--mut:#7f8eaa;--cyan:#22d3ee;--blue:#3b82f6;--gn:#10b981;--rd:#f43f5e;--gd:#fbbf24}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--text);font-size:13px}
+button,input,select,textarea{font-family:inherit}
 .top{position:sticky;top:0;z-index:40;background:#060a12f2;backdrop-filter:blur(12px);border-bottom:1px solid var(--line);padding:12px}
 .top h1{font-size:16px;font-weight:800;background:linear-gradient(90deg,var(--cyan),var(--blue));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
 .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
@@ -6930,6 +6995,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <button class="btn dim" onclick="runScan()">Scan</button>
     <button class="btn dim" id="autoBtn" onclick="toggleAuto()">Auto ON</button>
     <button class="btn dim" id="soundBtn" onclick="toggleSound()">Voice ON</button>
+    <button type="button" class="btn dim" id="signalMarketToggle" onclick="toggleSignalMarket()" title="Switch to Spot signals" aria-label="Switch to Spot signals" aria-pressed="false" style="width:38px;padding:8px 0;font-size:17px;line-height:1">◈</button>
   </div>
   <div class="filters">
     <button class="on" data-s="all" onclick="setStyle('all')">All</button>
@@ -7354,7 +7420,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 <div class="modal-bg" id="manageBg"><div class="manage-modal"><h3 id="manageTitle">Manage Position</h3><input type="hidden" id="manageTradeId"><div id="manageTrailFields" style="display:none"><label>Activation Price (blank = from entry)</label><input type="number" id="manageTrailActivation" step="any" placeholder="Optional"><label>Callback Rate (%) · 0.1–5</label><input type="number" id="manageTrailRate" min="0" max="5" step="0.1" value="1"><p class="hint">Analysis suggestion: <b id="manageTrailSuggestion">—</b>. Prefilled from trailing analysis / ATR; you can edit it manually. Paper trades: set 0 to disable. Exchange-linked native trailing must be disabled directly in the exchange app.</p></div><div id="manageLevelsFields" style="display:none"><label>Stop Loss Price</label><input type="number" id="manageSL" step="any" oninput="syncLevelPct('sl','price')"><label>SL PNL % (loss magnitude) <span id="manageSLUSDT" style="color:var(--rd);font-weight:800"></span></label><input type="number" id="manageSLPct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('sl','pct')"><label>Take Profit 1 Price</label><input type="number" id="manageTP1" step="any" oninput="syncLevelPct('tp','price')"><label>TP1 PNL % <span id="manageTP1USDT" style="color:var(--gn);font-weight:800"></span></label><input type="number" id="manageTP1Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp','pct')"><label>Take Profit 2 (optional)</label><input type="number" id="manageTP2" step="any" oninput="syncLevelPct('tp2','price')"><label>TP2 PNL % <span id="manageTP2USDT" style="color:var(--gn);font-weight:800"></span></label><input type="number" id="manageTP2Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp2','pct')"></div><div class="btns"><button class="btn dim" onclick="closeManage()">Cancel</button><button class="btn good" onclick="saveManage()">Confirm</button></div></div></div>
 
 <script>
-let soundOn=true, voiceOn=true, style='all', lastSig='', spokenAlerts=new Set(), pinManual=false, autoScan=true;
+let soundOn=true, voiceOn=true, style='all', lastSig='', spokenAlerts=new Set(), pinManual=false, autoScan=true, signalMarket='FUTURES';
 function updateBotExecutionInfo(d){
  const el=document.getElementById('botExecutionInfo');if(!el)return;
  const names=(d.enabled_exchanges||[]).map(x=>String(x).toUpperCase()).join(', ');
@@ -7395,7 +7461,7 @@ function speak(text){if(!voiceOn||!('speechSynthesis'in window))return;try{speec
 function beep(n=2){if(!soundOn)return;try{const c=new(window.AudioContext||window.webkitAudioContext);for(let i=0;i<n;i++)setTimeout(()=>{const o=c.createOscillator(),g=c.createGain();o.connect(g);g.connect(c.destination);o.type='sine';o.frequency.value=i%2?640:880;g.gain.value=.12;o.start();g.gain.exponentialRampToValueAtTime(.001,c.currentTime+.2);o.stop(c.currentTime+.2);},i*220);}catch(e){}}
 function toast(m,ms=2800){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',ms);}
 function toggleSound(){soundOn=!soundOn;voiceOn=soundOn;soundBtn.textContent=soundOn?'Voice ON':'Voice OFF';if(soundOn)speak('Voice on');}
-async function toggleAuto(){autoScan=!autoScan;await fetch('/api/auto-scan?enabled='+(autoScan?'true':'false'),{method:'POST'});autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';toast(autoScan?'Auto-scan started':'Auto-scan stopped');if(autoScan)runScan();}
+async function toggleAuto(){if(signalMarket==='SPOT'){toast('Auto Trade is available for Futures only');return;}autoScan=!autoScan;await fetch('/api/auto-scan?enabled='+(autoScan?'true':'false'),{method:'POST'});autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';toast(autoScan?'Auto-scan started':'Auto-scan stopped');if(autoScan)runScan();}
 function showTab(n){['signals','trades','movers','stocks','account','exchanges'].forEach(x=>{const el=document.getElementById('tab-'+x);if(el)el.style.display=x===n?'block':'none';});document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===n));if(n==='trades')loadTrades();if(n==='movers'){loadMovers();}if(n==='stocks'){loadStockStatus();}if(n==='account')loadAccount();if(n==='exchanges'){loadExchanges();loadSocialPublishingSettings();}}
 async function loadStockStatus(){
   const el=document.getElementById('stockProviderStatus');
@@ -7895,16 +7961,16 @@ async function copyPublicSignal(s){
  }catch(e){toast('Copy failed — '+(e.message||'allow clipboard access and try again'));}
 }
 function cardHTML(s){
-  const L=s.side==='LONG';const mp=s.market_price??s.entry;const lev=s.max_leverage;const signalStyle=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();const cid='ch_'+s.symbol+'_'+signalStyle;
+  const isSpot=String(s.market_type||'FUTURES').toUpperCase()==='SPOT';const L=s.side==='LONG';const sideLabel=isSpot?'BUY':s.side;const mp=s.market_price??s.entry;const lev=isSpot?null:s.max_leverage;const signalStyle=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();const cid='ch_'+s.symbol+'_'+signalStyle;
   // Keep signal payload out of inline HTML/JS: reasons or setup text may contain apostrophes.
   window._signalCache=window._signalCache||Object.create(null);
   window._signalCache[String(s.symbol)+'|'+String(s.side)]=s;
-  const btn=`<button class="btn good" onclick="openSignalTrade('${String(s.symbol)}','${String(s.side)}')">Add Trade</button>`;
+  const btn=isSpot?'<button class="btn dim" disabled title="Spot signal only; no Spot trade execution is enabled">Spot Signal</button>':`<button class="btn good" onclick="openSignalTrade('${String(s.symbol)}','${String(s.side)}')">Add Trade</button>`;
   const v5Details=s.v5_score_breakdown?'<div class="sub">V5 Score · '+Object.entries(s.v5_score_breakdown).map(([k,v])=>k.replaceAll('_',' ')+' '+v.points+'/'+v.weight).join(' · ')+'</div>':'';
   const v5Structure=s.v5_structure?`<div class="sub">Structure · ${s.v5_structure.bias||'neutral'} · BOS ${s.v5_structure.bullish_bos?'↑':s.v5_structure.bearish_bos?'↓':'—'} · Sweep ${s.v5_structure.bullish_sweep?'bullish':s.v5_structure.bearish_sweep?'bearish':'—'} · Swing ${s.v5_structure.higher_highs&&s.v5_structure.higher_lows?'HH/HL':s.v5_structure.lower_highs&&s.v5_structure.lower_lows?'LH/LL':'mixed'}</div>`:'';
   return `<article class="card ${L?'L':'S'}">
-    <div class="head"><div><span class="side ${L?'L':'S'}">${s.side}</span><span class="sym">${s.symbol}</span>
-      <span class="tag q">${s.quality||'B'}</span><span class="tag">${lev?lev+'x max':'20x max'}</span><span class="tag ${(Number(s.daily_change_pct)||0)>=0?'up':'dn'}">${s.daily_change_pct==null?'—':(Number(s.daily_change_pct)>=0?'+':'')+Number(s.daily_change_pct).toFixed(2)+'% 24H'}</span></div>
+    <div class="head"><div><span class="side ${L?'L':'S'}">${sideLabel}</span><span class="sym">${s.symbol}</span>
+      <span class="tag q">${s.quality||'B'}</span>${isSpot?'<span class="tag">SPOT</span>':`<span class="tag">${lev?lev+'x max':'20x max'}</span>`}<span class="tag ${(Number(s.daily_change_pct)||0)>=0?'up':'dn'}">${s.daily_change_pct==null?'—':(Number(s.daily_change_pct)>=0?'+':'')+Number(s.daily_change_pct).toFixed(2)+'% 24H'}</span></div>
       <div class="score" title="Confluence score capped at 100; it is not a win probability">${s.score}</div></div>
       <div class="sub">${s.setup||''} · ${(s.styles||[]).map(x=>({scalp:'Scalp',day:'Day',swing:'Swing',hybrid:'Hybrid'}[String(x).toLowerCase()]||String(x))).join('/')}</div>
       <div class="sub" id="ind_${s.symbol}_${signalStyle}">${signalIndicatorHTML(s)}</div>
@@ -7943,7 +8009,7 @@ function signalIndicatorHTML(s){
   return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b style="color:#fff">'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr,s.price_precision))+'</b> <b style="color:#fff">'+(s.atr!=null&&Number.isFinite(Number(s.atr))&&marketPrice>0?(Number(s.atr)/marketPrice*100).toFixed(2)+'%':'—')+'</b>'+fundingInlineHTML(s.funding)+vwapHTML;
 }
 async function refreshLiveSignalIndicators(){
-  if(window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
+  if(signalMarket==='SPOT'||window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
   window._signalIndicatorsLoading=true;
   try{
     const response=await fetch('/api/signals/indicators',{cache:'no-store'});
@@ -7972,51 +8038,120 @@ function renderScanStatus(){
     status.textContent=state.error?'⚠️ '+state.error:`${state.count||0} signals · ${state.scannedCount||0} pairs · ${state.lastUpdated||''}${state.autoScan?' · auto':''}`;
   }
 }
+function syncSignalMarketSelector(){
+  const isSpot=signalMarket==='SPOT';
+  const toggle=document.getElementById('signalMarketToggle');
+  if(toggle){
+    toggle.classList.toggle('on',isSpot);
+    toggle.style.background=isSpot?'linear-gradient(135deg,#1d4ed8,#0891b2)':'var(--card)';
+    toggle.style.color=isSpot?'#fff':'var(--mut)';
+    toggle.title=isSpot?'Switch to Futures signals':'Switch to Spot signals';
+    toggle.setAttribute('aria-label',toggle.title);
+    toggle.setAttribute('aria-pressed',String(isSpot));
+  }
+  const bot=document.getElementById('botPanel');
+  const auto=document.getElementById('autoBtn');
+  const analyze=document.querySelector('#tab-signals .bar button[onclick="analyzeManual()"]');
+  if(bot)bot.style.display=isSpot?'none':'';
+  if(auto)auto.style.display=isSpot?'none':'';
+  if(analyze)analyze.style.display=isSpot?'none':'';
+}
+function toggleSignalMarket(){
+  signalMarket=signalMarket==='FUTURES'?'SPOT':'FUTURES';
+  pinManual=false;lastSig='';window._lastSignalRenderKey='';
+  if(window._signalLoadController)window._signalLoadController.abort();
+  window._signalRequestId=(window._signalRequestId||0)+1;
+  window._loadingSignals=false;
+  syncSignalMarketSelector();
+  const list=document.getElementById('signalList');
+  if(list)list.innerHTML='<div class="empty">Loading '+(signalMarket==='SPOT'?'Spot':'Futures')+' signals…</div>';
+  loadSignals();
+}
+function setStyle(next){
+  const value=['all','scalp','day','swing'].includes(String(next).toLowerCase())?String(next).toLowerCase():'all';
+  if(value===style)return;
+  style=value;pinManual=false;window._lastSignalRenderKey='';
+  document.querySelectorAll('#tab-signals .filters button').forEach(button=>button.classList.toggle('on',button.dataset.s===style));
+  if(window._signalLoadController)window._signalLoadController.abort();
+  window._signalRequestId=(window._signalRequestId||0)+1;
+  window._loadingSignals=false;
+  loadSignals();
+}
 async function loadSignals(){
   if(window._loadingSignals)return;
   window._loadingSignals=true;
+  const requestId=(window._signalRequestId||0)+1;
+  window._signalRequestId=requestId;
+  const market=signalMarket;
   const controller=new AbortController();
-  const timeout=setTimeout(()=>controller.abort(),10000);
+  window._signalLoadController=controller;
+  const timeout=setTimeout(()=>controller.abort(),market==='SPOT'?30000:10000);
   try{
-    const response=await fetch('/api/signals?style='+style,{cache:'no-store',signal:controller.signal});
+    syncSignalMarketSelector();
+    const endpoint=market==='SPOT'?'/api/spot/signals?style='+style:'/api/signals?style='+style;
+    const response=await fetch(endpoint,{cache:'no-store',signal:controller.signal});
     if(!response.ok)throw new Error('Signal list HTTP '+response.status);
     const d=await response.json();
-    setAcc(d.account); renderStats(d.stats, tradeStats); renderStats(d.stats, accStats);
-    sOpen.textContent=(d.stats&&d.stats.open)||0;
-    autoScan=!!d.auto_scan; autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';
-    window._scanStatus={scanning:!!d.scanning,startedAt:d.scan_started_at,estimateSeconds:d.scan_estimate_seconds,error:d.error,count:d.count,scannedCount:d.scanned_count,lastUpdated:d.last_updated,autoScan};
+    if(requestId!==window._signalRequestId||market!==signalMarket)return;
+    if(market==='FUTURES'){
+      setAcc(d.account);renderStats(d.stats,tradeStats);renderStats(d.stats,accStats);
+      sOpen.textContent=(d.stats&&d.stats.open)||0;
+      autoScan=!!d.auto_scan;autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';
+      window._movers={gainers:d.gainers||[],losers:d.losers||[]};
+      if(document.getElementById('tab-movers')?.style.display!=='none')loadMovers();
+    }
+    window._scanStatus={
+      scanning:!!d.scanning,startedAt:d.scan_started_at,
+      estimateSeconds:d.scan_estimate_seconds,error:d.error,count:d.count,
+      scannedCount:d.scanned_count,lastUpdated:d.last_updated||d.updated_at,
+      autoScan:market==='FUTURES'&&!!d.auto_scan
+    };
     renderScanStatus();
-    window._movers={gainers:d.gainers||[],losers:d.losers||[]};
-    if(document.getElementById('tab-movers')?.style.display!=='none')loadMovers();
     if(pinManual)return;
     const list=document.getElementById('signalList');
     if(!d.signals||!d.signals.length){
       if(d.scanning&&list.querySelector(".card"))return;
-      if(d.scanning){list.innerHTML='';return;}
-      list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';
+      if(d.scanning){list.innerHTML='<div class="empty">'+(market==='SPOT'?'Scanning Binance Spot pairs…':'Scanning Futures pairs…')+'</div>';return;}
+      list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching '+(market==='SPOT'?'Spot':'Futures')+' signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';
       window._lastSignalRenderKey='';
       return;
     }
-    const h=d.signals.map(s=>s.symbol+s.side+s.score).join('|');
-    if(lastSig&&h!==lastSig){
+    const h=market+'|'+d.signals.map(s=>s.symbol+s.side+s.score).join('|');
+    if(market==='FUTURES'&&lastSig&&h!==lastSig){
       beep(2);
       const neu=d.signals.filter(s=>!lastSig.includes(s.symbol+s.side));
-      if(neu.length)speak(neu.slice(0,3).map(s=>`${s.side} ${s.symbol.replace('USDT','')}`).join(', '));
+      if(neu.length)speak(neu.slice(0,3).map(s=>s.side+' '+s.symbol.replace('USDT','')).join(', '));
     }
     lastSig=h;
     window._signalCache=window._signalCache||Object.create(null);
-    for(const s of d.signals)window._signalCache[String(s.symbol)+'|'+String(s.side)]=s;
-    const renderKey=d.signals.map(s=>[s.symbol,s.side,s.score,s.entry,s.stop_loss,s.tp1,s.tp2,s.styles?.join(',')||''].join(':')).join('|');
+    for(const signal of d.signals)window._signalCache[String(signal.symbol)+'|'+String(signal.side)]=signal;
+    const renderKey=market+'|'+d.signals.map(s=>[s.symbol,s.side,s.score,s.entry,s.stop_loss,s.tp1,s.tp2,s.styles?.join(',')||''].join(':')).join('|');
     if(window._lastSignalRenderKey!==renderKey){
       list.innerHTML=d.signals.map(cardHTML).join('');
       window._lastSignalRenderKey=renderKey;
-      refreshSignalMarketStructures(d.signals);
+      if(market==='FUTURES')refreshSignalMarketStructures(d.signals);
     }
-  }catch(e){status.textContent=e.name==='AbortError'?'Signal request timed out':'Load failed';}
-  finally{clearTimeout(timeout);window._loadingSignals=false;}
+  }catch(e){
+    if(requestId===window._signalRequestId&&e.name!=='AbortError')status.textContent='Load failed: '+(e.message||'network error');
+    else if(requestId===window._signalRequestId&&e.name==='AbortError')status.textContent='Signal request timed out';
+  }finally{
+    clearTimeout(timeout);
+    if(requestId===window._signalRequestId){window._loadingSignals=false;window._signalLoadController=null;}
+  }
 }
-function runScan(){pinManual=false;toast('Scan started');fetch('/scan?top=26').then(()=>setTimeout(loadSignals,3000));}
+function runScan(){
+  pinManual=false;
+  if(signalMarket==='SPOT'){
+    toast('Spot scan started');
+    fetch('/api/spot/scan',{method:'POST'}).then(()=>setTimeout(loadSignals,1200)).catch(()=>toast('Spot scan request failed'));
+    return;
+  }
+  toast('Scan started');
+  fetch('/scan?top=26').then(()=>setTimeout(loadSignals,3000));
+}
+
 async function analyzeManual(){
+  if(signalMarket==='SPOT'){toast('Manual Spot analysis is not enabled; use Scan for Spot signals');return;}
   let s=(symIn.value||'').trim().toUpperCase().replace('/','').replace('-','');
   if(!s){toast('Enter symbol');return;} if(!s.endsWith('USDT'))s+='USDT';
   toast('Analyzing '+s); pinManual=true;
