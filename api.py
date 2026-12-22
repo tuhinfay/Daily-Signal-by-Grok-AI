@@ -3187,7 +3187,17 @@ def _run_paper_auto_bot(signals):
     strategy = str(cfg.get("trade_style") or "day").lower()
     if strategy not in ("scalp", "day", "swing"): strategy = "day"
     now = datetime.now(timezone.utc)
-    today = now.date()
+    from zoneinfo import ZoneInfo
+    bd_tz = ZoneInfo("Asia/Dhaka")
+    today = now.astimezone(bd_tz).date()
+    def _trade_bd_date(value):
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.astimezone(bd_tz).date()
+        except Exception:
+            return None
     cooldown = max(0, min(int(cfg.get("cooldown_minutes") or 0), 1440))
     max_symbol_day = max(1, min(int(cfg.get("max_symbol_trades_day") or 3), 30))
     max_daily_loss = max(0.0, float(_account.get("start_balance") or _account.get("balance") or 0) * max(0.0, min(float(cfg.get("max_daily_loss_pct") or 0), 20.0)) / 100.0)
@@ -3204,11 +3214,34 @@ def _run_paper_auto_bot(signals):
                 runtime.update({"status": "MARKET_CHECK_FAILED", "last_error": errors or "Could not load enabled exchange markets"})
                 _store_auto_trade_runtime(runtime)
                 return
+        bot_closed_today = [t for t in _trades.values()
+                            if t.get("auto_trade") and t.get("status") == "CLOSED" and _trade_bd_date(t.get("closed_at")) == today]
+        daily_closed_pnl = sum(float(t.get("realized_pnl") or 0) for t in bot_closed_today)
+        open_unrealized_pnl = 0.0
+        for open_trade in opened:
+            if open_trade.get("status") != "OPEN":
+                continue
+            venue_unrealized = [float(row.get("actual_unrealized_pnl") or 0)
+                                for row in (open_trade.get("exchange_executions") or {}).values()
+                                if row.get("status") == "OPEN" and row.get("actual_unrealized_pnl") is not None]
+            open_unrealized_pnl += sum(venue_unrealized) if venue_unrealized else float(open_trade.get("unrealized_pnl") or 0)
+        daily_bot_pnl = daily_closed_pnl + open_unrealized_pnl
+        daily_loss_guard_active = bool(max_daily_loss and daily_bot_pnl <= -max_daily_loss)
+        daily_loss_detail = {
+            "limit_usdt": round(max_daily_loss, 2),
+            "closed_realized_today_usdt": round(daily_closed_pnl, 2),
+            "open_unrealized_usdt": round(open_unrealized_pnl, 2),
+            "combined_usdt": round(daily_bot_pnl, 2),
+            "timezone": "Asia/Dhaka",
+        }
+        runtime["daily_loss_guard"] = daily_loss_detail
         if cfg.get("dca_enabled"):
             gap = max(0.1, min(float(cfg.get("dca_gap_pct") or 1.5), 20.0)) / 100.0
             max_adds = max(1, min(int(cfg.get("dca_max_orders") or 2), 100))
             multiplier = max(1.0, min(float(cfg.get("dca_multiplier") or 1.5), 5.0))
             for position in list(opened):
+                if daily_loss_guard_active:
+                    break
                 if not position.get("auto_trade") or position.get("status") != "OPEN" or position.get("tp1_filled"): continue
                 adds = int(position.get("dca_count") or 0)
                 if adds >= max_adds: continue
@@ -3346,14 +3379,10 @@ def _run_paper_auto_bot(signals):
                             position["dca_protection_error"] = str(exc)[:220]
                 _update_trade_liquidation_fields(position)
                 db.save_trade(position)
-        bot_closed_today = [t for t in _trades.values() if t.get("auto_trade") and t.get("status") == "CLOSED" and str(t.get("closed_at") or "").startswith(today.isoformat())]
-        daily_bot_pnl = sum(float(t.get("realized_pnl") or 0) for t in bot_closed_today)
-        if max_daily_loss and daily_bot_pnl <= -max_daily_loss:
-            runtime.update({"status": "PAUSED_DAILY_LOSS", "last_error": f"Daily loss guard active: {daily_bot_pnl:.2f} USDT"})
-            _store_auto_trade_runtime(runtime)
-            print(f"[auto-bot] daily loss guard active: {daily_bot_pnl:.2f} USDT")
-            return
-        max_open = max(1, min(int(cfg.get("max_open") or 2), 100))
+        if daily_loss_guard_active:
+            runtime.update({"status": "PAUSED_DAILY_LOSS", "last_error": f"Daily loss guard active: realized {daily_closed_pnl:.2f} + open unrealized {open_unrealized_pnl:.2f} USDT", "daily_loss_guard": daily_loss_detail})
+            print(f"[auto-bot] daily loss guard active: {daily_bot_pnl:.2f} USDT; DCA and new entries paused")
+        max_open = 0 if daily_loss_guard_active else max(1, min(int(cfg.get("max_open") or 2), 100))
         schedule_open, schedule_message = _auto_trade_schedule_status(cfg)
         runtime["schedule"] = {"enabled": bool(cfg.get("schedule_enabled")),
                                "timezone": "Asia/Dhaka", "message": schedule_message}
@@ -3378,7 +3407,7 @@ def _run_paper_auto_bot(signals):
             if int(sig.get("score") or 0) < int(cfg.get("min_score") or 75): continue
             if float(sig.get("rr") or 0) < float(cfg.get("min_rr") or 1.5): continue
             symbol_history = [t for t in _trades.values() if t.get("auto_trade") and t.get("symbol") == sym]
-            symbol_today = [t for t in symbol_history if str(t.get("created_at") or "").startswith(today.isoformat())]
+            symbol_today = [t for t in symbol_history if _trade_bd_date(t.get("created_at")) == today]
             if len(symbol_today) >= max_symbol_day: continue
             recent_close = max((str(t.get("closed_at") or "") for t in symbol_history if t.get("closed_at")), default="")
             if cooldown and recent_close:
@@ -3596,7 +3625,10 @@ def _run_paper_auto_bot(signals):
                 trade.pop("pending_exit_detail", None)
                 db.save_trade(trade)
         _calc_equity(); db.save_account(_account)
-        if runtime["opened"]:
+        if daily_loss_guard_active:
+            runtime["status"] = "PAUSED_DAILY_LOSS"
+            runtime["last_error"] = f"Daily loss guard active: {daily_bot_pnl:.2f} USDT"
+        elif runtime["opened"]:
             runtime["status"] = "EXECUTED"
         elif runtime["attempted"]:
             runtime["status"] = "REJECTED"
