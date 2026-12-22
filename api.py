@@ -7610,6 +7610,7 @@ html,body,button,input,select,textarea{font-family:Inter,-apple-system,BlinkMacS
       <span style="color:var(--mut)">⌄</span>
     </summary>
     <div style="padding-top:12px">
+      <div class="analytics-notional">PNL basis <b>1 USDT</b> / signal</div>
       <div class="analytics-filter-primary">
         <select id="signalAnalyticsPeriod" onchange="loadSignalAnalytics()" aria-label="Period"><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="7d">7 Days</option><option value="30d">30 Days</option><option value="90d">90 Days</option><option value="all">All Time</option></select>
         <select id="signalAnalyticsStyle" onchange="loadSignalAnalytics()" aria-label="Strategy"><option value="all">All Strategies</option><option value="scalp">Scalping</option><option value="day">Day</option><option value="swing">Swing</option></select>
@@ -7629,9 +7630,9 @@ html,body,button,input,select,textarea{font-family:Inter,-apple-system,BlinkMacS
         </div>
       </details>
       <div class="stats" id="signalAnalyticsStats"></div>
-      <div id="signalAnalyticsBestHours"></div>
-      <div id="signalAnalyticsAdvancedStats"></div>
-      <div id="signalAnalyticsDiag" class="analytics-diagnostic">Waiting for scan diagnostics...</div>
+      <div class="note" id="signalAnalyticsNote">Signals are tracked independently. Repeated same-coin/same-direction/same-style scan refreshes within 90 minutes are deduplicated.</div>
+      <details class="analytics-advanced-results"><summary>Advanced Statistics · ROI, SL & no-SL analysis, risk and timing</summary><div id="signalAnalyticsBestHours"></div><div id="signalAnalyticsAdvancedStats"></div></details>
+      <details class="analytics-advanced-results"><summary>Tracking Diagnostics</summary><div id="signalAnalyticsDiag" class="analytics-diagnostic">Waiting for scan diagnostics...</div></details>
 
       <div id="signalAnalyticsRecent"></div>
       <div class="actions">
