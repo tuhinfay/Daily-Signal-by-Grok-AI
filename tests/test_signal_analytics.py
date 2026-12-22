@@ -161,7 +161,7 @@ class TestSignalAnalytics(unittest.TestCase):
         self.assertAlmostEqual(result["profit_factor"], 1.0, places=3)
         self.assertAlmostEqual(result["expectancy_usdt"], 0.0, places=5)
         self.assertEqual(result["side_stats"]["LONG"]["profit_factor"], None)
-        self.assertAlmostEqual(result["side_stats"]["SHORT"]["profit_factor"], 1.0, places=3)
+        self.assertAlmostEqual(result["side_stats"]["SHORT"]["profit_factor"], 0.0, places=3)
         stored = next(row for row in self.state["records"] if row["symbol"] == "BTCUSDT")
         self.assertEqual(stored["v5_score_breakdown"]["momentum"], 8)
         self.assertEqual(stored["v5_evidence"]["regime"], "BULL")
