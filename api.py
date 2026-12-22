@@ -3531,20 +3531,53 @@ def _run_paper_auto_bot(signals):
             latest = {str(x.get("symbol")): x for x in signals or []}
             for trade in list(_trades.values()):
                 sig = latest.get(str(trade.get("symbol")))
-                if trade.get("status") != "OPEN" or not trade.get("auto_trade") or not sig or sig.get("side") == trade.get("side") or int(sig.get("score") or 0) < int(cfg.get("min_score") or 75): continue
-                price = float(_cache.get("prices", {}).get(trade.get("symbol")) or trade.get("current_price") or trade.get("entry") or 0); qty = float(trade.get("qty") or 0); entry = float(trade.get("entry") or 0)
+                threshold = int(cfg.get("min_score") or 75)
+                if (trade.get("status") != "OPEN" or not trade.get("auto_trade") or not sig
+                        or sig.get("side") == trade.get("side")
+                        or int(sig.get("score") or 0) < threshold):
+                    continue
+                price = float(_cache.get("prices", {}).get(trade.get("symbol")) or trade.get("current_price") or trade.get("entry") or 0)
+                qty = float(trade.get("qty") or 0)
+                entry = float(trade.get("entry") or 0)
                 pnl = (price-entry)*qty if trade.get("side") == "LONG" else (entry-price)*qty
+                exit_side = str(sig.get("side") or "").upper()
+                exit_score = int(sig.get("score") or 0)
+                detail = f"Strong opposite {exit_side} signal (score {exit_score}, threshold {threshold})"
+                trade["pending_exit_reason"] = "OPPOSITE_SIGNAL_EXIT"
+                trade["pending_exit_detail"] = detail
+                trade["exit_signal_side"] = exit_side
+                trade["exit_signal_score"] = exit_score
+                trade["exit_signal_threshold"] = threshold
+                trade["exit_triggered_at"] = datetime.now(timezone.utc).isoformat()
                 if trade.get("exchange_executions"):
                     exchange_close = _execute_exchange_reduce(trade, fraction=1.0)
-                    db.save_trade(trade)
                     if not exchange_close.get("ok"):
+                        trade.pop("pending_exit_reason", None)
+                        trade.pop("pending_exit_detail", None)
                         trade["last_exit_error"] = exchange_close.get("failures") or "Exchange close not confirmed"
+                        db.save_trade(trade)
                         continue
                 else:
                     _record_paper_trade_fee(trade, qty * price, "taker", "auto-signal-exit:" + str(trade.get("id")))
-                    _account["balance"] = round(float(_account.get("balance") or 0)+pnl, 2); _account["realized_pnl"] = round(float(_account.get("realized_pnl") or 0)+pnl, 2)
+                    _account["balance"] = round(float(_account.get("balance") or 0)+pnl, 2)
+                    _account["realized_pnl"] = round(float(_account.get("realized_pnl") or 0)+pnl, 2)
                 _freeze_trade_market_context(trade)
-                trade.update({"status":"CLOSED", "hit":"AUTO_SIGNAL_EXIT", "close_price":price, "realized_pnl":None if trade.get("exchange_executions") else round(float(trade.get("realized_pnl") or 0)+pnl,4), "pnl_sync_pending":bool(trade.get("exchange_executions")), "pnl_source":"exchange_price_estimate_excludes_fees_and_funding" if trade.get("exchange_executions") else "paper_simulation", "unrealized_pnl":0.0, "closed_at":datetime.now(timezone.utc).isoformat(), "needs_alert":True}); db.save_trade(trade)
+                trade.update({
+                    "status": "CLOSED",
+                    "hit": "OPPOSITE_SIGNAL_EXIT",
+                    "close_reason": "OPPOSITE_SIGNAL_EXIT",
+                    "exit_reason_detail": detail,
+                    "close_price": price,
+                    "realized_pnl": None if trade.get("exchange_executions") else round(float(trade.get("realized_pnl") or 0)+pnl, 4),
+                    "pnl_sync_pending": bool(trade.get("exchange_executions")),
+                    "pnl_source": "exchange_price_estimate_excludes_fees_and_funding" if trade.get("exchange_executions") else "paper_simulation",
+                    "unrealized_pnl": 0.0,
+                    "closed_at": datetime.now(timezone.utc).isoformat(),
+                    "needs_alert": True,
+                })
+                trade.pop("pending_exit_reason", None)
+                trade.pop("pending_exit_detail", None)
+                db.save_trade(trade)
         _calc_equity(); db.save_account(_account)
         if runtime["opened"]:
             runtime["status"] = "EXECUTED"
