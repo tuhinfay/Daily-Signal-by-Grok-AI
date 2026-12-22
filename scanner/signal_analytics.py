@@ -97,6 +97,22 @@ def _float(value):
         return None
 
 
+def _json_safe_snapshot(value, depth=0):
+    if depth > 4:
+        return None
+    if isinstance(value, dict):
+        return {str(k): _json_safe_snapshot(v, depth + 1) for k, v in value.items()
+                if isinstance(k, (str, int, float))}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe_snapshot(v, depth + 1) for v in value[:80]]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return str(value)[:120]
+
+
 def _same_setup(existing, candidate, now):
     created = _parse(existing.get("created_at"))
     if not created or (now - created) > timedelta(minutes=_DEDUPE_MINUTES):
@@ -184,6 +200,13 @@ def record_scan(signals, prices, scan_id=None):
                 "entry": entry, "sl": stop, "tp1": tp1, "tp2": tp2, "tp3": tp3,
                 "created_at": now_iso, "updated_at": now_iso,
                 "entry_timeframe": str(signal.get("entry_timeframe") or signal.get("timeframe") or ""),
+                "v5_score_breakdown": _json_safe_snapshot(signal.get("v5_score_breakdown") or signal.get("score_breakdown") or {}),
+                "v5_evidence": _json_safe_snapshot(signal.get("v5_evidence") or {}),
+                "indicator_snapshot": _json_safe_snapshot({key: signal.get(key) for key in (
+                    "adx", "rsi", "atr", "atr_pct", "volume_ratio", "funding_rate",
+                    "oi_change_1h_pct", "orderbook_imbalance_pct", "spread_pct",
+                    "vwap_distance_pct", "market_regime", "htf_bias",
+                ) if signal.get(key) is not None}),
                 "max_adverse_pct": 0.0, "max_favorable_pct": 0.0,
                 "milestones": {"tp1": False, "tp2": False, "tp3": False, "sl": False},
                 "milestone_times": {},
@@ -279,6 +302,16 @@ def record_scan(signals, prices, scan_id=None):
             "enabled": True, "received": received, "added": added,
             "duplicates": duplicates, "rejected": rejected,
         }
+        day_key = now.astimezone(ZoneInfo("Asia/Dhaka")).date().isoformat()
+        daily_counts = state.get("daily_scan_counts") if isinstance(state.get("daily_scan_counts"), dict) else {}
+        day_counts = daily_counts.get(day_key) if isinstance(daily_counts.get(day_key), dict) else {
+            "received": 0, "added": 0, "duplicates": 0, "rejected": 0,
+        }
+        for count_key in ("received", "added", "duplicates", "rejected"):
+            day_counts[count_key] = int(day_counts.get(count_key) or 0) + int(result[count_key])
+        day_counts["updated_at"] = now_iso
+        daily_counts[day_key] = day_counts
+        state["daily_scan_counts"] = dict(sorted(daily_counts.items())[-45:])
         if scan_token:
             state["last_scan_id"] = scan_token
             state["last_scan_at"] = now_iso
@@ -453,6 +486,26 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             if side_key:
                 side_stats[side_key]["wins" if result == "WIN" else "losses"] += 1
         net_pnl = sum(resolved_pnls)
+        gross_profit = sum(value for value in resolved_pnls if value > 0)
+        gross_loss = abs(sum(value for value in resolved_pnls if value < 0))
+        profit_factor = gross_profit / gross_loss if gross_loss > 0 else None
+        expectancy = net_pnl / len(resolved_pnls) if resolved_pnls else 0.0
+        for side_key, stats in side_stats.items():
+            side_values = []
+            for row in rows:
+                if row.get("side") != side_key or row.get("result") not in ("WIN", "LOSS"):
+                    continue
+                entry_value = _float(row.get("entry"))
+                exit_value = _float(row.get("tp1" if row.get("result") == "WIN" else "sl"))
+                if entry_value and exit_value:
+                    move = ((exit_value - entry_value) / entry_value * 100) * (1 if side_key == "LONG" else -1)
+                    side_values.append(amount * move / 100)
+            side_gross_profit = sum(value for value in side_values if value > 0)
+            side_gross_loss = abs(sum(value for value in side_values if value < 0))
+            stats["resolved"] = len(side_values)
+            stats["net_pnl_usdt"] = round(sum(side_values), 6)
+            stats["profit_factor"] = round(side_gross_profit / side_gross_loss, 3) if side_gross_loss > 0 else None
+            stats["expectancy_usdt"] = round(sum(side_values) / len(side_values), 6) if side_values else 0
         # Rank entry hours by actual resolved win rate in Bangladesh time.
         # Require at least two resolved signals per hour to avoid one-trade noise.
         entry_hours = {}
@@ -495,6 +548,10 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
         # marked to the maximum favorable move observed in scan snapshots.
         no_sl_pnl = sum(amount * max(0.0, float(r.get("shadow_max_favorable_pct") or 0)) / 100 for r in rows)
         no_sl_roi = no_sl_pnl / (amount * total) * 100 if total else 0.0
+        scan_day_key = now.astimezone(ZoneInfo("Asia/Dhaka")).date().isoformat()
+        if period == "yesterday":
+            scan_day_key = (now.astimezone(ZoneInfo("Asia/Dhaka")).date() - timedelta(days=1)).isoformat()
+        scan_counts = (state.get("daily_scan_counts") or {}).get(scan_day_key) or {}
         return {
             "enabled":bool(state.get("enabled",True)),"period":period,
             "filters":{"style":style,"side":side,"outcome":outcome,"drawdown":drawdown,"symbol":symbol_filter,
@@ -509,11 +566,18 @@ def summary(period="today", style="all", side="all", outcome="all", drawdown="al
             "zero_drawdown":sum(x==0 for x in dd_values),
             "avg_drawdown":round(sum(dd_values)/len(dd_values),3) if dd_values else 0,
             "max_drawdown":round(max(dd_values),3) if dd_values else 0,
-            "net_pnl_usdt":round(net_pnl,6),"roi_pct":round(roi_pct,4),"top_entry_hours_dhaka":top_entry_hours,"best_entry_hour_dhaka":top_entry_hours[0]["hour"] if top_entry_hours else None,"target_scenarios":roi,
+            "net_pnl_usdt":round(net_pnl,6),"roi_pct":round(roi_pct,4),
+            "profit_factor":round(profit_factor,3) if profit_factor is not None else None,
+            "expectancy_usdt":round(expectancy,6),
+            "gross_profit_usdt":round(gross_profit,6),"gross_loss_usdt":round(gross_loss,6),
+            "top_entry_hours_dhaka":top_entry_hours,"best_entry_hour_dhaka":top_entry_hours[0]["hour"] if top_entry_hours else None,"target_scenarios":roi,
             "side_stats":side_stats,
+            "rejected":int(scan_counts.get("rejected") or 0),"scan_counts":scan_counts,
             "no_sl":{"signals":total,"tp1_wins":no_sl_tp1,"tp2_hits":no_sl_tp2,"tp3_hits":no_sl_tp3,
                 "win_rate":round(no_sl_tp1*100/total,1) if total else 0,
                 "pnl_usdt":round(no_sl_pnl,6),"roi_pct":round(no_sl_roi,4),
+                "pnl_method":"MAX_FAVORABLE_EXCURSION","executable":False,
+                "warning":"MFE-based shadow estimate from scan snapshots; not an executable no-SL strategy result.",
                 "average_drawdown":round(sum(no_sl_dd)/len(no_sl_dd),3) if no_sl_dd else 0,
                 "maximum_drawdown":round(max(no_sl_dd),3) if no_sl_dd else 0,
                 "average_favorable_move":round(sum(no_sl_mfe)/len(no_sl_mfe),3) if no_sl_mfe else 0,
