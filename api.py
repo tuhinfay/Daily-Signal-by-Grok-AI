@@ -7488,6 +7488,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="bot-section">
         <div class="bot-section-title"><span>01</span> Spot Strategy</div>
         <div class="bot-style-grid">
+          <label class="bot-style"><input type="radio" name="spotAutoStyleChoice" value="all" onchange="setSpotAutoStyle(this.value)"><span><b>All strategies</b><small>Scalp · Day · Swing</small></span></label>
           <label class="bot-style"><input type="radio" name="spotAutoStyleChoice" value="scalp" onchange="setSpotAutoStyle(this.value)"><span><b>Scalping</b><small>Short moves · 5m–15m</small></span></label>
           <label class="bot-style"><input type="radio" name="spotAutoStyleChoice" value="day" onchange="setSpotAutoStyle(this.value)"><span><b>Day trade</b><small>Intraday · 15m–4h</small></span></label>
           <label class="bot-style"><input type="radio" name="spotAutoStyleChoice" value="swing" onchange="setSpotAutoStyle(this.value)"><span><b>Swing</b><small>Multi-session · 4h–1d</small></span></label>
