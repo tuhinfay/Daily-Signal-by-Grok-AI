@@ -199,15 +199,18 @@ def apply_futures_evidence(evidence: Dict[str, float], side: str,
             book_score = 0.25
         observations.append(book_score)
     cvd = context.get("cvd") if isinstance(context.get("cvd"), dict) else {}
-    footprint = context.get("footprint") if isinstance(context.get("footprint"), dict) else {}
+    footprint_context = context.get("footprint") if isinstance(context.get("footprint"), dict) else {}
+    style = str(context.get("style") or "day").lower()
+    flow_window = {"scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"}.get(style, "15m")
+    footprint = footprint_context.get(flow_window) if isinstance(footprint_context.get(flow_window), dict) else footprint_context
     flow_observations = []
     cvd_values = cvd.get("values_usdt") if isinstance(cvd.get("values_usdt"), dict) else {}
-    cvd_15m = _num(cvd_values, "15m")
+    cvd_value = _num(cvd_values, flow_window)
     cvd_fresh = not cvd.get("stale") and cvd.get("age_seconds") is not None and cvd.get("age_seconds") <= 30
-    if cvd_15m is not None and cvd_fresh:
-        flow_observations.append(0.72 if ((direction == "LONG" and cvd_15m > 0)
-                                          or (direction == "SHORT" and cvd_15m < 0))
-                                 else 0.28 if cvd_15m != 0 else 0.50)
+    if cvd_value is not None and cvd_fresh:
+        flow_observations.append(0.72 if ((direction == "LONG" and cvd_value > 0)
+                                          or (direction == "SHORT" and cvd_value < 0))
+                                 else 0.28 if cvd_value != 0 else 0.50)
     footprint_ready = (footprint.get("status") == "ready"
                        and footprint.get("age_seconds") is not None
                        and footprint.get("age_seconds") <= 30
@@ -218,7 +221,15 @@ def apply_futures_evidence(evidence: Dict[str, float], side: str,
             direction == "SHORT" and footprint_delta < 0)
         opposed = (direction == "LONG" and footprint_delta < 0) or (
             direction == "SHORT" and footprint_delta > 0)
-        flow_observations.append(0.72 if aligned else 0.28 if opposed else 0.50)
+        flow_score = 0.72 if aligned else 0.28 if opposed else 0.50
+        if direction == "LONG" and footprint.get("stacked_buy_imbalance_levels", 0) >= 2:
+            flow_score = min(0.82, flow_score + 0.06)
+        elif direction == "SHORT" and footprint.get("stacked_sell_imbalance_levels", 0) >= 2:
+            flow_score = min(0.82, flow_score + 0.06)
+        if ((direction == "LONG" and footprint.get("delta_divergence") == "bearish")
+                or (direction == "SHORT" and footprint.get("delta_divergence") == "bullish")):
+            flow_score = min(flow_score, 0.25)
+        flow_observations.append(flow_score)
     if flow_observations:
         observations.append(sum(flow_observations) / len(flow_observations))
     if observations:
@@ -304,6 +315,7 @@ def qualify_v5_signal(signal: Dict, derivatives: Optional[Dict] = None):
             "book_imbalance_pct": derivatives.get("book_imbalance_pct", result.get("orderbook_imbalance_pct")),
             "cvd": derivatives.get("cvd"),
             "footprint": derivatives.get("footprint"),
+            "style": (result.get("styles") or [result.get("style") or "day"])[0],
         },
     )
     mark = derivatives.get("mark_price", result.get("mark_price"))
@@ -322,6 +334,6 @@ def qualify_v5_signal(signal: Dict, derivatives: Optional[Dict] = None):
         "score": scored["score"], "quality": scored["grade"],
         "v5_score_breakdown": scored["breakdown"], "v5_qualification": reason,
         "v5_structure": (result.get("v5_evidence") or {}).get("structure_detail"),
-        "v5_flow_evidence": {"cvd": derivatives.get("cvd"), "footprint": derivatives.get("footprint")},
+        "v5_flow_evidence": {"cvd": derivatives.get("cvd"), "footprint": derivatives.get("footprint"), "selected_window": {"scalp":"5m","day":"15m","swing":"1h","hybrid":"15m"}.get(str((result.get("styles") or ["day"])[0]).lower(),"15m")},
     })
     return result, accepted, reason

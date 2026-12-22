@@ -5303,6 +5303,8 @@ def analyze_one(symbol: str, style: str = Query("day")):
             "book_imbalance_pct": r.get("orderbook_imbalance_pct"),
             "spread_pct": r.get("spread_pct"),
             "mark_price": mark_price,
+            "cvd": get_order_flow_context(sym).get("cvd"),
+            "footprint": get_order_flow_context(sym).get("footprint"),
         })
         if not qualified:
             r = None

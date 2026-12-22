@@ -10,6 +10,8 @@ class OrderFlowTests(unittest.TestCase):
             order_flow._events.clear()
             order_flow._footprint_events.clear()
             order_flow._footprint_step.clear()
+            order_flow._footprint_coverage_start.clear()
+            order_flow._footprint_dropped_before.clear()
             order_flow._last_agg_id.clear()
             order_flow._coverage_start.clear()
             order_flow._funding_cache.clear()
@@ -187,6 +189,26 @@ class OrderFlowTests(unittest.TestCase):
         self.assertEqual(snap["delta_usdt"], 100.0)
         self.assertIsNotNone(snap["poc"])
         self.assertEqual(snap["status"], "warming_up")
+
+    def test_footprint_reports_microstructure_diagnostics(self):
+        now = int(time.time() * 1000)
+        for i in range(30):
+            self.assertTrue(order_flow._record_agg_trade({
+                "s":"SOLUSDT","T":now-300_000+i*10_000,"a":1000+i,
+                "p":str(100+i*0.1),"q":"20","m":bool(i<15)}))
+        snap=order_flow._footprint_snapshot("SOLUSDT","5m",now)
+        self.assertIn("stacked_buy_imbalance_levels",snap)
+        self.assertIn("delta_divergence",snap)
+        self.assertIn("absorption_candidate",snap)
+        self.assertEqual(snap["window"],"5m")
+
+    def test_footprint_windows_report_warmup_without_full_coverage(self):
+        now=int(time.time()*1000)
+        order_flow._record_agg_trade({"s":"ADAUSDT","T":now-60_000,"a":1,"p":"1","q":"100","m":False})
+        for window in ("5m","15m","1h"):
+            snap=order_flow._footprint_snapshot("ADAUSDT",window,now)
+            self.assertEqual(snap["status"],"warming_up")
+            self.assertEqual(snap["window"],window)
 
     def test_footprint_expires_old_events_and_is_bounded(self):
         now = int(time.time() * 1000)

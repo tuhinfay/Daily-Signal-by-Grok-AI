@@ -40,6 +40,14 @@ class V5AnalysisTests(unittest.TestCase):
         self.assertGreater(aligned["volume_futures"], base["volume_futures"])
         self.assertLess(opposed["volume_futures"], base["volume_futures"])
 
+    def test_stacked_imbalance_and_opposing_delta_divergence_adjust_confirmation(self):
+        base={"volume_futures":0.5}
+        aligned=apply_futures_evidence(base,"LONG",{"footprint":{"status":"ready","delta_usdt":400,
+            "trade_count":50,"age_seconds":2,"stacked_buy_imbalance_levels":3,"delta_divergence":None}})
+        divergent=apply_futures_evidence(base,"LONG",{"footprint":{"status":"ready","delta_usdt":400,
+            "trade_count":50,"age_seconds":2,"stacked_buy_imbalance_levels":0,"delta_divergence":"bearish"}})
+        self.assertGreater(aligned["volume_futures"],divergent["volume_futures"])
+
     def test_stale_or_warming_flow_does_not_change_futures_evidence(self):
         base = {"volume_futures": 0.5}
         result = apply_futures_evidence(base, "LONG", {
