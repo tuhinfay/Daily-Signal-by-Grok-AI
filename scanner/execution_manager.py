@@ -1137,9 +1137,10 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
             fill_side = str(fill.get("side") or "").lower()
             reduce_only = bool(fill.get("reduceOnly") or info.get("reduceOnly") or info.get("reduce_only"))
             has_realized = any(info.get(k) not in (None, "") for k in ("realizedPnl", "closedPnl", "realisedPnl"))
-            if stamp is None and (since_ms is not None or until_ms is not None) and order_id not in known_entry_ids | known_protection_ids:
-                if not (reduce_only or has_realized):
-                    continue
+            if stamp is None and (since_ms is not None or until_ms is not None) and order_id not in (known_entry_ids | known_protection_ids):
+                # Without a timestamp or a tracked order id this fill cannot be
+                # safely attributed to this position's lifetime.
+                continue
             matched.append(fill)
 
             fee_obj = fill.get("fee") if isinstance(fill.get("fee"), dict) else {}
@@ -1242,6 +1243,8 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
                     if item_symbol and item_symbol != market_id:
                         continue
                     stamp = _fill_ms(item)
+                    if stamp is None and (since_ms is not None or until_ms is not None):
+                        continue
                     if stamp is not None and ((since_ms is not None and stamp < since_ms - 2000) or (until_ms is not None and stamp > until_ms + 5000)):
                         continue
                     if "fund" in str(item.get("type") or info.get("incomeType") or "").lower():
