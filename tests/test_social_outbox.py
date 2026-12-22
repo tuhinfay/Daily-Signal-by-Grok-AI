@@ -21,7 +21,13 @@ def test_daily_summary_publishes_once_after_2355_bangladesh(monkeypatch):
     settings = {"platforms": {"binance_square": {"enabled": True, "daily_summary_enabled": True, "daily_limit": 100, "min_gap_minutes": 0}}}
     monkeypatch.setattr(social.db, "get_meta", lambda key, default="{}": json.dumps(settings) if key == "social_publishing_settings" else json.dumps(state))
     monkeypatch.setattr(social.db, "set_meta", lambda key, value: state.update(json.loads(value)))
-    monkeypatch.setattr("scanner.signal_strategy_analytics.summary", lambda filters: {"combined": {"signals": 12, "wins": 7, "losses": 3, "running": 2, "resolved": 10, "win_rate": 70.0, "pnl_usdt": 0.025}, "rejected": {"signals": 1}})
+    monkeypatch.setattr("scanner.signal_analytics.summary", lambda **kwargs: {
+        "total": 12, "wins": 7, "losses": 3, "running": 2, "resolved": 10,
+        "win_ratio": 70.0, "roi_pct": 2.5, "rejected": 1,
+        "target_scenarios": {
+            "tp1": {"wins": 7}, "tp2": {"wins": 5}, "tp3": {"wins": 2},
+        },
+    })
     posted = []
     monkeypatch.setattr(social, "publish_post", lambda platform, message: posted.append((platform, message)) or {"ok": True})
     now = datetime(2026, 12, 18, 23, 56, tzinfo=ZoneInfo("Asia/Dhaka"))
@@ -29,8 +35,7 @@ def test_daily_summary_publishes_once_after_2355_bangladesh(monkeypatch):
     assert result["binance_square"] == "POSTED"
     assert len(posted) == 1 and "Estimated ROI: +2.5000%" in posted[0][1]
     assert "USDT" not in posted[0][1]
-    assert "ROI: +2.5000%" in posted[0][1]
-    assert "TP2/TP3 are not separately tracked" in posted[0][1]
+    assert "TP1: 7 · TP2: 5 · TP3: 2" in posted[0][1]
     assert "excludes fees" in posted[0][1]
     assert social.publish_daily_summary(now) == {}
     assert len(posted) == 1
@@ -180,6 +185,34 @@ def test_win_post_is_a_separate_tp1_milestone_template():
     assert "LONG" in text and "Entry 100" in text and "TP1 110" in text
     assert "remaining position continues" in text
     assert "Realized result" not in text
+
+
+def test_win_event_falls_back_to_text_when_trade_card_rendering_fails(monkeypatch):
+    state = {}
+    settings = {"platforms": {"telegram": {
+        "enabled": True, "win_enabled": True, "daily_limit": 100, "min_gap_minutes": 0,
+    }}}
+    monkeypatch.setattr(
+        social.db, "get_meta",
+        lambda key, default="{}": json.dumps(settings if key == "social_publishing_settings" else state),
+    )
+    monkeypatch.setattr(
+        social.db, "set_meta",
+        lambda key, value: state.update(json.loads(value)) if key == "social_publishing_state_v1" else None,
+    )
+    monkeypatch.setattr(social, "render_binance_trade_card", lambda payload: (_ for _ in ()).throw(ModuleNotFoundError("PIL")))
+    posted = []
+    monkeypatch.setattr(
+        social, "publish_post",
+        lambda platform, text, image_bytes=None, *args, **kwargs: posted.append((platform, text, image_bytes)) or {"ok": True},
+    )
+    result = social.publish_auto_event("win", {
+        "id": "trade-win-no-image", "symbol": "SOLUSDT", "side": "LONG",
+        "entry": 100, "tp1": 110, "status": "OPEN",
+    })
+    assert result == {"telegram": "POSTED"}
+    assert len(posted) == 1 and posted[0][2] is None
+    assert "TP1 HIT" in posted[0][1]
 
 
 def test_win_event_posts_once_per_trade_when_platform_win_toggle_is_enabled(monkeypatch):
