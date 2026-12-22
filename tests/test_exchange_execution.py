@@ -596,7 +596,7 @@ def test_closed_position_summary_uses_exchange_fills_fees_and_funding():
              "positionIdx": 1, "orderId": "later-order", "reduceOnly": True, "realizedPnl": "-50.0"}},
     ]
     client.fetch_ledger = lambda currency, since, limit: [
-        {"amount": -0.05, "type": "funding", "info": {"symbol": "BTCUSDT"}}
+        {"amount": -0.05, "type": "funding", "timestamp": "2026-12-01T00:00:55+00:00", "info": {"symbol": "BTCUSDT"}}
     ]
     result = fetch_position_close_summary(
         execution={"symbol": "BTCUSDT", "created_at": "2026-12-01T00:00:00+00:00",
