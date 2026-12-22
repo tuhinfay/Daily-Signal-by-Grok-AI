@@ -1849,7 +1849,11 @@ _spot_book: Dict[str, Any] = {"cash_usdt": _SPOT_START_BALANCE, "equity_usdt": _
 _spot_book_lock = threading.RLock()
 _spot_price_cache: Dict[str, float] = {}
 _spot_auto_config: Dict[str, Any] = {"enabled": False, "amount_usd": 25.0, "max_open": 2,
-    "min_score": 75, "max_daily_loss_pct": 2.0, "trade_style": "all"}
+    "min_score": 75, "max_daily_loss_pct": 2.0, "trade_style": "all",
+    "dca_enabled": False, "dca_mode": "hybrid", "dca_gap_pct": 1.5,
+    "dca_max_orders": 100, "dca_multiplier": 1.0, "dca_reference_mode": "original",
+    "dca_zone_timeframe": "1h+4h", "dca_atr_multiplier": 1.0,
+    "dca_confirmation_score": 2, "dca_fixed_fallback": True, "dca_cooldown_seconds": 300}
 _spot_execution_config: Dict[str, Any] = {"enabled": False, "exchange": "binance", "mode": "demo"}
 _trades: Dict[str, Dict] = {}
 _account: Dict[str, float] = {}
@@ -2741,11 +2745,26 @@ class SpotPaperCreate(BaseModel):
     notional: float = Field(default=50.0, gt=0, le=1000000)
     order_type: str = "MARKET"
     limit_price: Optional[float] = None
+    scale_mode: Optional[str] = None
+    scale_orders: Optional[int] = None
+    scale_lower_price: Optional[float] = None
+    scale_upper_price: Optional[float] = None
+    dca_enabled: bool = False
+    dca_mode: str = "hybrid"
+    dca_gap_pct: float = 1.5
+    dca_max_orders: int = 100
+    dca_multiplier: float = 1.0
+    dca_reference_mode: str = "original"
+    dca_zone_timeframe: str = "1h+4h"
+    dca_atr_multiplier: float = 1.0
+    dca_confirmation_score: int = 2
+    dca_fixed_fallback: bool = True
+    dca_cooldown_seconds: int = 300
 
 
 class SpotFundsAdjustment(BaseModel):
     action: str
-    amount: float = Field(gt=0, le=10000000)
+    amount: float = Field(gt=0)
 
 
 class DcaBody(BaseModel):
@@ -5320,21 +5339,80 @@ def api_create_spot_paper_trade(body: SpotPaperCreate):
     try:
         symbol = normalize_spot_symbol(body.symbol).replace("/", "")
         price = float(body.entry or _spot_price_cache.get(symbol) or 0)
+        if price <= 0:
+            try:
+                import ccxt
+                public_client=ccxt.binance({"enableRateLimit":True,"timeout":6000,"options":{"defaultType":"spot"}})
+                price=float(public_client.fetch_ticker(normalize_spot_symbol(symbol)).get("last") or 0)
+                public_client.close()
+                if price>0:_spot_price_cache[symbol]=price
+            except Exception:
+                price=0
         entry = float(body.limit_price if str(body.order_type).upper()=="LIMIT" and body.limit_price else price)
-        if entry <= 0:
+        if price <= 0 or entry <= 0:
             return JSONResponse({"ok":False,"error":"Spot market price is not available"},status_code=503)
+        order_type=str(body.order_type or "MARKET").upper()
+        dca_cfg={"dca_enabled":bool(body.dca_enabled),"dca_mode":str(body.dca_mode or "hybrid").lower(),
+            "dca_gap_pct":max(.1,min(float(body.dca_gap_pct or 1.5),20)),
+            "dca_max_orders":max(1,min(int(body.dca_max_orders or 100),100)),
+            "dca_multiplier":max(1,min(float(body.dca_multiplier or 1),5)),
+            "dca_reference_mode":str(body.dca_reference_mode or "original").lower(),
+            "dca_zone_timeframe":"1h+4h","dca_atr_multiplier":max(.5,min(float(body.dca_atr_multiplier or 1),3)),
+            "dca_confirmation_score":max(1,min(int(body.dca_confirmation_score or 2),3)),
+            "dca_fixed_fallback":bool(body.dca_fixed_fallback),
+            "dca_cooldown_seconds":max(0,min(int(body.dca_cooldown_seconds or 300),86400))}
+        if dca_cfg["dca_mode"] not in ("traditional","hybrid","smart"): dca_cfg["dca_mode"]="hybrid"
+        if dca_cfg["dca_reference_mode"] not in ("original","previous"): dca_cfg["dca_reference_mode"]="original"
+        created=[]
         with _spot_book_lock:
-            trade = create_paper_position(_spot_book, symbol=symbol, entry=entry,
-                stop_loss=body.stop_loss, tp1=body.tp1, tp2=body.tp2,
-                notional=body.notional, order_type=body.order_type,
-                limit_price=body.limit_price, trade_id=str(uuid.uuid4())[:8])
-            trade["current_price"] = price if trade.get("status")=="OPEN" else None
-            trade["created_at"] = datetime.now(timezone.utc).isoformat()
+            if order_type in ("SCALED_FLAT","SCALED_ASCENDING"):
+                n=int(body.scale_orders or 0); low=float(body.scale_lower_price or 0); high=float(body.scale_upper_price or 0)
+                if not 2<=n<=100 or not (0<low<high<price):
+                    raise ValueError("Scaled Spot BUY needs 2–100 orders and a valid price range below market")
+                mode="flat" if order_type=="SCALED_FLAT" else "ascending"
+                weights=[1/n]*n if mode=="flat" else [(i+1)/(n*(n+1)/2) for i in range(n)]
+                if float(body.notional)*1.001>float(_spot_book.get("cash_usdt") or 0):
+                    raise ValueError("Insufficient Spot paper USDT balance for scaled orders")
+                parent_id=str(uuid.uuid4())[:8]
+                for i,weight in enumerate(weights):
+                    child_price=high-(high-low)*i/(n-1); child_notional=float(body.notional)*weight
+                    child=create_paper_position(_spot_book,symbol=symbol,entry=child_price,stop_loss=body.stop_loss,
+                        tp1=body.tp1,tp2=body.tp2,notional=child_notional,order_type="LIMIT",
+                        limit_price=child_price,trade_id=str(uuid.uuid4())[:8])
+                    child.update(dca_cfg);child["dca_base_notional"]=float(body.notional);child.update({"scale_mode":mode,"scale_order_index":i+1,"scale_orders":n,
+                        "scale_parent_id":parent_id,"scale_lower_price":low,"scale_upper_price":high,
+                        "created_at":datetime.now(timezone.utc).isoformat()})
+                    created.append(child)
+            else:
+                if order_type not in ("MARKET","LIMIT"): raise ValueError("Choose Market, Limit or a Scaled order type")
+                trade=create_paper_position(_spot_book,symbol=symbol,entry=entry,stop_loss=body.stop_loss,
+                    tp1=body.tp1,tp2=body.tp2,notional=body.notional,order_type=order_type,
+                    limit_price=body.limit_price,trade_id=str(uuid.uuid4())[:8])
+                trade.update(dca_cfg);trade["dca_base_notional"]=float(body.notional);trade["current_price"]=price if trade.get("status")=="OPEN" else None
+                trade["created_at"]=datetime.now(timezone.utc).isoformat();created.append(trade)
             _spot_book["positions"] = (_spot_book.get("positions") or [])[-499:]
             _spot_book["equity_usdt"] = round(float(_spot_book.get("cash_usdt") or 0) + sum(float(x.get("remaining_qty") or 0)*float(x.get("current_price") or x.get("entry") or 0) for x in _spot_book["positions"] if x.get("status")=="OPEN"),8)
             db.set_meta("spot_paper_book_v1",json.dumps(_spot_book,separators=(",",":"),default=str))
-        return {"ok":True,"trade":trade,"account":_spot_book_snapshot()}
+        return {"ok":True,"trade":created[0],"trades":created,"scaled":len(created)>1,"account":_spot_book_snapshot()}
     except (ValueError,TypeError,OverflowError) as exc:
+        return JSONResponse({"ok":False,"error":str(exc)},status_code=400)
+
+
+@app.post("/api/spot/paper/trades/{tid}/dca")
+def api_spot_paper_dca(tid: str, body: Dict[str,Any]):
+    try:
+        from scanner.spot_trading import add_paper_dca
+        amount=float(body.get("notional") or 0)
+        with _spot_book_lock:
+            pos=next((p for p in _spot_book.get("positions",[]) if str(p.get("id"))==str(tid)),None)
+            if not pos: return JSONResponse({"ok":False,"error":"Spot trade not found"},status_code=404)
+            symbol=str(pos.get("symbol") or "").upper()
+            price=float(_spot_price_cache.get(symbol) or pos.get("current_price") or 0)
+            if price<=0: return JSONResponse({"ok":False,"error":"Current Spot price unavailable"},status_code=503)
+            updated=add_paper_dca(_spot_book,tid,price,amount,reason="MANUAL")
+            db.set_meta("spot_paper_book_v1",json.dumps(_spot_book,separators=(",",":"),default=str))
+        return {"ok":True,"trade":updated,"account":_spot_book_snapshot()}
+    except (TypeError,ValueError,OverflowError) as exc:
         return JSONResponse({"ok":False,"error":str(exc)},status_code=400)
 
 
@@ -5388,12 +5466,14 @@ def api_spot_paper_funds(body: SpotFundsAdjustment):
     action = str(body.action or "").lower(); amount=float(body.amount)
     if action not in ("add","remove"):
         return JSONResponse({"ok":False,"error":"Action must be add or remove"},status_code=400)
+    if not (amount>0 and amount<float("inf")):
+        return JSONResponse({"ok":False,"error":"Enter a finite amount greater than zero"},status_code=400)
     with _spot_book_lock:
         cash=float(_spot_book.get("cash_usdt") or 0)
         if action=="remove" and amount>cash:
             return JSONResponse({"ok":False,"error":"Cannot remove more than available Spot cash"},status_code=400)
         _spot_book["cash_usdt"]=round(cash+(amount if action=="add" else -amount),8)
-        if action=="add": _spot_book["start_balance_usdt"] = round(float(_spot_book.get("start_balance_usdt") or 0)+amount,8)
+        _spot_book["start_balance_usdt"] = round(float(_spot_book.get("start_balance_usdt") or 0)+(amount if action=="add" else -amount),8)
         _spot_book["equity_usdt"]=_spot_book["cash_usdt"]+sum(float(p.get("remaining_qty") or 0)*float(p.get("current_price") or p.get("entry") or 0) for p in _spot_book.get("positions",[]) if p.get("status")=="OPEN")
         db.set_meta("spot_paper_book_v1",json.dumps(_spot_book,separators=(",",":"),default=str))
     return {"ok":True,"account":_spot_book_snapshot()}
@@ -5412,9 +5492,21 @@ def api_set_spot_auto_trade(body: Dict[str,Any]):
             "max_open":max(1,min(int(body.get("max_open",2)),20)),
             "min_score":max(60,min(int(body.get("min_score",75)),100)),
             "max_daily_loss_pct":max(0.0,min(float(body.get("max_daily_loss_pct",2)),20.0)),
-            "trade_style":str(body.get("trade_style") or "all").lower()})
+            "trade_style":str(body.get("trade_style") or "all").lower(),
+            "dca_enabled":bool(body.get("dca_enabled",False)),
+            "dca_mode":str(body.get("dca_mode") or "hybrid").lower(),
+            "dca_gap_pct":max(.1,min(float(body.get("dca_gap_pct",1.5)),20)),
+            "dca_max_orders":max(1,min(int(body.get("dca_max_orders",100)),100)),
+            "dca_multiplier":max(1,min(float(body.get("dca_multiplier",1)),5)),
+            "dca_reference_mode":str(body.get("dca_reference_mode") or "original").lower(),
+            "dca_zone_timeframe":"1h+4h","dca_atr_multiplier":max(.5,min(float(body.get("dca_atr_multiplier",1)),3)),
+            "dca_confirmation_score":max(1,min(int(body.get("dca_confirmation_score",2)),3)),
+            "dca_fixed_fallback":bool(body.get("dca_fixed_fallback",True)),
+            "dca_cooldown_seconds":max(0,min(int(body.get("dca_cooldown_seconds",300)),86400))})
         if _spot_auto_config["trade_style"] not in ("all","scalp","day","swing"):
             _spot_auto_config["trade_style"]="all"
+        if _spot_auto_config["dca_mode"] not in ("traditional","hybrid","smart"): _spot_auto_config["dca_mode"]="hybrid"
+        if _spot_auto_config["dca_reference_mode"] not in ("original","previous"): _spot_auto_config["dca_reference_mode"]="original"
     except (TypeError,ValueError):
         return JSONResponse({"ok":False,"error":"Invalid Spot Auto Trade settings"},status_code=400)
     db.set_meta("spot_auto_trade_config_v1",json.dumps(_spot_auto_config))
@@ -5448,6 +5540,7 @@ def spot_paper_monitor_loop():
     """Independent Spot ticker, paper SL/TP and Spot-only auto-entry worker."""
     import ccxt
     client=ccxt.binance({"enableRateLimit":True,"timeout":8000,"options":{"defaultType":"spot"}})
+    dca_candle_cache={}
     while _monitor_running:
         try:
             with _spot_book_lock:
@@ -5465,6 +5558,35 @@ def spot_paper_monitor_loop():
                     if events:
                         _spot_book["positions"]=_spot_book.get("positions",[])[-500:]
                         db.set_meta("spot_paper_book_v1",json.dumps(_spot_book,separators=(",",":"),default=str))
+            # Per-position Spot DCA uses the isolated cash wallet and cached 1H/4H candles.
+            with _spot_book_lock:
+                dca_positions=[dict(p) for p in _spot_book.get("positions",[]) if p.get("status")=="OPEN" and p.get("dca_enabled") and not p.get("tp1_filled")]
+            for snapshot in dca_positions:
+                symbol=str(snapshot.get("symbol") or "").upper(); mark=float(_spot_price_cache.get(symbol) or snapshot.get("current_price") or 0)
+                if not symbol or mark<=0: continue
+                cfg={**_spot_auto_config,**{k:snapshot.get(k) for k in ("dca_mode","dca_gap_pct","dca_max_orders","dca_multiplier","dca_reference_mode","dca_zone_timeframe","dca_atr_multiplier","dca_confirmation_score","dca_fixed_fallback","dca_cooldown_seconds") if snapshot.get(k) is not None}}
+                cache=dca_candle_cache.get(symbol,{})
+                if str(cfg.get("dca_mode")) in ("hybrid","smart") and time_mod.time()-float(cache.get("ts") or 0)>60:
+                    try:
+                        pair=normalize_spot_symbol(symbol)
+                        cache={"1h":client.fetch_ohlcv(pair,"1h",limit=30),"4h":client.fetch_ohlcv(pair,"4h",limit=30),"ts":time_mod.time()}
+                        dca_candle_cache[symbol]=cache
+                    except Exception as exc: print(f"[spot-dca-candles] {symbol}: {str(exc)[:100]}")
+                from scanner.spot_trading import spot_dca_trigger_plan,add_paper_dca
+                plan=spot_dca_trigger_plan(snapshot,mark,cfg,cache.get("1h"),cache.get("4h"))
+                if plan.get("triggered"):
+                    amount=float(snapshot.get("dca_base_notional") or snapshot.get("original_notional") or snapshot.get("notional") or 0)*max(1,min(float(cfg.get("dca_multiplier") or 1),5))
+                    with _spot_book_lock:
+                        live=next((p for p in _spot_book.get("positions",[]) if str(p.get("id"))==str(snapshot.get("id")) and p.get("status")=="OPEN"),None)
+                        if live and not live.get("dca_pending"):
+                            live["dca_pending"]=True
+                            try:
+                                add_paper_dca(_spot_book,str(live["id"]),mark,amount,reason=str(plan.get("reason") or "AUTO"))
+                                live["dca_zone_1h"]=plan.get("zone_1h");live["dca_zone_4h"]=plan.get("zone_4h")
+                                live["dca_pending"]=False
+                            except Exception as exc:
+                                live["dca_pending"]=False;live["last_dca_rejection"]=str(exc)[:200]
+                            db.set_meta("spot_paper_book_v1",json.dumps(_spot_book,separators=(",",":"),default=str))
             # Spot Auto Trade is intentionally paper-only and consumes Spot BUY signals only.
             cfg=_spot_auto_config
             if cfg.get("enabled"):
@@ -5490,6 +5612,8 @@ def spot_paper_monitor_loop():
                                 pos=create_paper_position(_spot_book,symbol=symbol,entry=price,stop_loss=sl,tp1=tp,
                                     tp2=sig.get("tp2"),notional=float(cfg.get("amount_usd") or 25),trade_id=str(uuid.uuid4())[:8])
                                 pos["auto_trade"]=True; pos["signal_score"]=sig.get("score"); pos["trade_style"]=style
+                                for key in ("dca_enabled","dca_mode","dca_gap_pct","dca_max_orders","dca_multiplier","dca_reference_mode","dca_zone_timeframe","dca_atr_multiplier","dca_confirmation_score","dca_fixed_fallback","dca_cooldown_seconds"): pos[key]=cfg.get(key)
+                                pos["dca_base_notional"]=float(cfg.get("amount_usd") or 25)
                                 pos["current_price"]=price; open_rows.append(pos)
                             except ValueError:
                                 continue
@@ -7388,6 +7512,39 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <button type="button" id="tradeMarketSpot" onclick="setTradeMarket('SPOT')" style="border:0;border-radius:7px;padding:7px 15px;background:transparent;color:inherit;font-weight:700">Spot</button>
   </div>
   <div class="stats" id="tradeStats"></div>
+  <div id="spotPaperWorkspace" style="display:none;margin:0 12px 12px">
+    <div class="card" style="margin:0 0 10px">
+      <div class="sec">Spot Paper Wallet</div>
+      <div class="vals">
+        <div><em>Available USDT</em><strong id="spotCash">1,000.00</strong></div>
+        <div><em>Equity</em><strong id="spotEquity">1,000.00</strong></div>
+        <div><em>Starting Balance</em><strong id="spotStart">1,000.00</strong></div>
+        <div><em>Realized PnL</em><strong id="spotRealized">0.00</strong></div>
+      </div>
+      <div class="row2" style="margin-top:8px"><input id="spotFundsAmount" type="number" min="0.00000001" step="any" placeholder="USDT amount"><button class="btn good" type="button" onclick="adjustSpotFunds('add')">Add Funds</button><button class="btn bad" type="button" onclick="adjustSpotFunds('remove')">Remove Funds</button></div>
+    </div>
+    <div class="card" style="margin:0 0 10px">
+      <div class="sec">Spot Paper Order</div>
+      <div class="row2"><div><label>Symbol</label><input id="spotSymbol" placeholder="BTCUSDT"></div><div><label>Order Type</label><select id="spotOrderType" onchange="toggleSpotOrderType()"><option value="MARKET">Market</option><option value="LIMIT">Limit</option><option value="SCALED_FLAT">Scaled · Equal Split</option><option value="SCALED_ASCENDING">Scaled · Ascending</option></select></div></div>
+      <div class="row2"><div><label>Position Value (USDT)</label><input id="spotNotional" type="number" min="5" step="any" value="50"></div><div><label id="spotEntryLabel">Market Price</label><input id="spotEntry" type="number" step="any" placeholder="Auto market price"></div></div>
+      <div id="spotScaledFields" style="display:none"><div class="row2"><div><label>Number of Orders</label><input id="spotScaleOrders" type="number" min="2" max="100" value="5"></div><div><label>Lower Price</label><input id="spotScaleLow" type="number" step="any"></div><div><label>Upper Price</label><input id="spotScaleHigh" type="number" step="any"></div></div><div class="hint">BUY ladder from upper to lower price. Ascending allocates more value to deeper orders.</div></div>
+      <div class="row2"><div><label>Stop Loss</label><input id="spotSL" type="number" step="any"></div><div><label>TP1</label><input id="spotTP1" type="number" step="any"></div><div><label>TP2 (Optional)</label><input id="spotTP2" type="number" step="any"></div></div>
+      <details style="margin-top:8px"><summary>Smart DCA Settings</summary><div style="padding-top:8px"><label><input type="checkbox" id="spotDcaEnabled"> Enable DCA for this position</label><div class="row2"><div><label>Mode</label><select id="spotDcaMode"><option value="hybrid">Hybrid Smart · 1H + 4H</option><option value="traditional">Traditional Gap</option></select></div><div><label>Gap %</label><input id="spotDcaGap" type="number" min="0.1" max="20" step="0.1" value="1.5"></div></div><div class="row2"><div><label>Max Add Orders</label><input id="spotDcaMax" type="number" min="1" max="100" value="100"></div><div><label>Next Add Multiplier</label><input id="spotDcaMult" type="number" min="1" max="5" step="0.1" value="1"></div><div><label>Cooldown (sec)</label><input id="spotDcaCooldown" type="number" min="0" max="86400" value="300"></div></div><label><input type="checkbox" id="spotDcaFallback" checked> Allow fixed-gap fallback if 1H/4H data unavailable</label></div></details>
+      <div class="actions"><button class="btn good" type="button" onclick="createSpotPaperOrder()">Place Spot Paper BUY</button></div><div class="hint" id="spotPaperStatus"></div>
+    </div>
+    <details class="card" id="spotAutoTradePanel" style="margin:0 0 10px">
+      <summary>Spot Auto Trade · Paper Only</summary>
+      <div style="padding-top:9px">
+        <label><input type="checkbox" id="spotAutoEnabled"> Enable Spot Auto Trade</label>
+        <div class="row2"><div><label>Position Value (USDT)</label><input id="spotAutoAmount" type="number" min="5" step="any" value="25"></div><div><label>Maximum Open Trades</label><input id="spotAutoMaxOpen" type="number" min="1" max="20" value="2"></div><div><label>Minimum Signal Score</label><input id="spotAutoMinScore" type="number" min="60" max="100" value="75"></div></div>
+        <div class="row2"><div><label>Daily Loss Limit %</label><input id="spotAutoDailyLoss" type="number" min="0" max="20" step="0.1" value="2"></div><div><label>Strategy</label><select id="spotAutoStyle"><option value="all">All</option><option value="scalp">Scalp</option><option value="day">Day</option><option value="swing">Swing</option></select></div></div>
+        <label><input type="checkbox" id="spotAutoDcaEnabled"> Enable Auto DCA for Spot Auto Trades</label>
+        <div class="row2"><div><label>DCA Mode</label><select id="spotAutoDcaMode"><option value="hybrid">Hybrid Smart · 1H + 4H</option><option value="traditional">Traditional Gap</option></select></div><div><label>Gap %</label><input id="spotAutoDcaGap" type="number" min="0.1" max="20" step="0.1" value="1.5"></div><div><label>Max Add Orders</label><input id="spotAutoDcaMax" type="number" min="1" max="100" value="100"></div></div>
+        <div class="row2"><div><label>Add Multiplier</label><input id="spotAutoDcaMult" type="number" min="1" max="5" step="0.1" value="1"></div><div><label>Cooldown (sec)</label><input id="spotAutoDcaCooldown" type="number" min="0" max="86400" value="300"></div><label><input type="checkbox" id="spotAutoDcaFallback" checked> Fixed-gap fallback</label></div>
+        <div class="actions"><button class="btn good" type="button" onclick="saveSpotAutoTrade()">Save Spot Auto Trade</button></div><div class="hint" id="spotAutoStatus">Paper-only · no exchange orders</div>
+      </div>
+    </details>
+  </div>
   <div id="tradeList"></div>
 </section>
 
@@ -8575,6 +8732,42 @@ function rememberTradeSectionFolds(){
   window._tradeFoldListener=true;
 }
 let tradeMarket = (localStorage.getItem('dailySignalTradeMarket')||'FUTURES').toUpperCase()==='SPOT'?'SPOT':'FUTURES';
+
+
+async function loadSpotAutoTrade(){
+ try{const r=await fetch('/api/spot/auto-trade',{cache:'no-store'}),d=await r.json();if(!r.ok||!d.ok)return;const c=d.config||{};const set=(id,v)=>{const e=document.getElementById(id);if(e&&v!==undefined)e.type==='checkbox'?e.checked=!!v:e.value=v;};
+ set('spotAutoEnabled',c.enabled);set('spotAutoAmount',c.amount_usd);set('spotAutoMaxOpen',c.max_open);set('spotAutoMinScore',c.min_score);set('spotAutoDailyLoss',c.max_daily_loss_pct);set('spotAutoStyle',c.trade_style);
+ set('spotAutoDcaEnabled',c.dca_enabled);set('spotAutoDcaMode',c.dca_mode);set('spotAutoDcaGap',c.dca_gap_pct);set('spotAutoDcaMax',c.dca_max_orders);set('spotAutoDcaMult',c.dca_multiplier);set('spotAutoDcaCooldown',c.dca_cooldown_seconds);set('spotAutoDcaFallback',c.dca_fixed_fallback);
+ }catch(e){}
+}
+async function saveSpotAutoTrade(){
+ const v=id=>document.getElementById(id).value, c=id=>document.getElementById(id).checked;
+ const body={enabled:c('spotAutoEnabled'),amount_usd:Number(v('spotAutoAmount')),max_open:Number(v('spotAutoMaxOpen')),min_score:Number(v('spotAutoMinScore')),max_daily_loss_pct:Number(v('spotAutoDailyLoss')),trade_style:v('spotAutoStyle'),
+ dca_enabled:c('spotAutoDcaEnabled'),dca_mode:v('spotAutoDcaMode'),dca_gap_pct:Number(v('spotAutoDcaGap')),dca_max_orders:Number(v('spotAutoDcaMax')),dca_multiplier:Number(v('spotAutoDcaMult')),dca_cooldown_seconds:Number(v('spotAutoDcaCooldown')),dca_fixed_fallback:c('spotAutoDcaFallback')};
+ try{const r=await fetch('/api/spot/auto-trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Settings save failed');document.getElementById('spotAutoStatus').textContent='Saved · Paper-only · '+(d.config.enabled?'Enabled':'Disabled');toast('Spot Auto Trade settings saved');}catch(e){toast(e.message,5000);}
+}
+
+async function loadSpotPaperWallet(){
+ try{const r=await fetch('/api/spot/paper',{cache:'no-store'}),d=await r.json();if(!r.ok||!d.ok)return;const a=d.account||{};[['spotCash',a.cash_usdt],['spotEquity',a.equity_usdt],['spotRealized',a.realized_pnl_usdt],['spotStart',a.start_balance_usdt]].forEach(([id,v])=>{const e=document.getElementById(id);if(e)e.textContent=fmt(v||0);});}catch(e){}
+}
+async function adjustSpotFunds(action){
+ const input=document.getElementById('spotFundsAmount'),amount=Number(input&&input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}
+ if(action==='remove'&&!confirm('Remove '+fmt(amount)+' USDT from Spot paper wallet?'))return;
+ try{const r=await fetch('/api/spot/paper/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Wallet adjustment failed');const a=d.account||{};[['spotCash',a.cash_usdt],['spotEquity',a.equity_usdt],['spotRealized',a.realized_pnl_usdt],['spotStart',a.start_balance_usdt]].forEach(([id,v])=>{const e=document.getElementById(id);if(e)e.textContent=fmt(v||0);});input.value='';toast(action==='add'?'Spot funds added':'Spot funds removed');}catch(e){toast(e.message,5000);}
+}
+function toggleSpotOrderType(){const v=document.getElementById('spotOrderType').value,scaled=v.startsWith('SCALED_'),limit=v==='LIMIT';document.getElementById('spotScaledFields').style.display=scaled?'block':'none';document.getElementById('spotEntryLabel').textContent=limit?'Limit Price':'Market Price';document.getElementById('spotEntry').disabled=!limit;}
+async function createSpotPaperOrder(){
+ const val=id=>document.getElementById(id).value,type=val('spotOrderType');
+ const body={symbol:val('spotSymbol'),entry:Number(val('spotEntry'))||0,notional:Number(val('spotNotional')),stop_loss:Number(val('spotSL')),tp1:Number(val('spotTP1')),tp2:Number(val('spotTP2'))||null,order_type:type,limit_price:type==='LIMIT'?Number(val('spotEntry')):null,
+ scale_orders:Number(val('spotScaleOrders'))||null,scale_lower_price:Number(val('spotScaleLow'))||null,scale_upper_price:Number(val('spotScaleHigh'))||null,
+ dca_enabled:document.getElementById('spotDcaEnabled').checked,dca_mode:val('spotDcaMode'),dca_gap_pct:Number(val('spotDcaGap')),dca_max_orders:Number(val('spotDcaMax')),dca_multiplier:Number(val('spotDcaMult')),dca_cooldown_seconds:Number(val('spotDcaCooldown')),dca_fixed_fallback:document.getElementById('spotDcaFallback').checked};
+ try{const r=await fetch('/api/spot/paper/trades',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Spot order failed');document.getElementById('spotPaperStatus').textContent=d.scaled?'Created '+d.trades.length+' pending scaled BUY orders.':'Spot paper order '+(d.trade.status||'created')+'.';loadSpotPaperWallet();loadTrades();}catch(e){document.getElementById('spotPaperStatus').textContent=e.message;toast(e.message,6000);}
+}
+async function addSpotDca(id){
+ const t=(window._tradeCache||{})[String(id)];if(!t)return;const amount=prompt('Additional Spot Position Value (USDT)',String(Math.max(5,Number(t.notional)||25)));if(amount===null)return;const n=Number(amount);if(!(n>0&&Number.isFinite(n))){toast('Enter a valid DCA amount');return;}
+ try{const r=await fetch('/api/spot/paper/trades/'+encodeURIComponent(id)+'/dca',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({notional:n})}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Spot DCA failed');toast('Spot DCA added');loadSpotPaperWallet();loadTrades();}catch(e){toast(e.message,6000);}
+}
+
 function setTradeMarket(market){
   tradeMarket=String(market||'FUTURES').toUpperCase()==='SPOT'?'SPOT':'FUTURES';
   try{localStorage.setItem('dailySignalTradeMarket',tradeMarket);}catch(e){}
@@ -8587,6 +8780,7 @@ function syncTradeMarketSelector(){
 }
 async function loadTrades(){
   syncTradeMarketSelector();
+  const spotWorkspace=document.getElementById('spotPaperWorkspace');if(spotWorkspace)spotWorkspace.style.display=tradeMarket==='SPOT'?'block':'none';
   if(window._loadingTrades)return;
   window._loadingTrades=true;
   const controller=new AbortController();
@@ -8669,7 +8863,7 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
       ${marketStructureHTML(t.market_structure,t.price_precision)}
       ${dcaReferenceHTML(t)}
       <div class="actions">
-        ${t.market_type==='SPOT'?`<button class="btn bad" onclick="closeSpotPaperTrade('${t.id}')">Close Spot</button><button class="btn dim" onclick="editSpotPaperLevels('${t.id}')">SL/TP</button>`:`<button class="btn good" ${t.exchange_action_in_progress==='DCA'?'disabled':''} onclick="addDcaTrade('${t.id}')">${t.exchange_action_in_progress==='DCA'?'Adding':'Add Trade / DCA'}</button><button class="btn bad" ${t.exchange_action_in_progress==='CLOSE'?'disabled':''} onclick="closeTrade('${t.id}')">${t.exchange_action_in_progress==='CLOSE'?'Closing':'Close'}</button>${exchangeHasPendingOrders(t)?`<button class="btn dim" onclick="cancelPending('${t.id}')">Cancel Pending Remainder</button>`:''}<button class="btn dim" onclick="trailPrompt('${t.id}',${t.callback_rate||t.trailing_pct||0},${t.trailing_activation_price||0})">Trailing Stop</button><button class="btn dim" onclick="editLevels('${t.id}',${t.stop_loss},${t.tp1},${t.tp2||0})">SL/TP</button>`}
+        ${t.market_type==='SPOT'?`<button class="btn bad" onclick="closeSpotPaperTrade('${t.id}')">Close Spot</button><button class="btn good" onclick="addSpotDca(this.closest('[data-trade-id]').dataset.tradeId)">Add DCA</button><button class="btn dim" onclick="editSpotPaperLevels('${t.id}')">SL/TP</button>`:`<button class="btn good" ${t.exchange_action_in_progress==='DCA'?'disabled':''} onclick="addDcaTrade('${t.id}')">${t.exchange_action_in_progress==='DCA'?'Adding':'Add Trade / DCA'}</button><button class="btn bad" ${t.exchange_action_in_progress==='CLOSE'?'disabled':''} onclick="closeTrade('${t.id}')">${t.exchange_action_in_progress==='CLOSE'?'Closing':'Close'}</button>${exchangeHasPendingOrders(t)?`<button class="btn dim" onclick="cancelPending('${t.id}')">Cancel Pending Remainder</button>`:''}<button class="btn dim" onclick="trailPrompt('${t.id}',${t.callback_rate||t.trailing_pct||0},${t.trailing_activation_price||0})">Trailing Stop</button><button class="btn dim" onclick="editLevels('${t.id}',${t.stop_loss},${t.tp1},${t.tp2||0})">SL/TP</button>`}
         <button class="btn dim" onclick="shareTrade('${t.id}')">Share</button>
         ${t.market_type==='SPOT'?'':`<button class="btn dim" onclick="toggleChart('ct_${t.id}','${t.symbol}')">Chart</button>`}
       </div>

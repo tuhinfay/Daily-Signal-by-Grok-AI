@@ -55,9 +55,9 @@ def create_paper_position(book: dict, *, symbol: str, entry: float, stop_loss: f
     position = {
         "id": trade_id, "market_type": "SPOT", "symbol": symbol.replace("/", ""),
         "side": "LONG", "display_side": "BUY", "status": "PENDING" if pending else "OPEN",
-        "order_type": order_type, "entry": fill_price, "average_entry": fill_price,
+        "order_type": order_type, "entry": fill_price, "original_entry": fill_price, "average_entry": fill_price,
         "qty": qty, "remaining_qty": qty, "initial_qty": qty,
-        "notional": notional, "position_value": notional, "entry_fee": entry_fee, "entry_fee_remaining": entry_fee,
+        "notional": notional, "original_notional": notional, "position_value": notional, "entry_fee": entry_fee, "entry_fee_remaining": entry_fee,
         "trading_fees_usdt": entry_fee, "pnl_source": "spot_paper_net_fees", "closed_qty": 0.0, "exit_value": 0.0,
         "stop_loss": stop_loss, "initial_stop_loss": stop_loss, "tp1": tp1, "tp2": tp2,
         "tp1_filled": False, "tp2_filled": False, "current_price": fill_price if not pending else None,
@@ -210,3 +210,74 @@ def execute_spot_live_entry(exchange_id: str, mode: str, symbol: str, notional: 
         "SPOT_EXECUTION_LOCKED: native Spot TP/SL placement, fill reconciliation, "
         "OCO cancellation and emergency-close handling are not yet verified"
     )
+
+
+def add_paper_dca(book: dict, trade_id: str, price: float, notional: float, fee_rate: float=0.001, reason: str="MANUAL") -> dict:
+    price=float(price); notional=float(notional)
+    if not math.isfinite(price) or price<=0 or not math.isfinite(notional) or notional<=0: raise ValueError("DCA price and Position Value must be greater than zero")
+    pos=next((x for x in book.get("positions",[]) if str(x.get("id"))==str(trade_id)),None)
+    if not pos or pos.get("status")!="OPEN" or pos.get("market_type")!="SPOT": raise ValueError("Open Spot position not found")
+    if pos.get("tp1_filled"): raise ValueError("Spot DCA is disabled after TP1 has filled")
+    if price<=float(pos.get("stop_loss") or 0) or price>=float(pos.get("tp1") or float("inf")):
+        raise ValueError("Spot DCA price must remain between the active Stop Loss and TP1")
+    fee=notional*fee_rate; required=notional+fee
+    if required>float(book.get("cash_usdt") or 0): raise ValueError("Insufficient Spot paper USDT balance for DCA")
+    old_qty=float(pos.get("remaining_qty") or 0); old_entry=float(pos.get("average_entry") or pos.get("entry") or price)
+    qty=notional/price; new_qty=old_qty+qty; old_notional=float(pos.get("notional") or old_qty*old_entry)
+    old_fee=float(pos.get("entry_fee_remaining") or 0)
+    pos["average_entry"]=round((old_entry*old_qty+price*qty)/new_qty,12); pos["entry"]=pos["average_entry"]
+    pos["qty"]=round(float(pos.get("qty") or old_qty)+qty,12); pos["remaining_qty"]=round(new_qty,12)
+    pos["initial_qty"]=round(float(pos.get("initial_qty") or old_qty)+qty,12); pos["notional"]=round(old_notional+notional,8)
+    pos["position_value"]=round(new_qty*price,8); pos["entry_fee"]=round(float(pos.get("entry_fee") or 0)+fee,8)
+    pos["entry_fee_remaining"]=round(old_fee+fee,8); pos["trading_fees_usdt"]=round(float(pos.get("trading_fees_usdt") or 0)+fee,8)
+    pos["dca_count"]=int(pos.get("dca_count") or 0)+1; pos["previous_dca_fill"]=price
+    pos["dca_last_filled_at"]=__import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+    pos.setdefault("dca_history",[]).append({"index":pos["dca_count"],"price":price,"notional":notional,"qty":qty,"fee":fee,"reason":reason,"filled_at":pos["dca_last_filled_at"]})
+    pos["current_price"]=price; pos["unrealized_pnl"]=round((price-pos["average_entry"])*new_qty-float(pos["entry_fee_remaining"]),8)
+    pos["pnl_pct"]=round(pos["unrealized_pnl"]/max(pos["notional"],1e-12)*100,4)
+    book["cash_usdt"]=round(float(book.get("cash_usdt") or 0)-required,8); book["equity_usdt"]=round(float(book["cash_usdt"])+new_qty*price,8)
+    return pos
+
+
+def spot_dca_trigger_plan(position: dict, mark: float, cfg: dict, candles_1h=None, candles_4h=None) -> dict:
+    mark=float(mark or 0)
+    if mark<=0: return {"wait":True,"reason":"Spot mark price unavailable"}
+    adds=int(position.get("dca_count") or 0); maximum=max(1,min(int(cfg.get("dca_max_orders") or 100),100))
+    if adds>=maximum or position.get("dca_pending"): return {"wait":True,"reason":"DCA limit reached or pending"}
+    cooldown=max(0,min(int(cfg.get("dca_cooldown_seconds") or 300),86400)); last=position.get("dca_last_filled_at")
+    if last:
+        try:
+            from datetime import datetime,timezone
+            elapsed=(datetime.now(timezone.utc)-datetime.fromisoformat(str(last).replace("Z","+00:00"))).total_seconds()
+            if elapsed<cooldown: return {"wait":True,"reason":f"DCA cooldown ({int(cooldown-elapsed)}s)"}
+        except Exception: pass
+    gap=max(.1,min(float(cfg.get("dca_gap_pct") or 1.5),20))/100
+    ref=str(cfg.get("dca_reference_mode") or "original").lower()
+    anchor=float(position.get("previous_dca_fill") or position.get("average_entry") or position.get("entry") or mark) if ref=="previous" else float(position.get("original_entry") or position.get("entry") or mark)
+    if mark>anchor*(1-gap): return {"wait":True,"reason":"Adverse price gap not reached"}
+    if str(cfg.get("dca_mode") or "hybrid").lower() in ("hybrid","smart"):
+        def zone(rows):
+            if not rows or len(rows)<8:return None
+            lows=[float(x[3]) for x in rows[-25:] if len(x)>4 and float(x[3])>0]
+            return min(lows) if lows else None
+        def atr_pct(rows):
+            if not rows or len(rows)<3:return 0.0
+            ranges=[]
+            for i in range(max(1,len(rows)-15),len(rows)):
+                high=float(rows[i][2]); low=float(rows[i][3]); prev=float(rows[i-1][4])
+                ranges.append(max(high-low,abs(high-prev),abs(low-prev)))
+            return (sum(ranges)/len(ranges)/mark) if ranges and mark>0 else 0.0
+        z1=zone(candles_1h);z4=zone(candles_4h)
+        if z1 and z4:
+            tolerance=max(.0025,min(max(atr_pct(candles_1h),atr_pct(candles_4h))*max(.5,min(float(cfg.get("dca_atr_multiplier") or 1),3)),.05))
+            if not (mark<=z1*(1+tolerance) and mark<=z4*(1+tolerance)):
+                return {"wait":True,"reason":"Waiting for 1H + 4H support-zone retest","zone_1h":z1,"zone_4h":z4}
+            confirmations=sum(1 for rows in (candles_1h,candles_4h) if rows and len(rows)>=2 and float(rows[-2][4])>float(rows[-2][1]))
+            required=max(1,min(int(cfg.get("dca_confirmation_score") or 2),2))
+            if confirmations<required:
+                return {"wait":True,"reason":f"Smart DCA confirmation {confirmations}/{required}","zone_1h":z1,"zone_4h":z4}
+            return {"triggered":True,"reason":"Hybrid Smart DCA · 1H/4H support + confirmation","zone_1h":z1,"zone_4h":z4,"confirmation_score":confirmations,"step":adds+1}
+        if not bool(cfg.get("dca_fixed_fallback",True)):
+            return {"wait":True,"reason":"1H/4H Smart DCA candles unavailable"}
+        return {"triggered":True,"reason":"Smart DCA fixed-gap fallback","zone_1h":z1,"zone_4h":z4,"step":adds+1}
+    return {"triggered":True,"reason":"Traditional percentage-gap DCA","step":adds+1}
