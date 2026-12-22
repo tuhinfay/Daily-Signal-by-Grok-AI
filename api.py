@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Daily Signal by Tuhinfay — auto-scan, SQLite, live trades"""
+"""Daily Signal by Tuhinfay ΓÇö auto-scan, SQLite, live trades"""
 
 from fastapi import FastAPI, Query, BackgroundTasks, Request, UploadFile, File, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, FileResponse, Response
@@ -181,15 +181,15 @@ def _record_login_failure(client_key):
         _LOGIN_ATTEMPTS[client_key] = state
         return max(1, int(state["blocked_until"] - now + 0.999)) if state.get("blocked_until") else 0
 
-LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daily Signal · Login</title><style>\n*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#060a12;color:#eef3ff;font:15px system-ui,sans-serif}.panel{width:min(360px,calc(100% - 40px));padding:28px;border:1px solid #25334a;border-radius:16px;background:#0c1322;box-shadow:0 18px 60px #0008}h1{font-size:21px;margin:0 0 8px}p{color:#93a4bf;margin:0 0 22px}.field{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #34435d;border-radius:9px;background:#060a12;color:#fff;font-size:16px}.btn{width:100%;padding:13px;border:0;border-radius:9px;background:#0891b2;color:white;font-weight:800;font-size:15px}.err{color:#fb7185;min-height:20px;margin-top:12px}\n
+LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daily Signal ┬╖ Login</title><style>\n*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#060a12;color:#eef3ff;font:15px system-ui,sans-serif}.panel{width:min(360px,calc(100% - 40px));padding:28px;border:1px solid #25334a;border-radius:16px;background:#0c1322;box-shadow:0 18px 60px #0008}h1{font-size:21px;margin:0 0 8px}p{color:#93a4bf;margin:0 0 22px}.field{width:100%;padding:13px;margin:7px 0 14px;border:1px solid #34435d;border-radius:9px;background:#060a12;color:#fff;font-size:16px}.btn{width:100%;padding:13px;border:0;border-radius:9px;background:#0891b2;color:white;font-weight:800;font-size:15px}.err{color:#fb7185;min-height:20px;margin-top:12px}\n
 /* Premium Social & Public Publishing workspace */
 .social-publishing-panel{margin:16px 0 18px;border:1px solid rgba(76,190,210,.24);border-radius:18px;background:radial-gradient(ellipse at 5% 0%,rgba(29,125,151,.16),transparent 42%),linear-gradient(145deg,#111d2e 0%,#0b1423 72%);box-shadow:0 16px 38px rgba(0,0,0,.22);overflow:hidden}
 .social-publishing-panel>summary{position:relative;display:flex;align-items:center;gap:12px;min-height:70px;padding:15px 16px;list-style:none;cursor:pointer;background:linear-gradient(100deg,rgba(26,55,76,.7),rgba(15,26,43,.35))}
 .social-publishing-panel>summary::-webkit-details-marker{display:none}
-.social-publishing-panel>summary:before{content:'↗';display:grid;place-items:center;flex:0 0 40px;width:40px;height:40px;border:1px solid rgba(72,211,202,.28);border-radius:13px;background:linear-gradient(145deg,rgba(32,177,173,.2),rgba(40,102,155,.2));color:#66e0d2;font-size:21px;font-weight:800}
+.social-publishing-panel>summary:before{content:'Γåù';display:grid;place-items:center;flex:0 0 40px;width:40px;height:40px;border:1px solid rgba(72,211,202,.28);border-radius:13px;background:linear-gradient(145deg,rgba(32,177,173,.2),rgba(40,102,155,.2));color:#66e0d2;font-size:21px;font-weight:800}
 .social-publishing-panel>summary b{display:block;color:#f0f6ff;font-size:15px;letter-spacing:.01em}
 .social-publishing-panel>summary .hint{display:block;margin-top:4px;color:#92a8bf;font-size:10px;line-height:1.4}
-.social-publishing-panel>summary:after{content:'⌄';margin-left:auto;color:#83a6bd;font-size:21px;transition:transform .2s}
+.social-publishing-panel>summary:after{content:'Γîä';margin-left:auto;color:#83a6bd;font-size:21px;transition:transform .2s}
 .social-publishing-panel[open]>summary{border-bottom:1px solid rgba(130,160,190,.14)}
 .social-publishing-panel[open]>summary:after{transform:rotate(180deg)}
 .social-publishing-body{padding:14px;display:grid;gap:12px}
@@ -223,7 +223,7 @@ LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta
 .social-credential-note b{display:block;margin-bottom:4px;color:#f1d29b;font-size:11px}
 .social-credential-note small{display:block;color:#aebbd0;font-size:10px;line-height:1.55}
 @media(max-width:520px){.social-publishing-body{padding:11px}.social-platform{padding:12px}.social-platform .row2,.social-publishing-body>.row2{grid-template-columns:1fr}.social-platform-head{align-items:center}.social-publishing-panel>summary{padding:13px}.social-publishing-panel>summary:before{flex-basis:36px;width:36px;height:36px}}
-</style></head><body><form class="panel" id="login"><h1>Daily Signal</h1><p>Sign in to open your trading dashboard</p><label>Username<input class="field" name="username" value="admin" autocomplete="username" required></label><label>Password<input class="field" name="password" type="password" autocomplete="current-password" autofocus required></label><button class="btn" id="submit">Login</button><div class="err" id="error"></div></form><script>\ndocument.getElementById('login').addEventListener('submit',async e=>{e.preventDefault();const b=document.getElementById('submit'),err=document.getElementById('error');b.disabled=true;b.textContent='Checking…';err.textContent='';try{const f=new FormData(e.target),r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:f.get('username'),password:f.get('password')})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Login failed');window.location.replace('/');}catch(x){err.textContent=x.message||'Could not sign in';b.disabled=false;b.textContent='Login';}});\n</script></body></html>"""
+</style></head><body><form class="panel" id="login"><h1>Daily Signal</h1><p>Sign in to open your trading dashboard</p><label>Username<input class="field" name="username" value="admin" autocomplete="username" required></label><label>Password<input class="field" name="password" type="password" autocomplete="current-password" autofocus required></label><button class="btn" id="submit">Login</button><div class="err" id="error"></div></form><script>\ndocument.getElementById('login').addEventListener('submit',async e=>{e.preventDefault();const b=document.getElementById('submit'),err=document.getElementById('error');b.disabled=true;b.textContent='CheckingΓÇª';err.textContent='';try{const f=new FormData(e.target),r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:f.get('username'),password:f.get('password')})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Login failed');window.location.replace('/');}catch(x){err.textContent=x.message||'Could not sign in';b.disabled=false;b.textContent='Login';}});\n</script></body></html>"""
 
 def _make_session_token():
     expires = str(int(time_mod.time()) + _SESSION_TTL)
@@ -503,7 +503,7 @@ def _execute_exchange_entry(trade, notional=None, price=None):
         )
         error = "No eligible exchange accepted this symbol"
         if details:
-            error += " — " + details
+            error += " ΓÇö " + details
         return {"ok": False, "error": error, "exchange_results": results}
     trade["status"] = "OPEN" if any(x.get("status") == "OPEN" for x in successful) else "PENDING"
     trade["exchange_execution_summary"] = {
@@ -822,7 +822,7 @@ _exchange_fee_estimate_lock = threading.RLock()
 
 
 def _binance_main_fee_rates(symbol: str) -> Dict[str, Any]:
-    """One Binance Main USDⓈ-M fee schedule for every app trading mode."""
+    """One Binance Main USDΓôê-M fee schedule for every app trading mode."""
     try:
         from scanner.exchange_manager import get_binance_main_fee_rates
         return get_binance_main_fee_rates(symbol)
@@ -997,7 +997,8 @@ def _sync_exchange_execution_state():
                                 if activation_mark <= 0 or (str(trade.get("side") or "").upper() == "LONG" and live_mark >= activation_mark) or (str(trade.get("side") or "").upper() == "SHORT" and live_mark <= activation_mark):
                                     row["native_trailing_activation_reached"] = True
                                     row.setdefault("native_trailing_activated_at", datetime.now(timezone.utc).isoformat())
-                                    trade["trailing_active"] = True                                    trade["trailing_activation_price"] = activation_mark or trade.get("trailing_activation_price")
+                                    trade["trailing_active"] = True
+                                    trade["trailing_activation_price"] = activation_mark or trade.get("trailing_activation_price")
                             if configured_trailing >= 0.1:
                                 needs_trailing_update = _native_trailing_config_needs_update(
                                     row, exchange_id, min(configured_trailing, 5.0),
@@ -1996,7 +1997,8 @@ def _nearest_support_resistance(df, price):
             if low <= float(df["low"].iloc[i-1]) and low <= float(df["low"].iloc[i-2]) and low < float(df["low"].iloc[i+1]) and low < float(df["low"].iloc[i+2]):
                 if low < float(price):
                     lows.append(low)
-            if high >= float(df["high"].iloc[i-1]) and high >= float(df["high"].iloc[i-2]) and high > float(df["high"].iloc[i+1]) and high > float(df["high"].iloc[i+2]):                if high > float(price):
+            if high >= float(df["high"].iloc[i-1]) and high >= float(df["high"].iloc[i-2]) and high > float(df["high"].iloc[i+1]) and high > float(df["high"].iloc[i+2]):
+                if high > float(price):
                     highs.append(high)
         result["support"] = max(lows) if lows else None
         result["resistance"] = min(highs) if highs else None
@@ -2562,12 +2564,12 @@ def _auto_trade_schedule_status(cfg=None, now=None):
         if end <= start:
             return False, "Schedule end must be later than start"
         if current < start:
-            return False, "Waiting for scheduled start · " + start.strftime("%Y-%m-%d %H:%M")
+            return False, "Waiting for scheduled start ┬╖ " + start.strftime("%Y-%m-%d %H:%M")
         if current > end:
             return False, "Scheduled window has ended"
         return True, "Scheduled entry window active"
     except Exception:
-        return False, "Invalid schedule date/time · use Bangladesh local time"
+        return False, "Invalid schedule date/time ┬╖ use Bangladesh local time"
 
 
 def _utc_daily_change_pct(df, current_price=None):
@@ -2995,7 +2997,8 @@ def _dca_swing_zone(frame, side, mark, timeframe):
         volumes = pd.to_numeric(data["volume"], errors="coerce") if "volume" in data else pd.Series(0.0, index=data.index)
         previous_close = closes.shift(1)
         true_range = pd.concat([(highs - lows), (highs - previous_close).abs(),
-                                (lows - previous_close).abs()], axis=1).max(axis=1)        atr_series = true_range.rolling(14).mean()
+                                (lows - previous_close).abs()], axis=1).max(axis=1)
+        atr_series = true_range.rolling(14).mean()
         atr = float(atr_series.iloc[-1])
         if not (atr > 0 and mark > 0):
             return None
@@ -3547,7 +3550,7 @@ def _run_paper_auto_bot(signals):
                 profit_lock_enabled=bool(cfg.get("advanced_profit_lock")) if advanced else False,
                 profit_activation_pct=cfg.get("advanced_profit_activation_pct"), profit_callback_pct=cfg.get("advanced_profit_callback_pct"),
                 smart_trailing_mode=cfg.get("smart_trailing_mode", "off"), smart_trailing_activation_pct=cfg.get("smart_trailing_activation_pct", 0.8), smart_trailing_atr_multiplier=cfg.get("smart_trailing_atr_multiplier", 2.0), smart_trailing_timeframe=cfg.get("smart_trailing_timeframe", "15m"),
-                note=f"Auto Bot · {engine_info['execution_mode'].lower()} execution",
+                note=f"Auto Bot ┬╖ {engine_info['execution_mode'].lower()} execution",
             )
             result = create_trade(req)
             payload, response_status = _auto_trade_result_payload(result)
@@ -3560,7 +3563,7 @@ def _run_paper_auto_bot(signals):
                 }
                 runtime["rejections"] = (runtime["rejections"] + [rejection])[-10:]
                 runtime["last_error"] = rejection["reason"]
-                print(f"[auto-bot] exchange entry rejected {sym} {side}: {rejection['reason']} · {rejection['exchange_results']}")
+                print(f"[auto-bot] exchange entry rejected {sym} {side}: {rejection['reason']} ┬╖ {rejection['exchange_results']}")
                 continue
             created_trade = False
             for tid in set(_trades) - before:
@@ -3817,7 +3820,7 @@ def run_scan(top_n: int = 12):
                                 r["reasons"].append("BTC relative strength aligned")
                     r["styles"] = [style_name]
                     r["trade_style"] = style_name
-                    r["summary"] = f"{r.get('setup','')} · {style_name.upper()} · RR TP1 1:{r['rr']} / TP2 1:{r.get('rr_tp2', 0)} · SL {r['risk_pct']}% · TP1 {r['tp1_pct']}%"
+                    r["summary"] = f"{r.get('setup','')} ┬╖ {style_name.upper()} ┬╖ RR TP1 1:{r['rr']} / TP2 1:{r.get('rr_tp2', 0)} ┬╖ SL {r['risk_pct']}% ┬╖ TP1 {r['tp1_pct']}%"
                     signals.append(r)
             except Exception as e:
                 print(f"scan {symbol}: {e}")
@@ -3994,7 +3997,8 @@ def run_scan(top_n: int = 12):
                     "oi_change_pct": item.get("oi_change_1h_pct"),
                     "book_imbalance_pct": item.get("orderbook_imbalance_pct"),
                     "spread_pct": item.get("spread_pct"),
-                    "mark_price": item.get("mark_price"),                    "cvd": flow_context.get("cvd"),
+                    "mark_price": item.get("mark_price"),
+                    "cvd": flow_context.get("cvd"),
                     "footprint": flow_context.get("footprint"),
                     "style": "hybrid",
                 })
@@ -4036,7 +4040,7 @@ def run_scan(top_n: int = 12):
             score = int(candidate.get("score") or 0)
             advice = None
             if opposite and score >= 75:
-                advice = "OPPOSITE SIGNAL · Review closing or reducing this position"
+                advice = "OPPOSITE SIGNAL ┬╖ Review closing or reducing this position"
                 side_now = str(position.get("side") or "").upper()
                 profitable_side = mark > entry if side_now == "LONG" else (mark < entry if side_now == "SHORT" else False)
                 if pnl > 0 and profitable_side and entry > 0:
@@ -4045,10 +4049,10 @@ def run_scan(top_n: int = 12):
                     if improves:
                         position["stop_loss"] = entry
                         position["auto_sl_protected"] = True
-                        advice = "PROFIT PROTECTED · SL moved to breakeven after opposite signal"
+                        advice = "PROFIT PROTECTED ┬╖ SL moved to breakeven after opposite signal"
                         db.save_trade(position)
             elif not opposite and score >= 75 and pnl < 0:
-                advice = "DCA WATCH · Directional analysis still agrees; review risk before adding"
+                advice = "DCA WATCH ┬╖ Directional analysis still agrees; review risk before adding"
             elif pnl > 0 and entry > 0 and mark > 0:
                 side_now = str(position.get("side") or "").upper()
                 favorable = mark > entry if side_now == "LONG" else mark < entry
@@ -4057,7 +4061,7 @@ def run_scan(top_n: int = 12):
                     callback_pct = max(0.2, min(1.5, profit_pct * 0.25))
                     activation_pct = max(0.5, min(profit_pct * 0.5, profit_pct))
                     position["trailing_recommendation"] = {"activation_profit_pct": round(activation_pct,2), "callback_pct": round(callback_pct,2), "based_on_profit_pct": round(profit_pct,2), "mark_price": mark}
-                    advice = f"PROFIT TRAIL SUGGESTION · Activate +{activation_pct:.2f}% · Callback {callback_pct:.2f}% (review before applying)"
+                    advice = f"PROFIT TRAIL SUGGESTION ┬╖ Activate +{activation_pct:.2f}% ┬╖ Callback {callback_pct:.2f}% (review before applying)"
             if advice:
                 position["analysis_alert"] = advice
                 position["analysis_alert_at"] = datetime.now(timezone.utc).isoformat()
@@ -4993,7 +4997,8 @@ def daily_open_cache_loop():
 def startup():
     global _monitor_running, _account, _trades
     db.init_db(getattr(config, "DEMO_BALANCE", 10000))
-    social_publishing.start_worker()  # Resume any durable publishing outbox items after DB initialization.    _account = db.load_account()
+    social_publishing.start_worker()  # Resume any durable publishing outbox items after DB initialization.
+    _account = db.load_account()
     _trades = db.load_trades()
     # Restore the user's saved preference; auto-scan state must not be reset on deploy.
     try:
@@ -5462,7 +5467,7 @@ def analyze_one(symbol: str, style: str = Query("day")):
                 "max_leverage": lev, "liquidity": liq, "indicators": indicators,
                 "timeframe_trends": trends, "bias_1d": trends.get("1d", "SIDE"),
                 "bias_4h": trends.get("4h", "SIDE"),
-                "message": f"NO TRADE — no {selected_style} confluence now"}
+                "message": f"NO TRADE ΓÇö no {selected_style} confluence now"}
     r["market_price"] = (r.get("mark_price") if selected_style == "hybrid" else None) or px or r["entry"]
     r["timeframe_trends"] = _timeframe_trend_map(data)
     r["price_precision"] = client.get_price_precision(sym)
@@ -5484,7 +5489,7 @@ def analyze_one(symbol: str, style: str = Query("day")):
     r["market_structure"]["market_pressure"]["multi_exchange"] = multi_exchange
     r["market_structure"]["liquidations"] = get_liquidation_summary(sym)
     _bounded_cache_put(_market_structure_cache, _market_symbol_key(sym), r["market_structure"], 300)
-    # Match Binance USDⓈ-M rolling 24h ticker percentage, not the UTC 1d candle open.
+    # Match Binance USDΓôê-M rolling 24h ticker percentage, not the UTC 1d candle open.
     change_24h_pct = client.get_24h_change_pct(sym)
     if change_24h_pct is not None:
         r["daily_change_pct"] = change_24h_pct
@@ -5492,7 +5497,7 @@ def analyze_one(symbol: str, style: str = Query("day")):
     r["liquidity"] = liq
     r["styles"] = [selected_style]
     r["trade_style"] = selected_style
-    r["summary"] = f"{r.get('setup','')} · {selected_style.upper()} · RR TP1 1:{r['rr']} / TP2 1:{r.get('rr_tp2', 0)} · SL {r['risk_pct']}% · TP1 {r['tp1_pct']}%"
+    r["summary"] = f"{r.get('setup','')} ┬╖ {selected_style.upper()} ┬╖ RR TP1 1:{r['rr']} / TP2 1:{r.get('rr_tp2', 0)} ┬╖ SL {r['risk_pct']}% ┬╖ TP1 {r['tp1_pct']}%"
     try:
         signal_analytics.record_scan([r], {sym: px or r.get("market_price") or r.get("entry")})
     except Exception as analytics_exc:
@@ -5992,7 +5997,8 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         "risk_usd": round(risk_usd, 2), "liquidity": liq,
         "trailing_pct": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled else None), "callback_rate": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled else None), "trailing_activation_price": None,
         "trailing_active": False, "peak_price": entry_price, "trough_price": entry_price,
-        "advanced_enabled": bool(body.advanced_enabled),        "dca_reference_entry": entry_price,
+        "advanced_enabled": bool(body.advanced_enabled),
+        "dca_reference_entry": entry_price,
         "advanced_dca_enabled": bool(body.dca_enabled),
         "dca_gap_pct": max(0.1, min(float(body.dca_gap_pct or 1.5), 20.0)),
         "dca_max_orders": max(1, min(int(body.dca_max_orders or 2), 100)),
@@ -6891,8 +6897,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 .trade-details{margin-top:8px;border-top:1px solid var(--line);padding-top:7px}
 .trade-details summary{cursor:pointer;color:var(--cyan);font-size:11px;font-weight:800;padding:5px 0;list-style:none}
 .trade-details summary::-webkit-details-marker{display:none}
-.trade-details summary:before{content:'＋ ';font-weight:900}
-.trade-details[open] summary:before{content:'− '}
+.trade-details summary:before{content:'∩╝ï ';font-weight:900}
+.trade-details[open] summary:before{content:'ΓêÆ '}
 .position-main{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
 .position-main>div{background:#080e1a;border:1px solid var(--line);border-radius:8px;padding:7px}
 .position-main em{display:block;font-size:9px;color:var(--mut);font-style:normal}
@@ -6920,17 +6926,17 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 
 .bot-panel{margin:14px 0;border:1px solid #29364a;border-radius:18px;overflow:hidden;background:linear-gradient(145deg,rgba(24,37,57,.98),rgba(12,20,34,.98));box-shadow:0 12px 32px rgba(0,0,0,.18)}
 .bot-summary{list-style:none;display:flex;align-items:center;gap:12px;padding:16px;cursor:pointer}.bot-summary::-webkit-details-marker{display:none}.bot-mark{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(135deg,#173d4b,#1d2b52);color:#63d8cf;font-size:22px}.bot-summary-copy{display:grid;gap:3px;flex:1}.bot-summary-copy b{font-size:16px}.bot-summary-copy small,.bot-enable-row small,.bot-style small,.bot-help{display:block;color:var(--muted,#8995a8);font-size:11px;font-weight:400}.bot-status{font-size:11px;font-weight:800;letter-spacing:.08em;padding:6px 10px;border-radius:20px;background:#303b4d;color:#aab5c6}.bot-chevron{color:#98a7ba;font-size:20px}.bot-panel[open] .bot-chevron{transform:rotate(180deg)}.bot-content{padding:0 16px 16px;border-top:1px solid #29364a}.bot-enable-row{display:flex;justify-content:space-between;align-items:center;padding:14px 0;border-bottom:1px solid #29364a}.bot-enable-row small{margin-top:4px}.bot-section{padding:15px 0;border-bottom:1px solid #29364a}.bot-section-title{font-size:13px;font-weight:750;margin-bottom:12px}.bot-section-title span{color:#59cfc2;margin-right:8px;font-size:11px}.bot-style-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:14px}.bot-style{display:flex;align-items:flex-start;gap:6px;padding:10px 8px;border:1px solid #35445a;border-radius:12px;background:#111d2d;min-width:0}.bot-style:has(input:checked){border-color:#45bfb4;background:rgba(31,112,108,.2);box-shadow:inset 0 0 0 1px rgba(69,191,180,.2)}.bot-style input{margin:2px 0 0;accent-color:#4bd0c2}.bot-style b{font-size:11px;display:block}.bot-style small{font-size:9px;line-height:1.35;margin-top:4px}.bot-content .row2{gap:10px;margin:10px 0}.bot-content label{font-size:12px;color:#c2ccda}.bot-content input:not([type=checkbox]):not([type=radio]),.bot-content select{margin-top:6px;border:1px solid #34445a;border-radius:10px;background:#0d1828;color:#eef4ff;padding:11px 12px;min-height:42px;width:100%;box-sizing:border-box}.bot-content> .bot-section>label{display:block;margin-top:12px}.bot-help{display:inline;font-size:10px;margin-left:4px}.bot-safety{padding:14px 0}.bot-safety label{display:flex;gap:9px;align-items:center;font-size:12px}.bot-safety input{accent-color:#4bd0c2}.bot-safety small{display:block;color:#8995a8;font-size:10px;line-height:1.5;margin:8px 0 0 24px}.bot-footer{display:flex;align-items:center;justify-content:space-between;gap:10px}.bot-paper-note{font-size:9px;color:#55c8b4;letter-spacing:.07em;font-weight:800}.bot-footer .btn{border-radius:11px;padding:11px 16px}.bot-panel[open] .bot-status{background:rgba(32,180,132,.16);color:#53d5aa}
-.social-publishing-panel{margin-top:18px;border:1px solid var(--line);border-radius:13px;background:var(--panel);overflow:hidden}.social-publishing-panel>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;gap:12px;padding:15px;font-size:14px}.social-publishing-panel>summary::-webkit-details-marker{display:none}.social-publishing-panel>summary:after{content:'⌄';margin-left:auto}.social-publishing-body{padding:0 14px 16px;display:grid;gap:12px}.social-platform{border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:9px}.social-platform-head{display:flex;justify-content:space-between;align-items:center}.social-platform .row2{margin:0}.social-publishing-body input[type=checkbox]{width:auto}.social-publishing-body .actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.social-publishing-panel{margin-top:18px;border:1px solid var(--line);border-radius:13px;background:var(--panel);overflow:hidden}.social-publishing-panel>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;gap:12px;padding:15px;font-size:14px}.social-publishing-panel>summary::-webkit-details-marker{display:none}.social-publishing-panel>summary:after{content:'Γîä';margin-left:auto}.social-publishing-body{padding:0 14px 16px;display:grid;gap:12px}.social-platform{border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:9px}.social-platform-head{display:flex;justify-content:space-between;align-items:center}.social-platform .row2{margin:0}.social-publishing-body input[type=checkbox]{width:auto}.social-publishing-body .actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .exchange-wrap{padding:16px 0 30px}.exchange-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:14px}.exchange-head h2{font-size:18px;margin:0 0 5px}.exchange-head p{font-size:12px;color:var(--muted);margin:0}.exchange-mode{display:grid;gap:5px;min-width:120px}.exchange-mode label{font-size:11px;color:var(--muted)}.exchange-mode select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:9px}.exchange-warning{font-size:11px;color:var(--muted);padding:11px 13px;border:1px solid var(--line);border-radius:10px;margin:10px 0 14px;line-height:1.5}.exchange-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}.exchange-card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:14px;min-width:0}.exchange-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px}.exchange-card h3{font-size:15px;margin:0}.exchange-status{font-size:10px;font-weight:800;border-radius:20px;padding:5px 8px;background:rgba(148,163,184,.12);color:var(--muted)}.exchange-status.ok{background:rgba(34,197,94,.12);color:#4ade80}.exchange-status.bad{background:rgba(239,68,68,.12);color:#fb7185}.exchange-status.warn{background:rgba(245,158,11,.12);color:#fbbf24}.exchange-message{font-size:11px;color:var(--muted);min-height:32px;margin:10px 0;overflow-wrap:anywhere}.exchange-balance{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}.exchange-balance div{background:rgba(148,163,184,.07);border-radius:8px;padding:8px}.exchange-balance em{display:block;font-style:normal;font-size:9px;color:var(--muted)}.exchange-balance b{font-size:12px}.exchange-data{margin:11px 0 0;font-size:11px}.exchange-data>b{display:block;margin-bottom:5px;color:var(--text)}.exchange-blocked-panel{margin:10px 0;padding:9px;border:1px solid rgba(245,158,11,.3);border-radius:9px;background:rgba(245,158,11,.05)}.exchange-blocked-panel> b{font-size:10px;color:#fbbf24}.exchange-blocked-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;margin-top:7px;border-top:1px solid var(--line)}.exchange-blocked-row span{display:flex;flex-direction:column;gap:3px;min-width:0}.exchange-blocked-row span b{font-size:11px}.exchange-blocked-row small{font-size:9px;color:var(--muted)}.exchange-blocked-row .btn{font-size:9px;padding:6px 7px;white-space:nowrap}.exchange-position{padding:12px 13px;margin:8px 0;border:1px solid rgba(119,143,177,.2);border-radius:12px;background:linear-gradient(145deg,rgba(27,42,64,.52),rgba(10,18,31,.72));box-shadow:inset 0 1px 0 rgba(255,255,255,.025)}.exchange-position-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.exchange-position-identity{display:flex;align-items:center;gap:8px;min-width:0}.exchange-position-identity>b{font-size:13px;letter-spacing:.01em;overflow-wrap:anywhere}.exchange-position-identity small{font-size:9px;color:var(--muted);border-left:1px solid var(--line);padding-left:8px}.exchange-side-pill{font-size:10px;font-weight:900;letter-spacing:.07em;padding:4px 9px;border:1px solid transparent;border-radius:7px}.exchange-side-pill.long{color:#16c784;border-color:rgba(22,199,132,.35);background:rgba(22,199,132,.1)}.exchange-side-pill.short{color:#f6465d;border-color:rgba(246,70,93,.35);background:rgba(246,70,93,.1)}.exchange-position-value{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:9px 10px;margin-bottom:9px;border-radius:8px;background:rgba(0,0,0,.16)}.exchange-position-value em,.exchange-position-metrics em,.exchange-position-pnl em{font-style:normal;color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.055em}.exchange-position-value b{font-size:15px;font-weight:850;font-variant-numeric:tabular-nums}.exchange-position-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.exchange-position-metrics>span{display:flex;flex-direction:column;gap:3px;min-width:0}.exchange-position-metrics b{font-size:11px;font-weight:750;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.exchange-position-pnl{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:9px;border-top:1px solid rgba(119,143,177,.15)}.exchange-position-pnl>span{display:flex;flex-direction:column;gap:3px}.exchange-position-pnl b{font-size:12px;font-weight:850;font-variant-numeric:tabular-nums}.exchange-position-pnl small{font-size:9px;font-weight:850;letter-spacing:.08em}@media(max-width:520px){.exchange-position{padding:10px}.exchange-position-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.exchange-position-metrics b{font-size:10px}.exchange-position-value b{font-size:13px}}.exchange-data-row{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-top:1px solid var(--line);font-size:10px}.exchange-data-row span{color:var(--muted);text-align:right}.exchange-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}.exchange-actions .btn{font-size:11px;padding:8px 10px}.exchange-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px}.exchange-toggle{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--muted)}.exchange-toggle input{accent-color:#22c55e}@media(max-width:560px){.exchange-head{align-items:stretch;flex-direction:column}.exchange-mode{max-width:180px}}
 
 /* Exchange account panels and linked trade details */
 .exchange-fold{border:1px solid var(--line);border-radius:10px;background:rgba(148,163,184,.035);overflow:hidden;margin-top:8px}.exchange-fold>summary{display:flex;align-items:center;gap:7px;list-style:none;cursor:pointer;padding:10px 11px;font-size:11px;font-weight:750;color:var(--text)}.exchange-fold>summary::-webkit-details-marker{display:none}.exchange-fold>summary b{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}.exchange-fold>summary i{font-style:normal;color:var(--muted);transition:transform .18s}.exchange-fold[open]>summary i{transform:rotate(180deg)}.exchange-fold[open]>summary{border-bottom:1px solid var(--line);background:rgba(148,163,184,.045)}.exchange-fold-body{padding:3px 10px 8px}.exchange-fold-body .hint{padding:7px 0}.exchange-card{background:linear-gradient(155deg,rgba(21,34,55,.96),rgba(10,17,30,.98));border-color:#263852;box-shadow:0 12px 28px rgba(0,0,0,.16)}.exchange-card-head h3{font-size:16px;letter-spacing:.01em}.exchange-balance div{border:1px solid rgba(148,163,184,.09);background:rgba(4,10,20,.32)}.exchange-data-row{padding:8px 2px}.exchange-execution-card{margin:9px 0 12px;padding:12px 13px;border:1px solid rgba(59,130,246,.26);border-radius:12px;background:linear-gradient(125deg,rgba(15,35,61,.72),rgba(10,18,32,.86));box-shadow:inset 0 1px rgba(255,255,255,.025)}.exchange-execution-head{display:flex;align-items:center;gap:9px}.exchange-execution-mark{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:rgba(59,130,246,.14);color:#7db5ff;font-size:17px}.exchange-execution-head>div{display:grid;gap:2px;min-width:0}.exchange-execution-head b{font-size:11px;letter-spacing:.02em}.exchange-execution-head small{font-size:9px;color:var(--muted)}.exchange-execution-live{margin-left:auto;padding:4px 7px;border-radius:20px;background:rgba(34,197,94,.1);color:#4ade80;font-size:8px;font-weight:850;letter-spacing:.08em}.exchange-execution-lines{margin-top:10px;font-size:10px;line-height:1.65;color:var(--text);overflow-wrap:anywhere}.exchange-execution-note{margin-top:8px;padding-top:8px;border-top:1px solid rgba(148,163,184,.12);font-size:9px;line-height:1.55;color:var(--muted)}.exchange-protection-venue{margin-top:9px;padding:9px;border:1px solid rgba(148,163,184,.13);border-radius:9px;background:rgba(0,0,0,.12)}.exchange-protection-venue>b{font-size:10px}.exchange-protection-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:8px}.exchange-protection-grid span{display:flex;flex-direction:column;gap:2px;min-width:0}.exchange-protection-grid small{font-size:8px;color:var(--mut);text-transform:uppercase}.exchange-protection-grid strong{font-size:10px;overflow-wrap:anywhere}.exchange-protection-grid .ok{color:var(--gn)}.exchange-protection-grid .warn{color:var(--gd)}
 
-/* Social publishing studio — final overrides keep the premium workspace styles active */
+/* Social publishing studio ΓÇö final overrides keep the premium workspace styles active */
 .social-publishing-panel{margin:18px 0;border:1px solid rgba(80,190,205,.28);border-radius:19px;background:radial-gradient(ellipse at 8% 0%,rgba(28,130,157,.17),transparent 45%),linear-gradient(145deg,#111d2e,#091321 78%);box-shadow:0 18px 42px rgba(0,0,0,.24);overflow:hidden}
 .social-publishing-panel>summary{display:flex;align-items:center;gap:12px;min-height:78px;padding:15px 16px;list-style:none;cursor:pointer;background:linear-gradient(100deg,rgba(28,68,87,.62),rgba(13,26,43,.32));flex-wrap:nowrap}
 .social-publishing-panel>summary::-webkit-details-marker{display:none}
-.social-publishing-panel>summary:after{content:'⌄';margin-left:0;color:#8ab5c8;font-size:21px;transition:transform .2s}
+.social-publishing-panel>summary:after{content:'Γîä';margin-left:0;color:#8ab5c8;font-size:21px;transition:transform .2s}
 .social-publishing-panel[open]>summary{border-bottom:1px solid rgba(130,160,190,.14)}
 .social-publishing-panel[open]>summary:after{transform:rotate(180deg)}
 .social-summary-mark{display:grid;place-items:center;flex:0 0 43px;width:43px;height:43px;border:1px solid rgba(72,211,202,.3);border-radius:14px;background:linear-gradient(145deg,rgba(32,177,173,.23),rgba(40,102,155,.22));color:#70e5d5;font-size:23px;font-weight:900;box-shadow:0 5px 18px rgba(19,150,160,.12)}
@@ -6940,7 +6946,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 .social-summary-chip{padding:6px 8px;border:1px solid rgba(83,201,190,.2);border-radius:20px;background:rgba(23,118,115,.12);color:#71d9cd;font-size:8px;font-weight:850;letter-spacing:.08em;white-space:nowrap}
 .social-publishing-body{padding:15px;display:grid;gap:13px}
 .social-publishing-body>.exchange-warning{margin:0;padding:12px 14px;border:1px solid rgba(59,130,246,.2);border-radius:12px;background:rgba(30,64,104,.16);color:#b5c7dc;line-height:1.55}
-.social-platform{position:relative;isolation:isolate;border:1px solid rgba(125,153,184,.2);border-radius:16px;padding:14px;display:grid;gap:11px;background:linear-gradient(145deg,rgba(24,39,60,.92),rgba(10,19,33,.97));box-shadow:inset 0 1px rgba(255,255,255,.03),0 9px 24px rgba(0,0,0,.14)}.social-platform>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;list-style:none;cursor:pointer;padding:2px 0 8px;border-bottom:1px solid rgba(140,165,190,.14)}.social-platform>summary::-webkit-details-marker{display:none}.social-platform>summary:after{content:'⌄';margin-left:auto;color:#91a8bf;font-size:18px}.social-platform[open]>summary:after{transform:rotate(180deg)}.social-platform-body{display:grid;gap:11px;padding-top:11px}.section-actions{display:flex;justify-content:flex-end;margin:-1px 0 8px;padding:0 2px}.exchange-order-card{border:1px solid rgba(148,163,184,.14);border-radius:11px;padding:11px;margin:8px 0;background:rgba(4,10,20,.30)}.exchange-order-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.exchange-order-identity{display:flex;flex-wrap:wrap;align-items:center;gap:7px;min-width:0}.exchange-order-identity>b{font-size:12px;overflow-wrap:anywhere}.exchange-order-type{font-size:9px;color:var(--muted);border:1px solid var(--line);border-radius:20px;padding:3px 6px}.exchange-order-status{font-size:9px;font-weight:800;letter-spacing:.04em;padding:4px 7px;border-radius:20px;background:rgba(148,163,184,.10);color:#cbd5e1;white-space:nowrap}.exchange-order-status.open{color:#34d399;background:rgba(16,185,129,.10)}.exchange-order-status.closed{color:#93c5fd;background:rgba(59,130,246,.10)}.exchange-order-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 8px;margin-top:11px}.exchange-order-grid span{display:grid;gap:3px;min-width:0}.exchange-order-grid em{font-style:normal;font-size:9px;color:var(--muted)}.exchange-order-grid b{font-size:10px;overflow-wrap:anywhere}.exchange-order-grid .positive{color:var(--gn)}.exchange-order-grid .negative{color:var(--rd)}.exchange-order-foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:9px;padding-top:8px;border-top:1px solid rgba(148,163,184,.10);font-size:9px;color:var(--muted)}@media(max-width:520px){.exchange-order-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.social-platform{position:relative;isolation:isolate;border:1px solid rgba(125,153,184,.2);border-radius:16px;padding:14px;display:grid;gap:11px;background:linear-gradient(145deg,rgba(24,39,60,.92),rgba(10,19,33,.97));box-shadow:inset 0 1px rgba(255,255,255,.03),0 9px 24px rgba(0,0,0,.14)}.social-platform>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;list-style:none;cursor:pointer;padding:2px 0 8px;border-bottom:1px solid rgba(140,165,190,.14)}.social-platform>summary::-webkit-details-marker{display:none}.social-platform>summary:after{content:'Γîä';margin-left:auto;color:#91a8bf;font-size:18px}.social-platform[open]>summary:after{transform:rotate(180deg)}.social-platform-body{display:grid;gap:11px;padding-top:11px}.section-actions{display:flex;justify-content:flex-end;margin:-1px 0 8px;padding:0 2px}.exchange-order-card{border:1px solid rgba(148,163,184,.14);border-radius:11px;padding:11px;margin:8px 0;background:rgba(4,10,20,.30)}.exchange-order-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.exchange-order-identity{display:flex;flex-wrap:wrap;align-items:center;gap:7px;min-width:0}.exchange-order-identity>b{font-size:12px;overflow-wrap:anywhere}.exchange-order-type{font-size:9px;color:var(--muted);border:1px solid var(--line);border-radius:20px;padding:3px 6px}.exchange-order-status{font-size:9px;font-weight:800;letter-spacing:.04em;padding:4px 7px;border-radius:20px;background:rgba(148,163,184,.10);color:#cbd5e1;white-space:nowrap}.exchange-order-status.open{color:#34d399;background:rgba(16,185,129,.10)}.exchange-order-status.closed{color:#93c5fd;background:rgba(59,130,246,.10)}.exchange-order-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 8px;margin-top:11px}.exchange-order-grid span{display:grid;gap:3px;min-width:0}.exchange-order-grid em{font-style:normal;font-size:9px;color:var(--muted)}.exchange-order-grid b{font-size:10px;overflow-wrap:anywhere}.exchange-order-grid .positive{color:var(--gn)}.exchange-order-grid .negative{color:var(--rd)}.exchange-order-foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:9px;padding-top:8px;border-top:1px solid rgba(148,163,184,.10);font-size:9px;color:var(--muted)}@media(max-width:520px){.exchange-order-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .social-platform:before{content:'';position:absolute;z-index:-1;left:0;top:14px;bottom:14px;width:3px;border-radius:0 5px 5px 0;background:linear-gradient(#58d8c6,#3985c9)}
 .social-platform-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:1px 0 10px 7px;border-bottom:1px solid rgba(140,165,190,.14)}
 .social-platform-head>b{font-size:13px;letter-spacing:.02em;color:#eff6ff}
@@ -6968,9 +6974,9 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 <header class="top">
   <h1>Daily Signal by Tuhinfay</h1>
   <div class="metrics">
-    <div class="metric"><label>Balance</label><b id="sBal">—</b></div>
-    <div class="metric"><label>Equity</label><b id="sEq">—</b></div>
-    <div class="metric"><label>PnL</label><b id="sReal">—</b></div>
+    <div class="metric"><label>Balance</label><b id="sBal">ΓÇö</b></div>
+    <div class="metric"><label>Equity</label><b id="sEq">ΓÇö</b></div>
+    <div class="metric"><label>PnL</label><b id="sReal">ΓÇö</b></div>
     <div class="metric"><label>Open</label><b id="sOpen">0</b></div>
   </div>
 </header>
@@ -7011,23 +7017,23 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
   </div>
   <details class="bot-panel" id="botPanel">
     <summary class="bot-summary">
-      <span class="bot-mark">✦</span>
+      <span class="bot-mark">Γ£ª</span>
       <span class="bot-summary-copy"><b>Auto Trade</b><small>Strategy & risk controls</small></span>
       <span id="botState" class="bot-status">OFF</span>
-      <span class="bot-chevron">⌄</span>
+      <span class="bot-chevron">Γîä</span>
     </summary>
     <div class="bot-content">
       <div class="bot-enable-row">
-        <div><b>Bot engine</b><small>Automatically enter qualified signals · stays OFF until you enable it</small></div>
+        <div><b>Bot engine</b><small>Automatically enter qualified signals ┬╖ stays OFF until you enable it</small></div>
         <select id="botEnabled" aria-label="Bot status"><option value="false">OFF</option><option value="true">ON</option></select>
       </div>
-      <div id="botExecutionInfo" class="hint" style="margin:8px 0 12px">Checking execution route…</div>
+      <div id="botExecutionInfo" class="hint" style="margin:8px 0 12px">Checking execution routeΓÇª</div>
       <div class="bot-section">
         <div class="bot-section-title"><span>01</span> Bot & Strategy</div>
         <div class="bot-style-grid">
-          <label class="bot-style"><input type="radio" name="botStyleChoice" value="scalp"><span><b>Scalping</b><small>Short moves · 5m–15m</small></span></label>
-          <label class="bot-style"><input type="radio" name="botStyleChoice" value="day" checked><span><b>Day trade</b><small>Intraday · 15m–4h</small></span></label>
-          <label class="bot-style"><input type="radio" name="botStyleChoice" value="swing"><span><b>Swing</b><small>Multi-session · 4h–1d</small></span></label>
+          <label class="bot-style"><input type="radio" name="botStyleChoice" value="scalp"><span><b>Scalping</b><small>Short moves ┬╖ 5mΓÇô15m</small></span></label>
+          <label class="bot-style"><input type="radio" name="botStyleChoice" value="day" checked><span><b>Day trade</b><small>Intraday ┬╖ 15mΓÇô4h</small></span></label>
+          <label class="bot-style"><input type="radio" name="botStyleChoice" value="swing"><span><b>Swing</b><small>Multi-session ┬╖ 4hΓÇô1d</small></span></label>
         </div>
         <input type="hidden" id="botStyle" value="day">
         <div class="row2"><div><label>Trade direction</label><select id="botDirection"><option value="both">Long + Short</option><option value="long">Long only</option><option value="short">Short only</option></select></div><div><label>Minimum quality</label><select id="botQuality"><option>A+</option><option selected>A</option><option>B</option></select></div></div>
@@ -7036,12 +7042,12 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <div class="bot-section-title"><span>02</span> Signal Filters</div>
         <div class="row2"><div><label>Minimum signal score</label><input id="botScore" type="number" min="60" max="100" value="75"></div><div><label>Minimum TP1 R:R</label><input id="botMinRR" type="number" min="1" max="10" step="0.1" value="1.5"></div></div>
         <div class="row2"><div><label>Coin universe</label><select id="botMoverUniverse"><option value="all" selected>All eligible coins (default)</option><option value="both">Current Top 20 Gainers + Top 20 Losers</option><option value="gainers">Current Top 20 Gainers only</option><option value="losers">Current Top 20 Losers only</option></select></div><div></div></div>
-        <small class="bot-help">Movers-only modes use the latest Binance USDⓈ-M Futures rolling 24h Top Gainers/Losers list. If the list is stale or unavailable, new entries are paused; open trades keep running.</small>
+        <small class="bot-help">Movers-only modes use the latest Binance USDΓôê-M Futures rolling 24h Top Gainers/Losers list. If the list is stale or unavailable, new entries are paused; open trades keep running.</small>
         <label>Coin watchlist <small class="bot-help">Blank means all coins that pass the filters and selected universe</small></label><input id="botSymbols" placeholder="BTCUSDT, ETHUSDT, SOLUSDT">
       </div>
       <div class="bot-section">
         <div class="bot-section-title"><span>03</span> Entry & Execution</div>
-        <div class="row2"><div><label>Entry mode</label><select id="botEntryMode"><option value="market" selected>Market Entry · fastest fill</option><option value="signal_limit">Signal Entry Limit · exact signal entry</option><option value="offset_limit">Offset Limit · custom price</option></select></div><div><label>Limit offset (%)</label><input id="botAdvOffset" type="number" min="0" max="20" step="0.1" value="0.2"></div></div>
+        <div class="row2"><div><label>Entry mode</label><select id="botEntryMode"><option value="market" selected>Market Entry ┬╖ fastest fill</option><option value="signal_limit">Signal Entry Limit ┬╖ exact signal entry</option><option value="offset_limit">Offset Limit ┬╖ custom price</option></select></div><div><label>Limit offset (%)</label><input id="botAdvOffset" type="number" min="0" max="20" step="0.1" value="0.2"></div></div>
         <small class="bot-help">LONG offset limit is below the signal price; SHORT offset limit is above it. Limit orders can remain pending if price never reaches them. There is no automatic market fallback in this version.</small>
       </div>
       <div class="bot-section">
@@ -7052,41 +7058,41 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <small class="bot-help">Position value is total USDT notional, not margin. The bot pauses new entries after reaching the daily loss limit.</small>
       </div>
       <div class="bot-section">
-        <div class="bot-section-title"><span>05</span> Entry Schedule · Bangladesh Time</div>
-        <div class="row2"><div><label>Scheduled new entries</label><select id="botScheduleEnabled"><option value="false" selected>OFF · no time restriction</option><option value="true">ON · allow entries only in window</option></select></div><div><label>Timezone</label><input value="Asia/Dhaka (UTC+6)" disabled></div></div>
+        <div class="bot-section-title"><span>05</span> Entry Schedule ┬╖ Bangladesh Time</div>
+        <div class="row2"><div><label>Scheduled new entries</label><select id="botScheduleEnabled"><option value="false" selected>OFF ┬╖ no time restriction</option><option value="true">ON ┬╖ allow entries only in window</option></select></div><div><label>Timezone</label><input value="Asia/Dhaka (UTC+6)" disabled></div></div>
         <div class="row2"><div><label>Start date & time</label><input id="botScheduleStart" type="datetime-local"></div><div><label>End date & time</label><input id="botScheduleEnd" type="datetime-local"></div></div>
         <small class="bot-help">Schedule affects new Auto Trade entries only. Existing positions, SL/TP, trailing and DCA management continue outside the window. Leave OFF by default.</small>
       </div>
       <div class="bot-section">
         <div class="bot-section-title"><span>06</span> DCA & Scale</div>
-        <div class="row2"><div><label>Auto DCA / Scale</label><select id="botDcaEnabled"><option value="false" selected>OFF · recommended default</option><option value="true">ON</option></select></div><div><label>Entry gap (%)</label><input id="botDcaGap" type="number" min="0.1" max="20" step="0.1" value="1.5"></div></div>
+        <div class="row2"><div><label>Auto DCA / Scale</label><select id="botDcaEnabled"><option value="false" selected>OFF ┬╖ recommended default</option><option value="true">ON</option></select></div><div><label>Entry gap (%)</label><input id="botDcaGap" type="number" min="0.1" max="20" step="0.1" value="1.5"></div></div>
         <div class="row2"><div><label>Maximum add orders</label><input id="botDcaMax" type="number" min="1" max="100" value="2"></div><div><label>Add-size multiplier</label><input id="botDcaMultiplier" type="number" min="1" max="5" step="0.1" value="1"></div></div>
-        <div class="row2"><div><label>DCA mode</label><select id="botDcaMode"><option value="traditional">Traditional · Fixed %</option><option value="hybrid">Hybrid Smart · 1H + 4H</option></select></div><div><label>Zone timeframe</label><select id="botDcaZoneTF"><option value="1h+4h">1H + 4H</option></select></div></div>
+        <div class="row2"><div><label>DCA mode</label><select id="botDcaMode"><option value="traditional">Traditional ┬╖ Fixed %</option><option value="hybrid">Hybrid Smart ┬╖ 1H + 4H</option></select></div><div><label>Zone timeframe</label><select id="botDcaZoneTF"><option value="1h+4h">1H + 4H</option></select></div></div>
         <div class="row2"><div><label>Smart Zone ATR multiplier</label><input id="botDcaATR" type="number" min="0.5" max="3" step="0.1" value="1"></div><div><label>Confirmation score</label><select id="botDcaConfirm"><option value="1">1 / 3</option><option value="2" selected>2 / 3</option><option value="3">3 / 3</option></select></div></div>
         <div class="row2"><div><label>Smart DCA cooldown (seconds)</label><input id="botDcaCooldown" type="number" min="0" max="3600" step="30" value="300"></div><div><small class="bot-help">Wait for a fresh zone retest before another add.</small></div></div>
         <label><input id="botDcaFallback" type="checkbox" checked> Fixed % fallback when zone data is unavailable</label>
         <div class="row2"><div><label>DCA reference</label><select id="botDcaReference"><option value="original" selected>Original first entry</option><option value="average">Current average entry</option><option value="last">Previous DCA fill</option></select></div><div><label>Smart catch-up</label><select id="botDcaSmart"><option value="true" selected>ON</option><option value="false">OFF</option></select></div></div>
-        <div class="row2"><div><label>DCA range from (%)</label><input id="botDcaMinPct" type="number" min="0" max="50" step="0.1" value="0"></div><div><label>DCA range up to (%) · 0 = no cap</label><input id="botDcaMaxPct" type="number" min="0" max="100" step="0.1" value="0"></div></div>
+        <div class="row2"><div><label>DCA range from (%)</label><input id="botDcaMinPct" type="number" min="0" max="50" step="0.1" value="0"></div><div><label>DCA range up to (%) ┬╖ 0 = no cap</label><input id="botDcaMaxPct" type="number" min="0" max="100" step="0.1" value="0"></div></div>
         <small class="bot-help">DCA is OFF by default. If enabled, adds are limited by the order cap and multiplier; use Demo first.</small>
       </div>
       <div class="bot-section">
         <div class="bot-section-title"><span>06</span> Exit & Protection</div>
-        <div class="row2"><div><label>Standard trailing stop (%)</label><input id="botTrail" type="number" min="0" max="5" step="0.1" value="0"></div><div><label>Advanced SL / TP overrides</label><select id="botAdvanced"><option value="false" selected>OFF · use signal levels</option><option value="true">ON</option></select></div></div>
+        <div class="row2"><div><label>Standard trailing stop (%)</label><input id="botTrail" type="number" min="0" max="5" step="0.1" value="0"></div><div><label>Advanced SL / TP overrides</label><select id="botAdvanced"><option value="false" selected>OFF ┬╖ use signal levels</option><option value="true">ON</option></select></div></div>
         <div id="botAdvancedFields" style="display:none">
-          <div class="row2"><div><label>SL % override · 0 = signal</label><input id="botAdvSL" type="number" min="0" max="100" step="0.1" value="0"></div><div><label>TP1 % override · 0 = signal</label><input id="botAdvTP1" type="number" min="0" max="100" step="0.1" value="0"></div></div>
-          <div class="row2"><div><label>TP2 % override · 0 = signal</label><input id="botAdvTP2" type="number" min="0" max="200" step="0.1" value="0"></div><div></div></div>
+          <div class="row2"><div><label>SL % override ┬╖ 0 = signal</label><input id="botAdvSL" type="number" min="0" max="100" step="0.1" value="0"></div><div><label>TP1 % override ┬╖ 0 = signal</label><input id="botAdvTP1" type="number" min="0" max="100" step="0.1" value="0"></div></div>
+          <div class="row2"><div><label>TP2 % override ┬╖ 0 = signal</label><input id="botAdvTP2" type="number" min="0" max="200" step="0.1" value="0"></div><div></div></div>
         </div>
         <div class="row2"><div><label>Profit-lock activation (%)</label><input id="botAdvActivation" type="number" min="0.1" max="50" step="0.1" value="0.8"></div><div><label>Profit-lock callback (%)</label><input id="botAdvCallback" type="number" min="0.1" max="5" step="0.1" value="0.3"></div></div>
         <label><input id="botAdvProfitLock" type="checkbox"> Enable fee-aware profit-lock trailing</label>
-        <div class="bot-section-title" style="margin-top:14px">Optional Smart Trailing · ATR / Supertrend</div>
-        <div class="row2"><div><label>Smart trailing mode</label><select id="botSmartTrailMode"><option value="off" selected>OFF · standard trailing</option><option value="atr">ATR adaptive</option><option value="supertrend">Supertrend line</option><option value="combined">ATR + Supertrend</option></select></div><div><label>Activation profit (%)</label><input id="botSmartTrailActivation" type="number" min="0.1" max="20" step="0.1" value="0.8"></div></div>
+        <div class="bot-section-title" style="margin-top:14px">Optional Smart Trailing ┬╖ ATR / Supertrend</div>
+        <div class="row2"><div><label>Smart trailing mode</label><select id="botSmartTrailMode"><option value="off" selected>OFF ┬╖ standard trailing</option><option value="atr">ATR adaptive</option><option value="supertrend">Supertrend line</option><option value="combined">ATR + Supertrend</option></select></div><div><label>Activation profit (%)</label><input id="botSmartTrailActivation" type="number" min="0.1" max="20" step="0.1" value="0.8"></div></div>
         <div class="row2"><div><label>ATR multiplier</label><input id="botSmartTrailATR" type="number" min="0.5" max="6" step="0.1" value="2"></div><div><label>Indicator timeframe</label><select id="botSmartTrailTF"><option value="5m">5M</option><option value="15m" selected>15M</option><option value="1h">1H</option><option value="4h">4H</option></select></div></div>
         <small class="bot-help">Smart trailing uses the last completed candle and only tightens stops. VPS monitoring must remain online for new adaptive calculations.</small>
       </div>
       <div class="bot-section">
         <div class="bot-section-title"><span>07</span> Special & Advanced</div>
-        <label><input id="botScalpFullExit" type="checkbox"> Scalping only · close 100% at one TP</label>
-        <div class="row2"><div><label>Scalp TP (%) override · 0 = signal</label><input id="botScalpTP" type="number" min="0" max="20" step="0.05" value="0.5"></div><div><label>Scalp SL (%) override · 0 = signal</label><input id="botScalpSL" type="number" min="0" max="20" step="0.05" value="1"></div></div>
+        <label><input id="botScalpFullExit" type="checkbox"> Scalping only ┬╖ close 100% at one TP</label>
+        <div class="row2"><div><label>Scalp TP (%) override ┬╖ 0 = signal</label><input id="botScalpTP" type="number" min="0" max="20" step="0.05" value="0.5"></div><div><label>Scalp SL (%) override ┬╖ 0 = signal</label><input id="botScalpSL" type="number" min="0" max="20" step="0.05" value="1"></div></div>
         <small class="bot-help">Set 0 to use the Main Signal TP/SL. This one-TP 100% exit applies only when Trade Style is Scalp.</small>
         <label><input id="botHedgeOpposite" type="checkbox"> <b>Allow opposite-side hedge entries</b></label>
         <small class="bot-help">Requires exchange Hedge Mode. Keep OFF unless you intentionally use independent LONG and SHORT positions.</small>
@@ -7095,7 +7101,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="bot-footer"><button class="btn good" onclick="saveBotSettings()">Save bot settings</button></div>
     </div>
   </details>
-  <div class="note" id="status">Loading signals…</div>
+  <div class="note" id="status">Loading signalsΓÇª</div>
   <div id="signalList"></div>
 </section>
 
@@ -7118,27 +7124,27 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
   <div class="stats" id="accStats"></div>
   <div class="card">
     <div class="vals">
-      <div><em>Wallet Balance</em><strong id="aBal">—</strong></div>
-      <div><em>Available Balance</em><strong id="aAvailable">—</strong></div>
-      <div><em>Used Margin</em><strong id="aUsedMargin">—</strong></div>
-      <div><em>Equity</em><strong id="aEq">—</strong></div>
-      <div><em>Unrealized PnL</em><strong id="aUnrealized">—</strong></div>
-      <div><em>Realized PnL</em><strong id="aReal">—</strong></div>
+      <div><em>Wallet Balance</em><strong id="aBal">ΓÇö</strong></div>
+      <div><em>Available Balance</em><strong id="aAvailable">ΓÇö</strong></div>
+      <div><em>Used Margin</em><strong id="aUsedMargin">ΓÇö</strong></div>
+      <div><em>Equity</em><strong id="aEq">ΓÇö</strong></div>
+      <div><em>Unrealized PnL</em><strong id="aUnrealized">ΓÇö</strong></div>
+      <div><em>Realized PnL</em><strong id="aReal">ΓÇö</strong></div>
     </div>
     <details class="account-tools">
       <summary>Account Management</summary>
       <div class="fund-tools">
-        <details class="account-subtools"><summary>Balance & History</summary><div style="padding:10px 2px"><em>Starting Balance</em><strong id="aStart" style="margin-left:10px">—</strong></div></details>
+        <details class="account-subtools"><summary>Balance & History</summary><div style="padding:10px 2px"><em>Starting Balance</em><strong id="aStart" style="margin-left:10px">ΓÇö</strong></div></details>
         <details class="account-subtools"><summary>Manage Funds</summary>
           <input id="fundAmount" type="number" min="0.01" step="any" placeholder="Enter USDT amount">
-          <div class="actions"><button class="btn good" onclick="adjustFunds('add')">＋ Add Funds</button><button class="btn bad" onclick="adjustFunds('remove')">− Remove Funds</button></div>
+          <div class="actions"><button class="btn good" onclick="adjustFunds('add')">∩╝ï Add Funds</button><button class="btn bad" onclick="adjustFunds('remove')">ΓêÆ Remove Funds</button></div>
         </details>
         <button class="btn bad" style="margin-top:9px" onclick="clearAllAccountData()">Clear All Trade & Account Data</button>
       </div>
     </details>
   </div>
   <details class="card broadcast-account-panel" id="broadcastPanel" style="margin:10px">
-    <summary class="broadcast-summary"><span>▣</span><b>Live Broadcast Studio</b><span id="broadcastState" class="tag">OFF</span><span class="muted">⌄</span></summary>
+    <summary class="broadcast-summary"><span>Γûú</span><b>Live Broadcast Studio</b><span id="broadcastState" class="tag">OFF</span><span class="muted">Γîä</span></summary>
     <div class="broadcast-controls">
       <label class="broadcast-switch"><input type="checkbox" id="broadcastEnabled" onchange="setBroadcastEnabled(this.checked)"> Enable Live Broadcast</label>
       <div class="hint">Default OFF. Read-only feed for Signals, Running Trades and Closed Trades. Video encoding stays on your OBS device, not the trading VPS.</div>
@@ -7148,7 +7154,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <select id="broadcastProfileContent"><option value="all">Signals + Running + Closed</option><option value="signals_running">Signals + Running</option><option value="signals">Signals only</option><option value="running">Running only</option><option value="closed">Closed only</option><option value="running_closed">Running + Closed</option></select>
         <select id="broadcastProfileRotation"><option value="0">Rotation OFF</option><option value="5">5 sec</option><option value="10">10 sec</option><option value="15">15 sec</option><option value="20">20 sec</option><option value="30" selected>30 sec</option><option value="45">45 sec</option><option value="60">1 min</option><option value="90">1.5 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select>
       </div>
-      <div class="actions"><button class="btn" onclick="createBroadcastProfile()">＋ Create Destination Token</button><button class="btn dim" onclick="openBroadcastStudio()">Open Screen</button></div>
+      <div class="actions"><button class="btn" onclick="createBroadcastProfile()">∩╝ï Create Destination Token</button><button class="btn dim" onclick="openBroadcastStudio()">Open Screen</button></div>
       <div id="broadcastTokenWrap" style="display:none" class="broadcast-token-result"><label>API Token</label><input id="broadcastTokenValue" readonly><div class="actions"><button class="btn dim" onclick="copyBroadcastToken()">Copy Token</button></div><label style="display:block;margin-top:9px">Broadcast URL</label><input id="broadcastUrlValue" readonly><div class="actions"><button class="btn dim" onclick="copyBroadcastUrl()">Copy URL</button></div></div>
       <div id="broadcastProfiles" class="broadcast-profiles"></div>
       <div class="hint" id="broadcastHelp">Each destination has its own read-only token and content scope. Tokens are stored as hashes; save the generated URL securely because it is shown only once.</div>
@@ -7156,10 +7162,10 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
   </details>
   <details class="card" id="signalAnalyticsPanel" style="margin:10px" ontoggle="if(this.open)loadSignalAnalytics()">
     <summary class="analytics-summary">
-      <span class="analytics-mark">▥</span>
-      <span class="analytics-title">Signal Analytics <small>Signal performance · independent of My Trades</small></span>
+      <span class="analytics-mark">ΓûÑ</span>
+      <span class="analytics-title">Signal Analytics <small>Signal performance ┬╖ independent of My Trades</small></span>
       <span id="signalAnalyticsStatus" class="tag">Loading</span>
-      <span style="color:var(--mut)">⌄</span>
+      <span style="color:var(--mut)">Γîä</span>
     </summary>
     <div style="padding-top:12px">
       <div class="analytics-filter-primary">
@@ -7167,17 +7173,17 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <select id="signalAnalyticsStyle" onchange="loadSignalAnalytics()" aria-label="Strategy"><option value="all">All Strategies</option><option value="scalp">Scalping</option><option value="day">Day</option><option value="swing">Swing</option></select>
 
       </div>
-      <details class="analytics-advanced"><summary>Advanced Filters · Direction, outcome, coin, timeframe, score & drawdown</summary>
+      <details class="analytics-advanced"><summary>Advanced Filters ┬╖ Direction, outcome, coin, timeframe, score & drawdown</summary>
         <div class="analytics-filter-grid">
           <select id="signalAnalyticsSide" onchange="loadSignalAnalytics()"><option value="all">LONG + SHORT</option><option value="LONG">LONG</option><option value="SHORT">SHORT</option></select>
           <select id="signalAnalyticsOutcome" onchange="loadSignalAnalytics()"><option value="all">All Results</option><option value="win">Win</option><option value="loss">Loss</option><option value="running">Running</option><option value="expired">Expired</option></select>
           <select id="signalAnalyticsTimeframe" onchange="loadSignalAnalytics()"><option value="all">All Entry TF</option><option value="5m">5M</option><option value="15m">15M</option><option value="1h">1H</option><option value="4h">4H</option><option value="1d">1D</option></select>
-          <select id="signalAnalyticsDrawdown" onchange="loadSignalAnalytics()"><option value="all">All Drawdowns</option><option value="zero">0%</option><option value="0-0.5">0–0.5%</option><option value="0.5-1">0.5–1%</option><option value="1-2">1–2%</option><option value="2-5">2–5%</option><option value="5+">5%+</option></select>
+          <select id="signalAnalyticsDrawdown" onchange="loadSignalAnalytics()"><option value="all">All Drawdowns</option><option value="zero">0%</option><option value="0-0.5">0ΓÇô0.5%</option><option value="0.5-1">0.5ΓÇô1%</option><option value="1-2">1ΓÇô2%</option><option value="2-5">2ΓÇô5%</option><option value="5+">5%+</option></select>
           <input id="signalAnalyticsSymbol" placeholder="Coin / symbol (e.g. BTC)" onchange="loadSignalAnalytics()">
           <input id="signalAnalyticsMinScore" type="number" min="0" max="100" placeholder="Min score" onchange="loadSignalAnalytics()">
           <input id="signalAnalyticsMaxScore" type="number" min="0" max="100" placeholder="Max score" onchange="loadSignalAnalytics()">
           <select id="signalAnalyticsQuality" onchange="loadSignalAnalytics()"><option value="all">All Grades</option><option value="A+">A+ Grade</option><option value="A">A Grade</option><option value="B">B Grade</option><option value="C">C Grade</option><option value="UNKNOWN">Unrated</option></select>
-          <select id="signalAnalyticsMilestone" onchange="loadSignalAnalytics()"><option value="all">Any Milestone</option><option value="tp1">TP1 Hit</option><option value="tp2">TP2 Hit</option><option value="tp3">TP3 Hit</option><option value="sl">SL Hit</option><option value="tp1_sl">TP1 → SL</option><option value="full">Full Profit</option></select>
+          <select id="signalAnalyticsMilestone" onchange="loadSignalAnalytics()"><option value="all">Any Milestone</option><option value="tp1">TP1 Hit</option><option value="tp2">TP2 Hit</option><option value="tp3">TP3 Hit</option><option value="sl">SL Hit</option><option value="tp1_sl">TP1 ΓåÆ SL</option><option value="full">Full Profit</option></select>
         </div>
       </details>
       <div class="stats" id="signalAnalyticsStats"></div>
@@ -7200,24 +7206,24 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="exchange-mode"><label for="exchangeMode">Account mode</label><select id="exchangeMode" onchange="changeExchangeMode()"><option value="demo">Demo</option><option value="live">Main / Live</option></select></div>
     </div>
     <details class="social-publishing-panel" id="socialPublishingPanel" ontoggle="window._socialPublishingExpanded=this.open">
-      <summary><span class="social-summary-mark">✦</span><span class="social-summary-copy"><b>Social &amp; Public Publishing</b><span class="hint">Your publishing studio · Signals, live updates &amp; trade results</span></span><span class="social-summary-chip">PUBLISHING STUDIO</span></summary>
+      <summary><span class="social-summary-mark">Γ£ª</span><span class="social-summary-copy"><b>Social &amp; Public Publishing</b><span class="hint">Your publishing studio ┬╖ Signals, live updates &amp; trade results</span></span><span class="social-summary-chip">PUBLISHING STUDIO</span></summary>
       <div class="social-publishing-body">
         <div class="exchange-warning">Set a separate profit/loss filter for each platform. Automatic posts run only after a platform is enabled and its credentials are connected.</div>
-        <div class="social-credential-note"><span>🔐</span><div><b>Secure API Connections</b><small>Credentials are encrypted before being saved to the app database. Secret values are never returned to the browser. Keep the local .social_credentials.key file with your database backup; do not commit it to GitHub.</small></div></div>
+        <div class="social-credential-note"><span>≡ƒöÉ</span><div><b>Secure API Connections</b><small>Credentials are encrypted before being saved to the app database. Secret values are never returned to the browser. Keep the local .social_credentials.key file with your database backup; do not commit it to GitHub.</small></div></div>
         <details class="social-platform" id="socialAdvancedSignalSettings">
-          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">⚙️ Advanced · Smart Signal Posting</summary>
+          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">ΓÜÖ∩╕Å Advanced ┬╖ Smart Signal Posting</summary>
           <div class="hint">Live-only posting. Signals found outside your selected hours are skipped, never queued.</div>
           <div class="social-platform" id="socialMoverPostingSettings">
             <b>Top Gainers / Losers Signal Posting</b>
             <span class="hint">Uses the same current Top-20 Gainers/Losers match as Main Signals and Auto Trade. When enabled, automatic signal posts are limited to your selected Movers group and Bangladesh-time schedule.</span>
             <label><input type="checkbox" id="social_mover_posting_enabled"> Enable Top Gainers / Losers social posting</label>
             <div class="row2"><div><label>Coin selection</label><select id="social_mover_posting_universe"><option value="both">Current Top 20 Gainers + Top 20 Losers</option><option value="gainers">Current Top 20 Gainers only</option><option value="losers">Current Top 20 Losers only</option></select></div><div><label>Posting mode</label><select id="social_mover_posting_mode"><option value="schedule">Custom time range (BDT)</option><option value="always">Always ON</option></select></div></div>
-            <div class="row2"><div><label>Start time · Bangladesh</label><input type="time" id="social_mover_posting_start" value="06:00"></div><div><label>End time · Bangladesh</label><input type="time" id="social_mover_posting_end" value="00:00"></div></div>
-            <span class="hint">Default schedule: 06:00–00:00 Bangladesh time (UTC+6). Always ON ignores the time range. Manual posts are not restricted by this schedule.</span>
+            <div class="row2"><div><label>Start time ┬╖ Bangladesh</label><input type="time" id="social_mover_posting_start" value="06:00"></div><div><label>End time ┬╖ Bangladesh</label><input type="time" id="social_mover_posting_end" value="00:00"></div></div>
+            <span class="hint">Default schedule: 06:00ΓÇô00:00 Bangladesh time (UTC+6). Always ON ignores the time range. Manual posts are not restricted by this schedule.</span>
           </div>
           <label><input type="checkbox" id="social_signal_time_enabled"> Enable smart posting time filter</label>
           <label>Schedule type</label><select id="social_signal_time_mode" onchange="toggleSocialSignalTimeMode()"><option value="ranges">Custom time ranges</option><option value="hours">Select individual hours</option></select>
-          <div id="socialSignalRangesBox"><label>Time ranges · one range per row (Bangladesh time, UTC+6)</label><textarea id="social_signal_time_ranges" rows="3" placeholder="12:00-14:00&#10;19:00-22:00"></textarea><span class="hint">Example: 12:00-14:00 and 19:00-22:00. Overnight ranges are supported, e.g. 22:00-02:00.</span></div>
+          <div id="socialSignalRangesBox"><label>Time ranges ┬╖ one range per row (Bangladesh time, UTC+6)</label><textarea id="social_signal_time_ranges" rows="3" placeholder="12:00-14:00&#10;19:00-22:00"></textarea><span class="hint">Example: 12:00-14:00 and 19:00-22:00. Overnight ranges are supported, e.g. 22:00-02:00.</span></div>
           <div id="socialSignalHoursBox" style="display:none"><label>Select allowed hours (Bangladesh time)</label><div id="social_signal_hours" class="row2" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:7px"></div></div>
           <label>Maximum automatic signal posts per coin per Bangladesh day</label><input type="number" id="social_coin_daily_limit" min="1" max="100" value="1">
           <label>Repeat a coin signal</label><select id="social_coin_repost_mode"><option value="until_resolved">Block until its trade closes (no time expiry)</option><option value="daily_limit">Use daily coin limit only</option></select>
@@ -7225,37 +7231,37 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <span class="hint">Default is 1 per coin per day. Manual posts are not counted. Duplicate/retry events do not increase the count.</span>
         </details>
         <details class="social-platform" id="socialPostTemplates" open>
-          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">✍️ Signal Post Templates · 20 Formats</summary>
+          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">Γ£ì∩╕Å Signal Post Templates ┬╖ 20 Formats</summary>
           <div class="hint">Classic stays unchanged as Default. There are 19 signal formats plus 1 verified closed-trade recap. Random rotates only signal formats you enable. Coin-chart Copy Signal uses this same setting; the existing Binance share-card design is unchanged.</div>
           <label>Automatic / chart-copy template mode</label>
           <select id="social_post_template_mode">
-            <option value="default">Default · Current format</option>
+            <option value="default">Default ┬╖ Current format</option>
             <option value="selected">Use selected template</option>
-            <option value="random">Random · Enabled templates only</option>
+            <option value="random">Random ┬╖ Enabled templates only</option>
           </select>
           <label>Selected template</label>
           <select id="social_post_template_id">
-            <option value="classic">01 · Classic Signal (current)</option>
-            <option value="hook_market">02 · Hook First · Market Story</option>
-            <option value="minimal_clean">03 · Minimal Clean</option>
-            <option value="analysis_brief">04 · Analysis Summary</option>
-            <option value="analysis_deep">05 · Detailed Analysis</option>
-            <option value="no_emoji_pro">06 · No Emoji · Professional</option>
-            <option value="levels_first">07 · Levels First</option>
-            <option value="community_question">08 · Community Question</option>
-            <option value="trader_journal">09 · Trader Journal</option>
-            <option value="hashtag_discovery">10 · Discovery Tags</option>
-            <option value="premium_thesis">11 · Premium Thesis</option>
-            <option value="hook_plan">12 · Hook + Plan</option>
-            <option value="trade_card">13 · Trade Card</option>
-            <option value="discussion">14 · Discussion</option>
-            <option value="how_read">15 · How I Read It</option>
-            <option value="long_short_poll">16 · Long vs Short Poll</option>
-            <option value="if_then">17 · If / Then Scenario</option>
-            <option value="risk_lesson">18 · Risk Lesson</option>
-            <option value="pretrade_checklist">20 · Pre-Trade Checklist</option>
+            <option value="classic">01 ┬╖ Classic Signal (current)</option>
+            <option value="hook_market">02 ┬╖ Hook First ┬╖ Market Story</option>
+            <option value="minimal_clean">03 ┬╖ Minimal Clean</option>
+            <option value="analysis_brief">04 ┬╖ Analysis Summary</option>
+            <option value="analysis_deep">05 ┬╖ Detailed Analysis</option>
+            <option value="no_emoji_pro">06 ┬╖ No Emoji ┬╖ Professional</option>
+            <option value="levels_first">07 ┬╖ Levels First</option>
+            <option value="community_question">08 ┬╖ Community Question</option>
+            <option value="trader_journal">09 ┬╖ Trader Journal</option>
+            <option value="hashtag_discovery">10 ┬╖ Discovery Tags</option>
+            <option value="premium_thesis">11 ┬╖ Premium Thesis</option>
+            <option value="hook_plan">12 ┬╖ Hook + Plan</option>
+            <option value="trade_card">13 ┬╖ Trade Card</option>
+            <option value="discussion">14 ┬╖ Discussion</option>
+            <option value="how_read">15 ┬╖ How I Read It</option>
+            <option value="long_short_poll">16 ┬╖ Long vs Short Poll</option>
+            <option value="if_then">17 ┬╖ If / Then Scenario</option>
+            <option value="risk_lesson">18 ┬╖ Risk Lesson</option>
+            <option value="pretrade_checklist">20 ┬╖ Pre-Trade Checklist</option>
           </select>
-          <label>Random pool · select which styles are allowed</label>
+          <label>Random pool ┬╖ select which styles are allowed</label>
           <div id="social_template_checks" style="display:grid;grid-template-columns:1fr;gap:7px"></div>
           <div class="actions"><button type="button" class="btn dim" onclick="previewSocialTemplate()">Preview with sample BTC signal</button></div>
           <pre id="socialTemplatePreview" class="hint" style="white-space:pre-wrap;max-height:260px;overflow:auto">Choose a template and preview a sample post.</pre>
@@ -7263,14 +7269,14 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
             <div><label>Custom template ID</label><input id="social_custom_template_id" value="custom_primary" maxlength="40" placeholder="custom_primary"></div>
             <div><label>Custom template name</label><input id="social_custom_template_name" maxlength="48" placeholder="My Signal Format"></div>
           </div>
-          <label>Custom template body · Save with Publishing Preferences</label>
-          <textarea id="social_custom_template_body" rows="7" maxlength="5000" placeholder="{{symbol}} · {{direction}}&#10;Entry: {{entry}}&#10;SL: {{sl}}&#10;TP1: {{tp1}} · TP2: {{tp2}}&#10;{{summary}}&#10;#{{coin}}"></textarea>
+          <label>Custom template body ┬╖ Save with Publishing Preferences</label>
+          <textarea id="social_custom_template_body" rows="7" maxlength="5000" placeholder="{{symbol}} ┬╖ {{direction}}&#10;Entry: {{entry}}&#10;SL: {{sl}}&#10;TP1: {{tp1}} ┬╖ TP2: {{tp2}}&#10;{{summary}}&#10;#{{coin}}"></textarea>
           <div class="hint">Placeholders: {{symbol}}, {{coin}}, {{side}}, {{direction}}, {{style}}, {{timeframe}}, {{entry}}, {{sl}}, {{tp1}}, {{tp2}}, {{rr}}, {{summary}}, {{details}}, {{trend}}, {{momentum}}, {{sl_pct}}, {{tp1_pct}}, {{tp2_pct}}. Unknown placeholders are removed.</div>
           <div class="row2">
             <div><label>Hashtag style</label><select id="social_hashtag_mode">
               <option value="template">Use each template's setting</option><option value="none">Coin ticker only</option>
-              <option value="light">Light · Coin only</option><option value="standard">Standard · up to 2 relevant tags</option>
-              <option value="extended">Extended · up to 3 relevant tags</option>
+              <option value="light">Light ┬╖ Coin only</option><option value="standard">Standard ┬╖ up to 2 relevant tags</option>
+              <option value="extended">Extended ┬╖ up to 3 relevant tags</option>
             </select></div>
             <div><label>Follow CTA</label><select id="social_follow_mode">
               <option value="template">Use each template's setting</option><option value="always">Always show at end</option>
@@ -7280,10 +7286,10 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <div class="hint">No template can guarantee viral reach. Extended hashtags are available for testing, but the recommended starting point is Template Hashtags + Template Follow.</div>
         </details>
         <details class="social-platform" id="socialEventPostTemplates" open>
-          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">Event Post Templates · Independent</summary>
+          <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">Event Post Templates ┬╖ Independent</summary>
           <div class="hint">Each event keeps its own saved template. Changing one category never changes another.</div>
-          <div class="row2"><div><label>TP Hit Post</label><select id="social_event_tp_hit"><option value="tp_hit_classic">TP Hit · Standard</option><option value="tp_hit_compact">TP Hit · Compact</option></select></div><div><label>Daily Summary</label><select id="social_event_daily_summary"><option value="daily_summary_classic">Daily Summary · Detailed</option><option value="daily_summary_compact">Daily Summary · Compact</option></select></div></div>
-          <div class="row2"><div><label>Profit Post</label><select id="social_event_profit"><option value="profit_classic">Profit · Detailed</option><option value="profit_compact">Profit · Compact</option></select></div><div><label>Closed Trade Post</label><select id="social_event_closed_trade"><option value="closed_trade_classic">Closed Trade · Detailed</option><option value="closed_trade_compact">Closed Trade · Compact</option></select></div></div>
+          <div class="row2"><div><label>TP Hit Post</label><select id="social_event_tp_hit"><option value="tp_hit_classic">TP Hit ┬╖ Standard</option><option value="tp_hit_compact">TP Hit ┬╖ Compact</option></select></div><div><label>Daily Summary</label><select id="social_event_daily_summary"><option value="daily_summary_classic">Daily Summary ┬╖ Detailed</option><option value="daily_summary_compact">Daily Summary ┬╖ Compact</option></select></div></div>
+          <div class="row2"><div><label>Profit Post</label><select id="social_event_profit"><option value="profit_classic">Profit ┬╖ Detailed</option><option value="profit_compact">Profit ┬╖ Compact</option></select></div><div><label>Closed Trade Post</label><select id="social_event_closed_trade"><option value="closed_trade_classic">Closed Trade ┬╖ Detailed</option><option value="closed_trade_compact">Closed Trade ┬╖ Compact</option></select></div></div>
           <div class="row2"><div><label>Preview category</label><select id="social_event_preview_category"><option value="tp_hit">TP Hit</option><option value="daily_summary">Daily Summary</option><option value="profit">Profit</option><option value="closed_trade">Closed Trade</option></select></div><div class="actions" style="align-items:end"><button type="button" class="btn dim" onclick="previewSocialEventTemplate()">Preview selected event</button></div></div>
           <pre id="socialEventTemplatePreview" class="hint" style="white-space:pre-wrap;max-height:240px;overflow:auto">Choose an event category and preview its selected template.</pre>
         </details>
@@ -7300,36 +7306,36 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
           <span class="hint">Square has no documented read-only key test endpoint. This checks saved-key status; a real post is the publishing test.</span></div>
         <div class="social-platform"><div class="social-platform-head"><b>Manual Public Post</b><span class="hint">Publishes immediately</span></div>
           <label>Platform</label><select id="social_manual_platform"><option value="telegram">Telegram</option><option value="facebook">Facebook Page</option><option value="binance_square">Binance Square</option></select>
-          <label>Manual signal source · optional</label><div class="row2"><select id="social_manual_mover_source"><option value="both">Latest Main Signal · Top 20 Gainers + Losers</option><option value="gainers">Latest Main Signal · Top 20 Gainers</option><option value="losers">Latest Main Signal · Top 20 Losers</option></select><button type="button" class="btn dim" onclick="loadManualMoverSignal()">Load signal into post</button></div>
+          <label>Manual signal source ┬╖ optional</label><div class="row2"><select id="social_manual_mover_source"><option value="both">Latest Main Signal ┬╖ Top 20 Gainers + Losers</option><option value="gainers">Latest Main Signal ┬╖ Top 20 Gainers</option><option value="losers">Latest Main Signal ┬╖ Top 20 Losers</option></select><button type="button" class="btn dim" onclick="loadManualMoverSignal()">Load signal into post</button></div>
           <label>Post text</label><textarea id="social_manual_text" rows="5" maxlength="12000" placeholder="Write the post you want to publish..."></textarea>
-          <label>Image attachment (optional · JPG / PNG / WEBP / GIF · max 8 MB)</label><input type="file" id="social_manual_attachment" accept="image/jpeg,image/png,image/webp,image/gif">
+          <label>Image attachment (optional ┬╖ JPG / PNG / WEBP / GIF ┬╖ max 8 MB)</label><input type="file" id="social_manual_attachment" accept="image/jpeg,image/png,image/webp,image/gif">
           <div class="actions"><button class="btn good" onclick="publishManualSocialPost()">Publish Now</button><span id="socialManualStatus" class="hint">Text-only or image + caption. This action publishes a real post.</span></div></div>
         <div class="social-platform"><div class="social-platform-head"><b>Telegram</b><label><input type="checkbox" id="social_telegram_enabled"> Enable</label></div>
-        <div class="row2"><label><input type="checkbox" id="social_telegram_signals"> Auto-post signals</label><label><input type="checkbox" id="social_telegram_results"> Auto-post closed trades</label><label><input type="checkbox" id="social_telegram_win"> Auto-post TP1 Win Post</label> <label><input type="checkbox" id="social_telegram_daily_summary"> Daily summary · 23:55 BD</label></div>
-        <label>Closed trade filter</label><select id="social_telegram_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
+        <div class="row2"><label><input type="checkbox" id="social_telegram_signals"> Auto-post signals</label><label><input type="checkbox" id="social_telegram_results"> Auto-post closed trades</label><label><input type="checkbox" id="social_telegram_win"> Auto-post TP1 Win Post</label> <label><input type="checkbox" id="social_telegram_daily_summary"> Daily summary ┬╖ 23:55 BD</label></div>
+        <label>Closed trade filter</label><select id="social_telegram_filter"><option value="all">All closed trades ┬╖ Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
         <div class="social-running"><b>Running Trade Auto-post</b>
         <label><input type="checkbox" id="social_telegram_running_enabled"> Auto-post while trade is running</label>
-        <label>Running trade filter</label><select id="social_telegram_running_filter"><option value="all">All running trades</option><option value="profit">Profit only · PnL above 0</option><option value="loss">Loss only · PnL below 0</option></select>
+        <label>Running trade filter</label><select id="social_telegram_running_filter"><option value="all">All running trades</option><option value="profit">Profit only ┬╖ PnL above 0</option><option value="loss">Loss only ┬╖ PnL below 0</option></select>
         <div class="row2"><div><label>Minimum running profit (USDT)</label><input type="number" id="social_telegram_running_min_profit" min="0" step="any" value="0"></div><div><label>Maximum running loss (USDT)</label><input type="number" id="social_telegram_running_max_loss" min="0" step="any" value="0"></div></div>
         <label>Post behavior</label><select id="social_telegram_running_post_mode"><option value="once">Post once when condition first matches</option><option value="update">Post updates when PnL changes</option></select>
         <span class="hint">Running posts must be labeled LIVE PnL, never shown as closed profit. Thresholds use current unrealized PnL.</span></div>
         <div class="row2"><div><label>Minimum profit (USDT)</label><input type="number" id="social_telegram_min_profit" min="0" step="any" value="0"></div><div><label>Maximum loss (USDT)</label><input type="number" id="social_telegram_max_loss" min="0" step="any" value="0"></div></div>
         <div class="row2"><div><label>Daily post limit</label><input type="number" id="social_telegram_daily_limit" min="1" max="500" value="20"></div><div><label>Minimum gap (minutes)</label><input type="number" id="social_telegram_gap" min="0" max="1440" value="5"></div></div></div><div class="social-platform"><div class="social-platform-head"><b>Facebook Page</b><label><input type="checkbox" id="social_facebook_enabled"> Enable</label></div>
-        <div class="row2"><label><input type="checkbox" id="social_facebook_signals"> Auto-post signals</label><label><input type="checkbox" id="social_facebook_results"> Auto-post closed trades</label><label><input type="checkbox" id="social_facebook_win"> Auto-post TP1 Win Post</label> <label><input type="checkbox" id="social_facebook_daily_summary"> Daily summary · 23:55 BD</label></div>
-        <label>Closed trade filter</label><select id="social_facebook_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
+        <div class="row2"><label><input type="checkbox" id="social_facebook_signals"> Auto-post signals</label><label><input type="checkbox" id="social_facebook_results"> Auto-post closed trades</label><label><input type="checkbox" id="social_facebook_win"> Auto-post TP1 Win Post</label> <label><input type="checkbox" id="social_facebook_daily_summary"> Daily summary ┬╖ 23:55 BD</label></div>
+        <label>Closed trade filter</label><select id="social_facebook_filter"><option value="all">All closed trades ┬╖ Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
         <div class="social-running"><b>Running Trade Auto-post</b>
         <label><input type="checkbox" id="social_facebook_running_enabled"> Auto-post while trade is running</label>
-        <label>Running trade filter</label><select id="social_facebook_running_filter"><option value="all">All running trades</option><option value="profit">Profit only · PnL above 0</option><option value="loss">Loss only · PnL below 0</option></select>
+        <label>Running trade filter</label><select id="social_facebook_running_filter"><option value="all">All running trades</option><option value="profit">Profit only ┬╖ PnL above 0</option><option value="loss">Loss only ┬╖ PnL below 0</option></select>
         <div class="row2"><div><label>Minimum running profit (USDT)</label><input type="number" id="social_facebook_running_min_profit" min="0" step="any" value="0"></div><div><label>Maximum running loss (USDT)</label><input type="number" id="social_facebook_running_max_loss" min="0" step="any" value="0"></div></div>
         <label>Post behavior</label><select id="social_facebook_running_post_mode"><option value="once">Post once when condition first matches</option><option value="update">Post updates when PnL changes</option></select>
         <span class="hint">Running posts must be labeled LIVE PnL, never shown as closed profit. Thresholds use current unrealized PnL.</span></div>
         <div class="row2"><div><label>Minimum profit (USDT)</label><input type="number" id="social_facebook_min_profit" min="0" step="any" value="0"></div><div><label>Maximum loss (USDT)</label><input type="number" id="social_facebook_max_loss" min="0" step="any" value="0"></div></div>
         <div class="row2"><div><label>Daily post limit</label><input type="number" id="social_facebook_daily_limit" min="1" max="500" value="20"></div><div><label>Minimum gap (minutes)</label><input type="number" id="social_facebook_gap" min="0" max="1440" value="5"></div></div></div><div class="social-platform"><div class="social-platform-head"><b>Binance Square</b><label><input type="checkbox" id="social_binance_square_enabled"> Enable</label></div>
-        <div class="row2"><label><input type="checkbox" id="social_binance_square_signals"> Auto-post signals</label><label><input type="checkbox" id="social_binance_square_results"> Auto-post closed trades</label><label><input type="checkbox" id="social_binance_square_win"> Auto-post TP1 Win Post</label> <label><input type="checkbox" id="social_binance_square_daily_summary"> Daily summary · 23:55 BD</label></div>
-        <label>Closed trade filter</label><select id="social_binance_square_filter"><option value="all">All closed trades · Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
+        <div class="row2"><label><input type="checkbox" id="social_binance_square_signals"> Auto-post signals</label><label><input type="checkbox" id="social_binance_square_results"> Auto-post closed trades</label><label><input type="checkbox" id="social_binance_square_win"> Auto-post TP1 Win Post</label> <label><input type="checkbox" id="social_binance_square_daily_summary"> Daily summary ┬╖ 23:55 BD</label></div>
+        <label>Closed trade filter</label><select id="social_binance_square_filter"><option value="all">All closed trades ┬╖ Profit + Loss</option><option value="profit">Profit only</option><option value="loss">Loss only</option></select>
         <div class="social-running"><b>Running Trade Auto-post</b>
         <label><input type="checkbox" id="social_binance_square_running_enabled"> Auto-post while trade is running</label>
-        <label>Running trade filter</label><select id="social_binance_square_running_filter"><option value="all">All running trades</option><option value="profit">Profit only · PnL above 0</option><option value="loss">Loss only · PnL below 0</option></select>
+        <label>Running trade filter</label><select id="social_binance_square_running_filter"><option value="all">All running trades</option><option value="profit">Profit only ┬╖ PnL above 0</option><option value="loss">Loss only ┬╖ PnL below 0</option></select>
         <div class="row2"><div><label>Minimum running profit (USDT)</label><input type="number" id="social_binance_square_running_min_profit" min="0" step="any" value="0"></div><div><label>Maximum running loss (USDT)</label><input type="number" id="social_binance_square_running_max_loss" min="0" step="any" value="0"></div></div>
         <label>Post behavior</label><select id="social_binance_square_running_post_mode"><option value="once">Post once when condition first matches</option><option value="update">Post updates when PnL changes</option></select>
         <span class="hint">Running posts must be labeled LIVE PnL, never shown as closed profit. Thresholds use current unrealized PnL.</span></div>
@@ -7338,11 +7344,11 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <div class="social-platform"><b>Bybit / ByX</b><span class="hint">Official public publishing API support is not yet verified.</span></div>
         <div class="row2"><div><label>Referral code (optional)</label><input id="social_referral_code" maxlength="80"></div><div><label>Final PnL verification delay (minutes)</label><input type="number" id="social_result_delay" min="0" max="60" value="2"></div></div>
         <span class="hint">Closed trades wait this long, then reload the saved trade and verify final realized PnL / exchange fees before posting. If exchange PnL is still syncing, the post stays queued and checks again every 30 seconds. This does not delay new signals.</span>
-        <label><input type="checkbox" id="social_manual_approval" disabled> Manual approval disabled · verified closed-trade posts auto-publish</label>
+        <label><input type="checkbox" id="social_manual_approval" disabled> Manual approval disabled ┬╖ verified closed-trade posts auto-publish</label>
         <div class="actions"><button class="btn good" onclick="saveSocialPublishingSettings()">Save publishing settings</button><span id="socialPublishingStatus" class="hint"></span></div>
       </div>
     </details>
-    <div class="exchange-grid" id="exchangeGrid"><div class="empty">Loading exchange status…</div></div>
+    <div class="exchange-grid" id="exchangeGrid"><div class="empty">Loading exchange statusΓÇª</div></div>
 
 
 
@@ -7350,7 +7356,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 </section>
 
 <div id="toast"></div>
-<div class="share-bg" id="shareBg" onclick="if(event.target===this)closeShare()"><div class="share-modal"><h3>Share Trade</h3><label class="hint" for="shareTemplate">Share card design</label><select id="shareTemplate" onchange="changeShareTemplate()"><option value="daily">Daily Signal</option><option value="binance">Binance Futures</option><option value="bybit">Bybit</option></select><div id="binanceDesignPicker" style="display:none"><label class="hint" for="shareBinanceDesign">Binance design · 2 selected templates</label><select id="shareBinanceDesign" onchange="changeBinanceDesign()"><option value="binance_1">01 · Classic Default</option><option value="binance_2">02 · Second Uploaded Design</option></select></div><div class="share-preview"><canvas id="shareCanvas" width="900" height="1080"></canvas></div><div class="actions"><button class="btn dim" onclick="closeShare()">Close</button><button class="btn good" onclick="saveShareCard()">Save Image</button></div><p class="hint">Save the trade card image to your device.</p></div></div>
+<div class="share-bg" id="shareBg" onclick="if(event.target===this)closeShare()"><div class="share-modal"><h3>Share Trade</h3><label class="hint" for="shareTemplate">Share card design</label><select id="shareTemplate" onchange="changeShareTemplate()"><option value="daily">Daily Signal</option><option value="binance">Binance Futures</option><option value="bybit">Bybit</option></select><div id="binanceDesignPicker" style="display:none"><label class="hint" for="shareBinanceDesign">Binance design ┬╖ 2 selected templates</label><select id="shareBinanceDesign" onchange="changeBinanceDesign()"><option value="binance_1">01 ┬╖ Classic Default</option><option value="binance_2">02 ┬╖ Second Uploaded Design</option></select></div><div class="share-preview"><canvas id="shareCanvas" width="900" height="1080"></canvas></div><div class="actions"><button class="btn dim" onclick="closeShare()">Close</button><button class="btn good" onclick="saveShareCard()">Save Image</button></div><p class="hint">Save the trade card image to your device.</p></div></div>
 <div class="modal-bg" id="modalBg">
   <div class="modal">
     <h3 id="mTitle">Open Trade</h3>
@@ -7360,7 +7366,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div><label>Margin mode</label><select id="m_mm"><option value="CROSS">Cross</option><option value="ISOLATED">Isolated</option></select></div>
     </div>
     <div class="row2">
-      <div><label>Order Type</label><select id="m_order_type" onchange="toggleOrderType()"><option value="MARKET">Market</option><option value="LIMIT">Limit</option><option value="SCALED_FLAT">Scaled · Equal Split</option><option value="SCALED_ASCENDING">Scaled · Ascending</option></select></div>
+      <div><label>Order Type</label><select id="m_order_type" onchange="toggleOrderType()"><option value="MARKET">Market</option><option value="LIMIT">Limit</option><option value="SCALED_FLAT">Scaled ┬╖ Equal Split</option><option value="SCALED_ASCENDING">Scaled ┬╖ Ascending</option></select></div>
       <div><label style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">Leverage <span id="m_max_venue_badges" style="display:inline-flex;align-items:center;gap:5px"></span><label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;margin:0"><input type="checkbox" id="m_use_max_leverage" onchange="updateOrderPreview()" style="width:auto;margin:0"> Max</label></label><input type="number" id="m_lev" value="20" min="1" step="1" oninput="updateOrderPreview()"></div>
     </div>
     <div class="row2">
@@ -7389,7 +7395,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <div id="box_qty" style="display:none"><label>Quantity</label><input type="number" id="m_qty" step="any" oninput="updateOrderPreview()"></div>
     <input type="hidden" id="m_scale" value="">
     <div id="scaledOrderFields" style="display:none">
-    <div class="row2"><div><label>Number of Orders</label><input type="number" id="m_scale_n" min="2" max="100" placeholder="2–100" oninput="updateOrderPreview()"></div><div></div></div>
+    <div class="row2"><div><label>Number of Orders</label><input type="number" id="m_scale_n" min="2" max="100" placeholder="2ΓÇô100" oninput="updateOrderPreview()"></div><div></div></div>
     <div class="row2" id="scaleRangeFields" style="display:none">
       <div><label>Lower Range Price</label><input type="number" id="m_scale_low" min="0" step="any" placeholder="Range low" oninput="updateOrderPreview()"></div>
       <div><label>Upper Range Price</label><input type="number" id="m_scale_high" min="0" step="any" placeholder="Range high" oninput="updateOrderPreview()"></div>
@@ -7397,29 +7403,29 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     </div>
     <details class="trade-details" id="addAdvanced"><summary>Advanced Option</summary>
       <label><input type="checkbox" id="m_adv_dca"> Enable DCA</label>
-      <div class="row2"><div><label>DCA mode</label><select id="m_dca_mode"><option value="traditional" selected>Traditional · Fixed %</option><option value="hybrid">Hybrid Smart · 1H + 4H zones</option></select></div><div><label>Zone timeframe</label><select id="m_dca_zone_tf"><option value="1h+4h" selected>1H + 4H</option></select></div></div>
+      <div class="row2"><div><label>DCA mode</label><select id="m_dca_mode"><option value="traditional" selected>Traditional ┬╖ Fixed %</option><option value="hybrid">Hybrid Smart ┬╖ 1H + 4H zones</option></select></div><div><label>Zone timeframe</label><select id="m_dca_zone_tf"><option value="1h+4h" selected>1H + 4H</option></select></div></div>
       <div class="row2"><div><label>DCA gap % / fallback</label><input type="number" id="m_dca_gap" min="0.1" max="20" step="0.1" value="1.5"></div><div><label>Maximum DCA orders</label><input type="number" id="m_dca_max" min="1" max="100" value="2"></div></div>
       <div class="row2"><div><label>Smart Zone ATR multiplier</label><input type="number" id="m_dca_atr_mult" min="0.5" max="3" step="0.1" value="1"></div><div><label>Confirmation score</label><select id="m_dca_confirm"><option value="1">1 / 3</option><option value="2" selected>2 / 3</option><option value="3">3 / 3</option></select></div></div>
       <div class="row2"><div><label>Smart DCA cooldown (seconds)</label><input type="number" id="m_dca_cooldown" min="0" max="3600" step="30" value="300"></div><div><small class="bot-help">Prevents repeated adds from the same 1H/4H retest.</small></div></div>
       <label><input type="checkbox" id="m_dca_fallback" checked> Allow Fixed % fallback when 1H/4H zone data is unavailable</label>
       <div class="row2"><div><label>DCA multiplier (Martingale)</label><input type="number" id="m_dca_mult" min="1" max="5" step="0.1" value="1.5"></div><div><label>Limit Entry Offset %</label><input type="number" id="m_limit_offset" min="0" max="20" step="0.1" placeholder="Optional"></div></div>
-      <div class="row2"><div><label>DCA trigger reference</label><select id="m_dca_reference"><option value="original" selected>Original first entry</option><option value="average">Current average entry</option><option value="last">Previous DCA fill</option></select></div><div><label>Smart catch-up</label><select id="m_dca_smart"><option value="true" selected>ON · one order after a large gap</option><option value="false">OFF</option></select></div></div>
+      <div class="row2"><div><label>DCA trigger reference</label><select id="m_dca_reference"><option value="original" selected>Original first entry</option><option value="average">Current average entry</option><option value="last">Previous DCA fill</option></select></div><div><label>Smart catch-up</label><select id="m_dca_smart"><option value="true" selected>ON ┬╖ one order after a large gap</option><option value="false">OFF</option></select></div></div>
       <div class="row2"><div><label>DCA lower price (optional)</label><input type="number" id="m_dca_low" min="0" step="any"></div><div><label>DCA upper price (optional)</label><input type="number" id="m_dca_high" min="0" step="any"></div></div>
       <div class="row2"><div><label>SL % override</label><input type="number" id="m_sl_pct" min="0" max="100" step="0.1" placeholder="Optional"></div><div><label>TP1 % override</label><input type="number" id="m_tp1_pct" min="0" max="100" step="0.1" placeholder="Optional"></div></div>
       <div class="row2"><div><label>TP2 % override</label><input type="number" id="m_tp2_pct" min="0" max="200" step="0.1" placeholder="Optional"></div><div><label>Profit-lock activation %</label><input type="number" id="m_profit_activation" min="0.1" max="50" step="0.1" value="0.8"></div></div>
       <label>Profit-lock callback %</label><input type="number" id="m_profit_callback" min="0.1" max="5" step="0.1" value="0.3">
       <label><input type="checkbox" id="m_profit_lock"> Enable profit-lock trailing</label>
-      <div class="bot-section-title" style="margin-top:14px">Optional Smart Trailing · ATR / Supertrend</div>
-      <div class="row2"><div><label>Smart trailing mode</label><select id="m_smart_trail_mode"><option value="off">OFF · standard trailing</option><option value="atr">ATR adaptive</option><option value="supertrend">Supertrend line</option><option value="combined">ATR + Supertrend</option></select></div><div><label>Activation profit (%)</label><input type="number" id="m_smart_trail_activation" min="0.1" max="20" step="0.1" value="0.8"></div></div>
+      <div class="bot-section-title" style="margin-top:14px">Optional Smart Trailing ┬╖ ATR / Supertrend</div>
+      <div class="row2"><div><label>Smart trailing mode</label><select id="m_smart_trail_mode"><option value="off">OFF ┬╖ standard trailing</option><option value="atr">ATR adaptive</option><option value="supertrend">Supertrend line</option><option value="combined">ATR + Supertrend</option></select></div><div><label>Activation profit (%)</label><input type="number" id="m_smart_trail_activation" min="0.1" max="20" step="0.1" value="0.8"></div></div>
       <div class="row2"><div><label>ATR multiplier</label><input type="number" id="m_smart_trail_atr" min="0.5" max="6" step="0.1" value="2"></div><div><label>Indicator timeframe</label><select id="m_smart_trail_tf"><option value="5m">5M</option><option value="15m" selected>15M</option><option value="1h">1H</option><option value="4h">4H</option></select></div></div>
       <p class="hint">Optional. Uses completed 15m candles. Stop only tightens. Exchange-linked positions require successful native SL updates.</p>
-      <div class="bot-section-title" style="margin-top:14px">Optional Scalping · Full Exit</div>
+      <div class="bot-section-title" style="margin-top:14px">Optional Scalping ┬╖ Full Exit</div>
       <label><input type="checkbox" id="m_scalp_full_exit"> Close 100% position at one TP (no partial TP1 / TP2)</label>
       <div class="row2"><div><label>TP % from average entry</label><input type="number" id="m_scalp_tp" min="0" max="20" step="0.05" value="0.5"></div><div><label>SL % from average entry</label><input type="number" id="m_scalp_sl" min="0" max="20" step="0.05" value="1"></div></div><small class="bot-help">0 = use the selected Main Signal TP/SL. Applies only to Scalp style.</small>
       <p class="hint">When enabled, TP and SL are recalculated from the new average entry after every DCA. TP closes the entire remaining position.</p>
       <p class="hint">DCA adds exposure. Maximum orders and order size are capped; use conservative values.</p>
     </details>
-    <div id="order_preview" class="order-preview">POSITION VALUE  0 USDT · MARGIN 0 USDT · QTY 0.000000</div><div id="liq_preview" class="liq-preview" aria-live="polite">LIQUIDATION ESTIMATE · Enter position value and Stop Loss.</div><div id="scale_preview" class="scale-preview" style="display:none"></div>
+    <div id="order_preview" class="order-preview">POSITION VALUE  0 USDT ┬╖ MARGIN 0 USDT ┬╖ QTY 0.000000</div><div id="liq_preview" class="liq-preview" aria-live="polite">LIQUIDATION ESTIMATE ┬╖ Enter position value and Stop Loss.</div><div id="scale_preview" class="scale-preview" style="display:none"></div>
     
     <div class="btns">
       <button class="btn dim" onclick="closeModal()">Cancel</button>
@@ -7427,20 +7433,20 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     </div>
   </div>
 </div>
-<div class="modal-bg" id="manageBg"><div class="manage-modal"><h3 id="manageTitle">Manage Position</h3><input type="hidden" id="manageTradeId"><div id="manageTrailFields" style="display:none"><label>Activation Price (blank = from entry)</label><input type="number" id="manageTrailActivation" step="any" placeholder="Optional"><label>Callback Rate (%) · 0.1–5</label><input type="number" id="manageTrailRate" min="0" max="5" step="0.1" value="1"><p class="hint">Analysis suggestion: <b id="manageTrailSuggestion">—</b>. Prefilled from trailing analysis / ATR; you can edit it manually. Paper trades: set 0 to disable. Exchange-linked native trailing must be disabled directly in the exchange app.</p></div><div id="manageLevelsFields" style="display:none"><label>Stop Loss Price</label><input type="number" id="manageSL" step="any" oninput="syncLevelPct('sl','price')"><label>SL PNL % (loss magnitude) <span id="manageSLUSDT" style="color:var(--rd);font-weight:800"></span></label><input type="number" id="manageSLPct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('sl','pct')"><label>Take Profit 1 Price</label><input type="number" id="manageTP1" step="any" oninput="syncLevelPct('tp','price')"><label>TP1 PNL % <span id="manageTP1USDT" style="color:var(--gn);font-weight:800"></span></label><input type="number" id="manageTP1Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp','pct')"><label>Take Profit 2 (optional)</label><input type="number" id="manageTP2" step="any" oninput="syncLevelPct('tp2','price')"><label>TP2 PNL % <span id="manageTP2USDT" style="color:var(--gn);font-weight:800"></span></label><input type="number" id="manageTP2Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp2','pct')"></div><div class="btns"><button class="btn dim" onclick="closeManage()">Cancel</button><button class="btn good" onclick="saveManage()">Confirm</button></div></div></div>
+<div class="modal-bg" id="manageBg"><div class="manage-modal"><h3 id="manageTitle">Manage Position</h3><input type="hidden" id="manageTradeId"><div id="manageTrailFields" style="display:none"><label>Activation Price (blank = from entry)</label><input type="number" id="manageTrailActivation" step="any" placeholder="Optional"><label>Callback Rate (%) ┬╖ 0.1ΓÇô5</label><input type="number" id="manageTrailRate" min="0" max="5" step="0.1" value="1"><p class="hint">Analysis suggestion: <b id="manageTrailSuggestion">ΓÇö</b>. Prefilled from trailing analysis / ATR; you can edit it manually. Paper trades: set 0 to disable. Exchange-linked native trailing must be disabled directly in the exchange app.</p></div><div id="manageLevelsFields" style="display:none"><label>Stop Loss Price</label><input type="number" id="manageSL" step="any" oninput="syncLevelPct('sl','price')"><label>SL PNL % (loss magnitude) <span id="manageSLUSDT" style="color:var(--rd);font-weight:800"></span></label><input type="number" id="manageSLPct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('sl','pct')"><label>Take Profit 1 Price</label><input type="number" id="manageTP1" step="any" oninput="syncLevelPct('tp','price')"><label>TP1 PNL % <span id="manageTP1USDT" style="color:var(--gn);font-weight:800"></span></label><input type="number" id="manageTP1Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp','pct')"><label>Take Profit 2 (optional)</label><input type="number" id="manageTP2" step="any" oninput="syncLevelPct('tp2','price')"><label>TP2 PNL % <span id="manageTP2USDT" style="color:var(--gn);font-weight:800"></span></label><input type="number" id="manageTP2Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp2','pct')"></div><div class="btns"><button class="btn dim" onclick="closeManage()">Cancel</button><button class="btn good" onclick="saveManage()">Confirm</button></div></div></div>
 
 <script>
 let soundOn=true, voiceOn=true, style='all', lastSig='', spokenAlerts=new Set(), pinManual=false, autoScan=true;
 function updateBotExecutionInfo(d){
  const el=document.getElementById('botExecutionInfo');if(!el)return;
  const names=(d.enabled_exchanges||[]).map(x=>String(x).toUpperCase()).join(', ');
- let msg=d.execution_mode==='EXCHANGE'?('Exchange routing ON · '+names+' · '+String(d.mode||'demo').toUpperCase()):'Paper simulation only · no exchange is currently enabled';
+ let msg=d.execution_mode==='EXCHANGE'?('Exchange routing ON ┬╖ '+names+' ┬╖ '+String(d.mode||'demo').toUpperCase()):'Paper simulation only ┬╖ no exchange is currently enabled';
  const rt=d.runtime||{};
- if(rt.status){msg+=' · Last bot cycle: '+rt.status+' ('+(rt.opened||0)+' opened / '+(rt.attempted||0)+' attempted)';}
- if(rt.last_error)msg+=' · '+String(rt.last_error).slice(0,220);
+ if(rt.status){msg+=' ┬╖ Last bot cycle: '+rt.status+' ('+(rt.opened||0)+' opened / '+(rt.attempted||0)+' attempted)';}
+ if(rt.last_error)msg+=' ┬╖ '+String(rt.last_error).slice(0,220);
  const rej=(rt.last_rejections||[]).slice(-2);
  const details=rej.map(x=>{const ex=Object.entries(x.exchange_results||{}).map(([k,v])=>k.toUpperCase()+': '+(v.reason||v.status||'unknown')).join('; ');return x.symbol+' '+x.side+': '+(ex||x.reason||'rejected');}).join(' | ');
- if(details)msg+=' · Details: '+details;
+ if(details)msg+=' ┬╖ Details: '+details;
  el.textContent=msg;
 }
 async function refreshAutoTradeExecutionInfo(){try{const r=await fetch('/api/auto-trade',{cache:'no-store'});if(r.ok)updateBotExecutionInfo(await r.json());}catch(e){}}
@@ -7452,7 +7458,7 @@ async function saveBotSettings(){
  window._savingBotSettings=true;
  const saveBtn=document.querySelector('#botPanel .bot-footer .btn');
  const oldLabel=saveBtn?.textContent||'Save bot settings';
- if(saveBtn){saveBtn.disabled=true;saveBtn.textContent='Saving…';}
+ if(saveBtn){saveBtn.disabled=true;saveBtn.textContent='SavingΓÇª';}
  const p={advanced_enabled:botAdvanced.value==='true',advanced_sl_pct:+botAdvSL.value,advanced_tp1_pct:+botAdvTP1.value,advanced_tp2_pct:+botAdvTP2.value,entry_mode:document.getElementById('botEntryMode').value,entry_offset_pct:+botAdvOffset.value,advanced_limit_offset_pct:+botAdvOffset.value,advanced_profit_lock:botAdvProfitLock.checked,advanced_profit_activation_pct:+botAdvActivation.value,advanced_profit_callback_pct:+botAdvCallback.value,smart_trailing_mode:botSmartTrailMode.value,smart_trailing_activation_pct:+botSmartTrailActivation.value,smart_trailing_atr_multiplier:+botSmartTrailATR.value,smart_trailing_timeframe:botSmartTrailTF.value,enabled:botEnabled.value==='true',min_score:+botScore.value,min_quality:botQuality.value,trade_style:botStyle.value,direction:botDirection.value,mover_universe:document.getElementById('botMoverUniverse').value,amount_usd:+botAmount.value,max_open:+botMaxOpen.value,trailing_pct:+botTrail.value,schedule_enabled:document.getElementById('botScheduleEnabled').value==='true',schedule_start:document.getElementById('botScheduleStart').value,schedule_end:document.getElementById('botScheduleEnd').value,min_rr:+botMinRR.value,cooldown_minutes:+botCooldown.value,max_symbol_trades_day:+botMaxSymbolDay.value,max_daily_loss_pct:+botDailyLoss.value,symbols:botSymbols.value,dca_enabled:botDcaEnabled.value==='true',dca_gap_pct:+botDcaGap.value,dca_max_orders:+botDcaMax.value,dca_multiplier:+botDcaMultiplier.value,dca_mode:botDcaMode.value,dca_zone_timeframe:botDcaZoneTF.value,dca_atr_multiplier:+botDcaATR.value,dca_confirmation_score:+botDcaConfirm.value,dca_fixed_fallback:botDcaFallback.checked,dca_cooldown_seconds:+botDcaCooldown.value,dca_reference_mode:botDcaReference.value,dca_smart_catchup:botDcaSmart.value==="true",scalp_full_exit:botScalpFullExit.checked,scalp_tp_pct:botScalpTP.value===''?0.5:Number(botScalpTP.value),scalp_sl_pct:botScalpSL.value===''?1:Number(botScalpSL.value),dca_range_min_pct:+botDcaMinPct.value||0,dca_range_max_pct:+botDcaMaxPct.value||0,exit_on_opposite:botOpposite.checked,hedge_opposite_enabled:botHedgeOpposite.checked};
  try{
   const r=await fetch('/api/auto-trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});
@@ -7460,8 +7466,8 @@ async function saveBotSettings(){
   if(!r.ok||!d.ok){toast(d.error||'Bot settings failed');return;}
   botState.textContent=d.config.enabled?'ON':'OFF';botState.style.color=d.config.enabled?'#53d5aa':'';
   updateBotExecutionInfo(d);
-  const route=d.execution_mode==='EXCHANGE'?((d.enabled_exchanges||[]).join(', ').toUpperCase()+' '+String(d.mode||'demo').toUpperCase()):'paper only · no exchange enabled';
-  toast(d.config.enabled?'Auto Trade saved · '+route:'Auto Trade settings saved');
+  const route=d.execution_mode==='EXCHANGE'?((d.enabled_exchanges||[]).join(', ').toUpperCase()+' '+String(d.mode||'demo').toUpperCase()):'paper only ┬╖ no exchange enabled';
+  toast(d.config.enabled?'Auto Trade saved ┬╖ '+route:'Auto Trade settings saved');
  }catch(e){toast('Could not save Auto Trade settings: '+(e.message||'network error'),5000);}
  finally{window._savingBotSettings=false;if(saveBtn){saveBtn.disabled=false;saveBtn.textContent=oldLabel;}}
 }
@@ -7513,37 +7519,37 @@ async function loadExchanges(force=false){
     refreshAutoTradeExecutionInfo();
     if(warning)warning.textContent=(d.mode==='live'?'LIVE MODE: real account data is shown. This screen does not place orders. Switching modes disables all exchange toggles.':'DEMO MODE: separate Demo/Testnet API credentials are required. Switching modes disables all exchange toggles.');
     grid.innerHTML=Object.entries(d.exchanges||{}).map(([id,x])=>{
-      const bal=x.balance?'<div class="exchange-balance"><div><em>Total USDT</em><b>'+fmt(x.balance.total)+'</b></div><div><em>Available</em><b>'+fmt(x.balance.free)+'</b></div><div><em>Used</em><b>'+fmt(x.balance.used)+'</b></div><small class="hint" style="grid-column:1/-1">Exchange-reported balance · Trading fees already reflected by the exchange</small></div>':'';
+      const bal=x.balance?'<div class="exchange-balance"><div><em>Total USDT</em><b>'+fmt(x.balance.total)+'</b></div><div><em>Available</em><b>'+fmt(x.balance.free)+'</b></div><div><em>Used</em><b>'+fmt(x.balance.used)+'</b></div><small class="hint" style="grid-column:1/-1">Exchange-reported balance ┬╖ Trading fees already reflected by the exchange</small></div>':'';
       const positions=(x.positions||[]).map(p=>{
         const side=String(p.side||'').toUpperCase(),long=side==='LONG';
         const rawPnl=Number(p.unrealized_pnl),pnl=Number.isFinite(rawPnl)?rawPnl:0;
         const pnlColor=pnl>0?'#16c784':pnl<0?'#f6465d':'var(--muted)';
-        const value=p.position_value_usdt!=null?'$'+fmt(p.position_value_usdt)+' USDT':'—';
+        const value=p.position_value_usdt!=null?'$'+fmt(p.position_value_usdt)+' USDT':'ΓÇö';
         const pnlLabel=(pnl>0?'+':'')+fmt(pnl)+' USDT';
-        return '<div class="exchange-position"><div class="exchange-position-top"><div class="exchange-position-identity"><b>'+exchangeEscape(p.symbol)+'</b><small>Perpetual</small></div><span class="exchange-side-pill '+(long?'long':'short')+'">'+(long?'LONG':'SHORT')+'</span></div><div class="exchange-position-value"><em>Position Value</em><b>'+value+'</b></div><div class="exchange-position-metrics"><span><em>Entry</em><b>'+(p.entry_price!=null?fmt(p.entry_price):'—')+'</b></span><span><em>Mark Price</em><b>'+(p.mark_price!=null?fmt(p.mark_price):'—')+'</b></span><span><em>Qty</em><b>'+fmt(p.contracts)+'</b></span><span><em>Leverage</em><b>'+(p.leverage!=null?fmt(p.leverage)+'x':'—')+'</b></span><span><em>Margin</em><b>'+(p.initial_margin!=null?fmt(p.initial_margin)+' USDT':'—')+'</b></span><span><em>Margin Mode</em><b>'+(p.margin_mode||'—')+'</b></span><span><em>Liq. Price</em><b>'+(p.liquidation_price!=null?fmt(p.liquidation_price):'—')+'</b></span><span><em>Exchange SL</em><b>'+(p.stop_loss!=null?fmt(p.stop_loss):'—')+'</b></span><span><em>Exchange TP</em><b>'+(p.take_profit!=null?fmt(p.take_profit):'—')+'</b></span></div><div class="exchange-position-pnl"><span><em>Unrealized PnL</em><b style="color:'+pnlColor+'">'+pnlLabel+'</b></span><small style="color:'+pnlColor+'">'+(pnl>0?'PROFIT':pnl<0?'LOSS':'BREAKEVEN')+'</small></div></div>';
+        return '<div class="exchange-position"><div class="exchange-position-top"><div class="exchange-position-identity"><b>'+exchangeEscape(p.symbol)+'</b><small>Perpetual</small></div><span class="exchange-side-pill '+(long?'long':'short')+'">'+(long?'LONG':'SHORT')+'</span></div><div class="exchange-position-value"><em>Position Value</em><b>'+value+'</b></div><div class="exchange-position-metrics"><span><em>Entry</em><b>'+(p.entry_price!=null?fmt(p.entry_price):'ΓÇö')+'</b></span><span><em>Mark Price</em><b>'+(p.mark_price!=null?fmt(p.mark_price):'ΓÇö')+'</b></span><span><em>Qty</em><b>'+fmt(p.contracts)+'</b></span><span><em>Leverage</em><b>'+(p.leverage!=null?fmt(p.leverage)+'x':'ΓÇö')+'</b></span><span><em>Margin</em><b>'+(p.initial_margin!=null?fmt(p.initial_margin)+' USDT':'ΓÇö')+'</b></span><span><em>Margin Mode</em><b>'+(p.margin_mode||'ΓÇö')+'</b></span><span><em>Liq. Price</em><b>'+(p.liquidation_price!=null?fmt(p.liquidation_price):'ΓÇö')+'</b></span><span><em>Exchange SL</em><b>'+(p.stop_loss!=null?fmt(p.stop_loss):'ΓÇö')+'</b></span><span><em>Exchange TP</em><b>'+(p.take_profit!=null?fmt(p.take_profit):'ΓÇö')+'</b></span></div><div class="exchange-position-pnl"><span><em>Unrealized PnL</em><b style="color:'+pnlColor+'">'+pnlLabel+'</b></span><small style="color:'+pnlColor+'">'+(pnl>0?'PROFIT':pnl<0?'LOSS':'BREAKEVEN')+'</small></div></div>';
       }).join('')||(x.positions_error?'<div class="hint">Unavailable: '+exchangeEscape(x.positions_error)+'</div>':'<div class="hint">No open positions reported</div>');
-      const orderTime=o=>o.datetime||(o.timestamp?new Date(Number(o.timestamp)).toLocaleString():'—');
+      const orderTime=o=>o.datetime||(o.timestamp?new Date(Number(o.timestamp)).toLocaleString():'ΓÇö');
       const orderPrice=o=>o.average!=null?Number(o.average):(o.price!=null?Number(o.price):(o.trigger_price!=null?Number(o.trigger_price):0));
       const orders=(x.open_orders||[]).map(o=>{
         const amount=Number(o.amount)||0,filled=Number(o.filled)||0,remaining=Number(o.remaining!=null?o.remaining:Math.max(0,amount-filled));
         const price=orderPrice(o),value=Number(o.cost)||amount*price,remainingValue=remaining*price;
-        return '<article class="exchange-order-card"><div class="exchange-order-head"><div class="exchange-order-identity"><b>'+exchangeEscape(o.symbol)+'</b><span class="exchange-order-type">'+exchangeEscape(o.side)+' · '+exchangeEscape(o.type)+'</span></div><span class="exchange-order-status open">'+exchangeEscape(o.status||'OPEN')+'</span></div><div class="exchange-order-grid"><span><em>Limit / Trigger Price</em><b>'+(price>0?fmt(price):'Market')+'</b></span><span><em>Order Value</em><b>'+fmt(value)+' USDT</b></span><span><em>Quantity</em><b>'+fmt(amount)+'</b></span><span><em>Filled</em><b>'+fmt(filled)+' ('+(amount>0?(filled/amount*100).toFixed(1):'0.0')+'%)</b></span><span><em>Remaining</em><b>'+fmt(remaining)+(remainingValue>0?' · '+fmt(remainingValue)+' USDT':'')+'</b></span><span><em>Reduce Only</em><b>'+(o.reduce_only?'Yes':'No')+'</b></span></div><div class="exchange-order-foot"><span>'+(o.order_id?'Order ID: '+exchangeEscape(o.order_id):'')+'</span><span>'+orderTime(o)+'</span></div></article>';
+        return '<article class="exchange-order-card"><div class="exchange-order-head"><div class="exchange-order-identity"><b>'+exchangeEscape(o.symbol)+'</b><span class="exchange-order-type">'+exchangeEscape(o.side)+' ┬╖ '+exchangeEscape(o.type)+'</span></div><span class="exchange-order-status open">'+exchangeEscape(o.status||'OPEN')+'</span></div><div class="exchange-order-grid"><span><em>Limit / Trigger Price</em><b>'+(price>0?fmt(price):'Market')+'</b></span><span><em>Order Value</em><b>'+fmt(value)+' USDT</b></span><span><em>Quantity</em><b>'+fmt(amount)+'</b></span><span><em>Filled</em><b>'+fmt(filled)+' ('+(amount>0?(filled/amount*100).toFixed(1):'0.0')+'%)</b></span><span><em>Remaining</em><b>'+fmt(remaining)+(remainingValue>0?' ┬╖ '+fmt(remainingValue)+' USDT':'')+'</b></span><span><em>Reduce Only</em><b>'+(o.reduce_only?'Yes':'No')+'</b></span></div><div class="exchange-order-foot"><span>'+(o.order_id?'Order ID: '+exchangeEscape(o.order_id):'')+'</span><span>'+orderTime(o)+'</span></div></article>';
       }).join('')||(x.orders_error?'<div class="hint">Unavailable: '+exchangeEscape(x.orders_error)+'</div>':'<div class="hint">No open orders reported</div>');
       const history=(x.recent_orders||[]).slice(0,10).map(o=>{
         const filled=Number(o.filled)||0,amount=Number(o.amount)||0,avg=Number(o.average)||0,price=Number(o.price)||0,value=Number(o.cost)||filled*(avg||price);
         const pnl=o.realized_pnl==null?null:Number(o.realized_pnl);
-        return '<article class="exchange-order-card"><div class="exchange-order-head"><div class="exchange-order-identity"><b>'+exchangeEscape(o.symbol)+'</b><span class="exchange-order-type">'+exchangeEscape(o.side)+' · '+exchangeEscape(o.type)+'</span></div><span class="exchange-order-status">'+exchangeEscape(o.status||'—')+'</span></div><div class="exchange-order-grid"><span><em>Order Price</em><b>'+(price?fmt(price):'Market')+'</b></span><span><em>Average Fill</em><b>'+(avg?fmt(avg):'—')+'</b></span><span><em>Filled Value</em><b>'+fmt(value)+' USDT</b></span><span><em>Filled Quantity</em><b>'+fmt(filled)+' / '+fmt(amount)+'</b></span><span><em>Fee</em><b>'+(o.fee_cost!=null?fmt(o.fee_cost)+' USDT':'—')+'</b></span><span><em>Realized PnL</em><b class="'+(pnl==null?'':pnl>=0?'positive':'negative')+'">'+(pnl==null?'—':(pnl>=0?'+':'')+fmt(pnl)+' USDT')+'</b></span></div><div class="exchange-order-foot"><span>'+(o.order_id?'Order ID: '+exchangeEscape(o.order_id):'')+(o.reduce_only?' · Reduce Only':'')+'</span><span>'+orderTime(o)+'</span></div></article>';
+        return '<article class="exchange-order-card"><div class="exchange-order-head"><div class="exchange-order-identity"><b>'+exchangeEscape(o.symbol)+'</b><span class="exchange-order-type">'+exchangeEscape(o.side)+' ┬╖ '+exchangeEscape(o.type)+'</span></div><span class="exchange-order-status">'+exchangeEscape(o.status||'ΓÇö')+'</span></div><div class="exchange-order-grid"><span><em>Order Price</em><b>'+(price?fmt(price):'Market')+'</b></span><span><em>Average Fill</em><b>'+(avg?fmt(avg):'ΓÇö')+'</b></span><span><em>Filled Value</em><b>'+fmt(value)+' USDT</b></span><span><em>Filled Quantity</em><b>'+fmt(filled)+' / '+fmt(amount)+'</b></span><span><em>Fee</em><b>'+(o.fee_cost!=null?fmt(o.fee_cost)+' USDT':'ΓÇö')+'</b></span><span><em>Realized PnL</em><b class="'+(pnl==null?'':pnl>=0?'positive':'negative')+'">'+(pnl==null?'ΓÇö':(pnl>=0?'+':'')+fmt(pnl)+' USDT')+'</b></span></div><div class="exchange-order-foot"><span>'+(o.order_id?'Order ID: '+exchangeEscape(o.order_id):'')+(o.reduce_only?' ┬╖ Reduce Only':'')+'</span><span>'+orderTime(o)+'</span></div></article>';
       }).join('')||(x.recent_orders_error?'<div class="hint">History unavailable: '+exchangeEscape(x.recent_orders_error)+'</div>':'<div class="hint">No recent orders returned</div>');
       const closeHistory=(x.recent_closes||[]).slice(0,10).map(o=>{
         const filled=Number(o.filled)||0,avg=Number(o.average)||0,value=Number(o.cost)||filled*avg,pnl=o.realized_pnl==null?null:Number(o.realized_pnl);
-        return '<article class="exchange-order-card"><div class="exchange-order-head"><div class="exchange-order-identity"><b>'+exchangeEscape(o.symbol)+'</b><span class="exchange-order-type">'+exchangeEscape(o.side)+' · CLOSE</span></div><span class="exchange-order-status closed">'+exchangeEscape(o.status||'CLOSED')+'</span></div><div class="exchange-order-grid"><span><em>Close Average</em><b>'+(avg?fmt(avg):'—')+'</b></span><span><em>Closed Value</em><b>'+fmt(value)+' USDT</b></span><span><em>Closed Quantity</em><b>'+fmt(filled)+'</b></span><span><em>Fee</em><b>'+(o.fee_cost!=null?fmt(o.fee_cost)+' USDT':'—')+'</b></span><span><em>Realized PnL</em><b class="'+(pnl==null?'':pnl>=0?'positive':'negative')+'">'+(pnl==null?'—':(pnl>=0?'+':'')+fmt(pnl)+' USDT')+'</b></span><span><em>Order Status</em><b>'+exchangeEscape(o.status||'CLOSED')+'</b></span></div><div class="exchange-order-foot"><span>'+(o.order_id?'Order ID: '+exchangeEscape(o.order_id):'')+'</span><span>'+orderTime(o)+'</span></div></article>';
+        return '<article class="exchange-order-card"><div class="exchange-order-head"><div class="exchange-order-identity"><b>'+exchangeEscape(o.symbol)+'</b><span class="exchange-order-type">'+exchangeEscape(o.side)+' ┬╖ CLOSE</span></div><span class="exchange-order-status closed">'+exchangeEscape(o.status||'CLOSED')+'</span></div><div class="exchange-order-grid"><span><em>Close Average</em><b>'+(avg?fmt(avg):'ΓÇö')+'</b></span><span><em>Closed Value</em><b>'+fmt(value)+' USDT</b></span><span><em>Closed Quantity</em><b>'+fmt(filled)+'</b></span><span><em>Fee</em><b>'+(o.fee_cost!=null?fmt(o.fee_cost)+' USDT':'ΓÇö')+'</b></span><span><em>Realized PnL</em><b class="'+(pnl==null?'':pnl>=0?'positive':'negative')+'">'+(pnl==null?'ΓÇö':(pnl>=0?'+':'')+fmt(pnl)+' USDT')+'</b></span><span><em>Order Status</em><b>'+exchangeEscape(o.status||'CLOSED')+'</b></span></div><div class="exchange-order-foot"><span>'+(o.order_id?'Order ID: '+exchangeEscape(o.order_id):'')+'</span><span>'+orderTime(o)+'</span></div></article>';
       }).join('')||(x.recent_closes_error?'<div class="hint">Close history unavailable: '+exchangeEscape(x.recent_closes_error)+'</div>':'<div class="hint">No closed reduce orders returned</div>');
-      const blockedRows=(x.agreement_blocked_symbols||[]).map(item=>'<div class="exchange-blocked-row"><span><b>'+exchangeEscape(item.symbol)+'</b><small>Trading Terms required · new entries paused</small></span><button class="btn dim" onclick="clearAgreementBlock(\''+id+'\',\''+exchangeEscape(item.symbol)+'\')">Clear block</button></div>').join('');
-      const blockedPanel=blockedRows?'<details class="exchange-data exchange-fold exchange-block-fold" data-fold-key="'+id+':agreement"><summary><span>Symbol agreement blocks</span><b>('+x.agreement_blocked_symbols.length+')</b><i>⌄</i></summary><div class="exchange-fold-body">'+blockedRows+'</div></details>':'';
+      const blockedRows=(x.agreement_blocked_symbols||[]).map(item=>'<div class="exchange-blocked-row"><span><b>'+exchangeEscape(item.symbol)+'</b><small>Trading Terms required ┬╖ new entries paused</small></span><button class="btn dim" onclick="clearAgreementBlock(\''+id+'\',\''+exchangeEscape(item.symbol)+'\')">Clear block</button></div>').join('');
+      const blockedPanel=blockedRows?'<details class="exchange-data exchange-fold exchange-block-fold" data-fold-key="'+id+':agreement"><summary><span>Symbol agreement blocks</span><b>('+x.agreement_blocked_symbols.length+')</b><i>Γîä</i></summary><div class="exchange-fold-body">'+blockedRows+'</div></details>':'';
       const active=x.enabled?'<span style="color:#4ade80;font-weight:800">ON</span>':'<span style="color:var(--muted)">OFF</span>';
-      const fold=(section,title,count,content)=>'<details class="exchange-data exchange-fold" data-fold-key="'+id+':'+section+'"'+exchangeFoldOpen(id,section)+'><summary><span>'+title+'</span><b>('+count+')</b><i>⌄</i></summary><div class="exchange-fold-body">'+content+'</div></details>';
+      const fold=(section,title,count,content)=>'<details class="exchange-data exchange-fold" data-fold-key="'+id+':'+section+'"'+exchangeFoldOpen(id,section)+'><summary><span>'+title+'</span><b>('+count+')</b><i>Γîä</i></summary><div class="exchange-fold-body">'+content+'</div></details>';
       const recent=history||'<div class="hint">No recent orders returned</div>';
-      return '<div class="exchange-card"><div class="exchange-card-head"><h3>'+exchangeEscape(x.label||id)+'</h3><span class="exchange-status '+exchangeStatusClass(x.status)+'">'+exchangeStatusLabel(x.status)+'</span></div><div class="exchange-message">'+exchangeEscape(x.message||'')+'</div>'+blockedPanel+bal+fold('positions','Open Positions',(x.positions||[]).length,positions)+fold('orders','Open Orders',(x.open_orders||[]).length,orders)+fold('recent','Recent Orders',(x.recent_orders||[]).length,recent)+fold('closes','Recently Closed',(x.recent_closes||[]).length,closeHistory)+'<div class="exchange-toggle"><span>API connection</span>'+active+'</div><div class="exchange-actions"><button class="btn dim" onclick="testExchange(\''+id+'\')">Test API</button><button class="btn '+(x.enabled?'bad':'good')+'" onclick="toggleExchange(\''+id+'\','+(!x.enabled)+')">'+(x.enabled?'Turn OFF':'Turn ON')+'</button></div><div class="hint" style="margin-top:8px">Products: '+exchangeEscape((x.products||[]).join(' · '))+'</div></div>';
+      return '<div class="exchange-card"><div class="exchange-card-head"><h3>'+exchangeEscape(x.label||id)+'</h3><span class="exchange-status '+exchangeStatusClass(x.status)+'">'+exchangeStatusLabel(x.status)+'</span></div><div class="exchange-message">'+exchangeEscape(x.message||'')+'</div>'+blockedPanel+bal+fold('positions','Open Positions',(x.positions||[]).length,positions)+fold('orders','Open Orders',(x.open_orders||[]).length,orders)+fold('recent','Recent Orders',(x.recent_orders||[]).length,recent)+fold('closes','Recently Closed',(x.recent_closes||[]).length,closeHistory)+'<div class="exchange-toggle"><span>API connection</span>'+active+'</div><div class="exchange-actions"><button class="btn dim" onclick="testExchange(\''+id+'\')">Test API</button><button class="btn '+(x.enabled?'bad':'good')+'" onclick="toggleExchange(\''+id+'\','+(!x.enabled)+')">'+(x.enabled?'Turn OFF':'Turn ON')+'</button></div><div class="hint" style="margin-top:8px">Products: '+exchangeEscape((x.products||[]).join(' ┬╖ '))+'</div></div>';
     }).join('')||'<div class="empty">No exchanges available</div>';
     grid.querySelectorAll('details[data-fold-key]').forEach(details=>details.addEventListener('toggle',()=>{try{localStorage.setItem('daily-signal-exchange-fold:'+details.dataset.foldKey,details.open?'1':'0');}catch(e){}}));
     const stamp=document.getElementById('exchangeUpdated');if(stamp)stamp.textContent='Updated '+new Date().toLocaleTimeString();window._exchangeLoadedAt=Date.now();window._exchangeLoading=false;
@@ -7562,22 +7568,22 @@ async function clearAgreementBlock(id,symbol){
   try{const r=await fetch('/api/exchanges/'+id+'/agreement-blocks/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol})}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Could not clear block');toast(d.cleared?'Agreement block cleared for '+symbol:'No matching block found');loadExchanges(true);}catch(e){toast(e.message);}
 }
 async function testExchange(id){
-  try{const r=await fetch('/api/exchanges/'+id+'/test',{method:'POST'}),d=await r.json();toast(id.toUpperCase()+': '+(d.status||d.error||'Test complete')+(d.message?' — '+d.message:''));loadExchanges(true);}catch(e){toast('API test failed: '+e.message);}
+  try{const r=await fetch('/api/exchanges/'+id+'/test',{method:'POST'}),d=await r.json();toast(id.toUpperCase()+': '+(d.status||d.error||'Test complete')+(d.message?' ΓÇö '+d.message:''));loadExchanges(true);}catch(e){toast('API test failed: '+e.message);}
 }
 function fmt(n){return Number(n).toLocaleString(undefined,{maximumFractionDigits:2});}
-function fmtPrice(n,precision){const v=Number(n);if(!Number.isFinite(v))return '—';const hasPrecision=precision!=null&&Number.isInteger(Number(precision));const p=hasPrecision?Math.max(0,Math.min(Number(precision),12)):8;const raw=v.toFixed(p);return hasPrecision?raw:(p===0?raw:raw.replace(/0+$/,'').replace(/\.$/,''));}
+function fmtPrice(n,precision){const v=Number(n);if(!Number.isFinite(v))return 'ΓÇö';const hasPrecision=precision!=null&&Number.isInteger(Number(precision));const p=hasPrecision?Math.max(0,Math.min(Number(precision),12)):8;const raw=v.toFixed(p);return hasPrecision?raw:(p===0?raw:raw.replace(/0+$/,'').replace(/\.$/,''));}
 function fmtSymbolPrice(symbol,n,precision){return fmtPrice(n,precision);}
-function fmtQty(n,step){const v=Number(n);if(!Number.isFinite(v))return "—";const size=Number(step);if(size>0){const raw=String(size).toLowerCase(),p=raw.includes("e-")?Number(raw.split("e-")[1]):(raw.split(".")[1]||"").length;return v.toFixed(Math.max(0,Math.min(12,p)));}return v.toLocaleString("en-US",{useGrouping:false,maximumFractionDigits:8});}
+function fmtQty(n,step){const v=Number(n);if(!Number.isFinite(v))return "ΓÇö";const size=Number(step);if(size>0){const raw=String(size).toLowerCase(),p=raw.includes("e-")?Number(raw.split("e-")[1]):(raw.split(".")[1]||"").length;return v.toFixed(Math.max(0,Math.min(12,p)));}return v.toLocaleString("en-US",{useGrouping:false,maximumFractionDigits:8});}
 function fundingInlineHTML(f){
  if(!f||!f.sign)return '';
  const sign=f.sign,signColor=sign==='+'?'var(--gn)':sign==='-'?'var(--rd)':'var(--mut)';
  const seconds=Number(f.countdown_seconds),countdown=Number.isFinite(seconds)?String(Math.floor(seconds/3600)).padStart(2,'0')+':'+String(Math.floor((seconds%3600)/60)).padStart(2,'0'):'--:--';
- const previous=(f.previous_signs||[]).slice(0,3).map(v=>'<b style="color:'+(v==='+'?'var(--gn)':v==='-'?'var(--rd)':'var(--mut)')+'">'+(v==='-'?'−':v||'—')+'</b>').join(' ');
- return ' · F <b style="color:'+signColor+'">'+(sign==='-'?'−':sign)+'</b> '+countdown+' · Prev: '+(previous||'—');
+ const previous=(f.previous_signs||[]).slice(0,3).map(v=>'<b style="color:'+(v==='+'?'var(--gn)':v==='-'?'var(--rd)':'var(--mut)')+'">'+(v==='-'?'ΓêÆ':v||'ΓÇö')+'</b>').join(' ');
+ return ' ┬╖ F <b style="color:'+signColor+'">'+(sign==='-'?'ΓêÆ':sign)+'</b> '+countdown+' ┬╖ Prev: '+(previous||'ΓÇö');
 }
 function trendBadge(value){
- const v=String(value||'N/A').toUpperCase(),map={UP:['↑ UP','var(--gn)'],DOWN:['↓ DOWN','var(--rd)'],SIDE:['→ SIDE','var(--gd)']};
- const item=map[v]||['— N/A','var(--mut)'];
+ const v=String(value||'N/A').toUpperCase(),map={UP:['Γåæ UP','var(--gn)'],DOWN:['Γåô DOWN','var(--rd)'],SIDE:['ΓåÆ SIDE','var(--gd)']};
+ const item=map[v]||['ΓÇö N/A','var(--mut)'];
  return '<b style="color:'+item[1]+'">'+item[0]+'</b>';
 }
 function tradeFeeSummary(t){
@@ -7593,7 +7599,7 @@ function tradeFeeSummary(t){
 function tradeIndicatorHTML(t){
  const snap=t.closed_indicator_snapshot||t, trends=snap.timeframe_trends||t.timeframe_trends||{};
  const adx=Number(snap.signal_adx??t.signal_adx),diPlus=Number(snap.signal_di_plus??t.signal_di_plus),diMinus=Number(snap.signal_di_minus??t.signal_di_minus),rsi=Number(snap.signal_rsi??t.signal_rsi),atr=Number(snap.signal_atr??t.signal_atr),vwap=Number(snap.signal_vwap??t.signal_vwap);
- const direction=v=>({UP:"↑",DOWN:"↓",FLAT:"→"})[String(v||"FLAT").toUpperCase()]||"→";
+ const direction=v=>({UP:"Γåæ",DOWN:"Γåô",FLAT:"ΓåÆ"})[String(v||"FLAT").toUpperCase()]||"ΓåÆ";
  const directionColor=v=>String(v||"FLAT").toUpperCase()==="UP"?"var(--gn)":String(v||"FLAT").toUpperCase()==="DOWN"?"var(--rd)":"var(--gd)";
  const adxDir=snap.signal_adx_direction||t.signal_adx_direction||"FLAT",rsiDir=snap.signal_rsi_direction||t.signal_rsi_direction||"FLAT";
  const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':adx>=20?'var(--gd)':'var(--rd)'):'var(--mut)';
@@ -7605,8 +7611,8 @@ function tradeIndicatorHTML(t){
   const vwapPct=Number.isFinite(vwap)&&vwap>0&&marketPrice>0?(marketPrice-vwap)/vwap*100:null;
   const vwapNeutral=vwapPct!==null&&Math.abs(vwapPct)<=0.05;
   const vwapColor=vwapPct===null?'var(--mut)':vwapNeutral?'var(--gd)':vwapPct>0?'var(--gn)':'var(--rd)';
-  const vwapHTML=Number.isFinite(vwap)&&vwap>0?' · <span>VWAP <b style="color:'+vwapColor+'">'+fmtSymbolPrice(t.symbol,vwap,t.price_precision)+'</b> <b style="color:'+vwapColor+'">'+(vwapNeutral?'→':vwapPct>0?'↑':'↓')+' '+(vwapPct>0?'+':'')+vwapPct.toFixed(2)+'%</b></span>':'';
-  const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> · +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'—')+'</b> · -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'—')+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> · ATR(14) <b style="color:#fff">'+(Number.isFinite(atr)?fmtSymbolPrice(t.symbol,atr,t.price_precision):'—')+'</b> <b style="color:#fff">'+(Number.isFinite(atr)&&marketPrice>0?(atr/marketPrice*100).toFixed(2)+'%':'—')+'</b>'+fundingInlineHTML(funding)+vwapHTML+'</div>';
+  const vwapHTML=Number.isFinite(vwap)&&vwap>0?' ┬╖ <span>VWAP <b style="color:'+vwapColor+'">'+fmtSymbolPrice(t.symbol,vwap,t.price_precision)+'</b> <b style="color:'+vwapColor+'">'+(vwapNeutral?'ΓåÆ':vwapPct>0?'Γåæ':'Γåô')+' '+(vwapPct>0?'+':'')+vwapPct.toFixed(2)+'%</b></span>':'';
+  const summary='<div class="sub"><b>Entry '+String(entryTf).toUpperCase()+'</b> ┬╖ ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'ΓÇö')+'</b> <b title="ADX slope" style="color:'+directionColor(adxDir)+'">'+direction(adxDir)+'</b> ┬╖ +DI <b style="color:var(--gn)">'+(Number.isFinite(diPlus)?diPlus.toFixed(1):'ΓÇö')+'</b> ┬╖ -DI <b style="color:var(--rd)">'+(Number.isFinite(diMinus)?diMinus.toFixed(1):'ΓÇö')+'</b> ┬╖ RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'ΓÇö')+'</b> <b title="RSI slope" style="color:'+directionColor(rsiDir)+'">'+direction(rsiDir)+'</b> ┬╖ ATR(14) <b style="color:#fff">'+(Number.isFinite(atr)?fmtSymbolPrice(t.symbol,atr,t.price_precision):'ΓÇö')+'</b> <b style="color:#fff">'+(Number.isFinite(atr)&&marketPrice>0?(atr/marketPrice*100).toFixed(2)+'%':'ΓÇö')+'</b>'+fundingInlineHTML(funding)+vwapHTML+'</div>';
  return summary+timeframeHTML({timeframe_trends:trends,bias_1d:snap.bias_1d||t.bias_1d,bias_4h:snap.bias_4h||t.bias_4h,entry_timeframe:entryTf});
 }
 
@@ -7617,7 +7623,7 @@ function dcaReferenceHTML(t){
   const average=Number(t.entry||0);
   const previous=Number(t.dca_count||0)>0?Number(t.previous_dca_fill||(history[history.length-1]&&history[history.length-1].price)||0):0;
   const mode=String(t.dca_mode||'traditional').toLowerCase()==='hybrid'?'Smart Hybrid':'Traditional';
-  return '<div class="vals dca-reference-values"><div><em>First Entry</em><strong>'+fmtSymbolPrice(t.symbol,first,t.price_precision)+'</strong></div><div><em>Avg Entry</em><strong>'+fmtSymbolPrice(t.symbol,average,t.price_precision)+'</strong></div><div><em>Prev. DCA</em><strong>'+(previous>0?fmtSymbolPrice(t.symbol,previous,t.price_precision):'—')+'</strong></div><div><em>DCA Type</em><strong>'+mode+'</strong></div></div>';
+  return '<div class="vals dca-reference-values"><div><em>First Entry</em><strong>'+fmtSymbolPrice(t.symbol,first,t.price_precision)+'</strong></div><div><em>Avg Entry</em><strong>'+fmtSymbolPrice(t.symbol,average,t.price_precision)+'</strong></div><div><em>Prev. DCA</em><strong>'+(previous>0?fmtSymbolPrice(t.symbol,previous,t.price_precision):'ΓÇö')+'</strong></div><div><em>DCA Type</em><strong>'+mode+'</strong></div></div>';
 }
 function tradePriceChangeTags(t,closed){
  const side=String(t.side||'LONG').toUpperCase(),mark=Number(closed?(t.close_price||t.current_price):(t.current_price));
@@ -7644,33 +7650,33 @@ function exchangeExecutionHTML(t){
   return children.some(order=>!!(order&&order.order_id));
  });
  if(!entries.length)return t.exchange_placing?'<section class="exchange-execution-card"><div class="exchange-execution-head"><b>Exchange order submission</b><span class="exchange-execution-live">PLACING</span></div><div class="exchange-execution-note">Order is being submitted in the background. This card will update after the exchange responds.</div></section>':(t.exchange_execution_error?'<section class="exchange-execution-card"><b>Exchange entry rejected</b><div class="exchange-execution-note">'+String(t.exchange_execution_error).slice(0,240)+'</div></section>':'');
- const price=v=>v==null||!Number.isFinite(Number(v))||Number(v)===0?'—':fmtSymbolPrice(t.symbol,v,t.price_precision);
+ const price=v=>v==null||!Number.isFinite(Number(v))||Number(v)===0?'ΓÇö':fmtSymbolPrice(t.symbol,v,t.price_precision);
  const items=entries.map(([name,x])=>{
   const entry=x.actual_entry_price||x.average_price||t.entry;
   const sl=x.actual_stop_loss;
   const slOK=!!(x.protection_verified&&Number(sl)>0);
-  const trail=x.native_trailing?'SET ✓':(x.native_trailing_error?'FAILED':'NOT SET');
+  const trail=x.native_trailing?'SET Γ£ô':(x.native_trailing_error?'FAILED':'NOT SET');
   const trailColor=x.native_trailing?'var(--gn)':(x.native_trailing_error?'var(--rd)':'var(--gd)');
-  return '<div class="exchange-protection-venue"><b>'+name.toUpperCase()+' · '+String(x.status||'UNKNOWN')+'</b><div class="exchange-protection-grid">'+
+  return '<div class="exchange-protection-venue"><b>'+name.toUpperCase()+' ┬╖ '+String(x.status||'UNKNOWN')+'</b><div class="exchange-protection-grid">'+
    '<span><small>Entry</small><strong>'+price(entry)+'</strong></span>'+
-   '<span><small>Stop Loss '+(slOK?'✓':'·')+'</small><strong class="'+(slOK?'ok':'warn')+'">'+price(sl||t.stop_loss)+'</strong></span>'+
-   '<span><small>TP1 · VPS</small><strong class="warn">'+price(t.tp1)+' · APP</strong></span>'+
-   '<span><small>TP2 · VPS</small><strong class="warn">'+price(t.tp2)+' · APP</strong></span>'+
+   '<span><small>Stop Loss '+(slOK?'Γ£ô':'┬╖')+'</small><strong class="'+(slOK?'ok':'warn')+'">'+price(sl||t.stop_loss)+'</strong></span>'+
+   '<span><small>TP1 ┬╖ VPS</small><strong class="warn">'+price(t.tp1)+' ┬╖ APP</strong></span>'+
+   '<span><small>TP2 ┬╖ VPS</small><strong class="warn">'+price(t.tp2)+' ┬╖ APP</strong></span>'+
    '<span><small>Trailing Stop</small><strong style="color:'+trailColor+'">'+trail+'</strong></span>'+
-   '<span><small>Leverage</small><strong>'+(x.actual_leverage||x.leverage||'—')+'x '+(x.leverage_verified?'✓':'')+'</strong></span>'+
+   '<span><small>Leverage</small><strong>'+(x.actual_leverage||x.leverage||'ΓÇö')+'x '+(x.leverage_verified?'Γ£ô':'')+'</strong></span>'+
    '<span><small>Value USDT</small><strong>'+fmt(x.actual_notional||x.filled_notional||0)+'</strong></span>'+
    '<span><small>Liq Price</small><strong>'+price(x.actual_liquidation_price)+'</strong></span>'+
-   '<span><small>uPNL</small><strong class="'+(Number(x.actual_unrealized_pnl)>=0?'ok':'warn')+'">'+(x.actual_unrealized_pnl==null?'—':fmt(x.actual_unrealized_pnl)+' USDT')+'</strong></span>'+
+   '<span><small>uPNL</small><strong class="'+(Number(x.actual_unrealized_pnl)>=0?'ok':'warn')+'">'+(x.actual_unrealized_pnl==null?'ΓÇö':fmt(x.actual_unrealized_pnl)+' USDT')+'</strong></span>'+
    '</div>'+
    (x.reason?'<div class="exchange-execution-note">'+String(x.reason).slice(0,180)+'</div>':'')+
    (x.dca_protection_error?'<div class="exchange-execution-note" style="color:var(--rd)">DCA Stop Loss update needs attention: '+String(x.dca_protection_error).slice(0,180)+'</div>':'')+
    (x.dca_trailing_error?'<div class="exchange-execution-note" style="color:var(--rd)">DCA trailing update needs attention: '+String(x.dca_trailing_error).slice(0,180)+'</div>':'')+'</div>';
  }).join('');
  const stale=entries.some(([name,x])=>x.stale_protection_order_ids&&x.stale_protection_order_ids.length);
- return '<section class="exchange-execution-card"><div class="exchange-execution-head"><span class="exchange-execution-mark">↗</span><div><b>'+String(t.exchange_mode||'').toUpperCase()+' · Exchange-linked position</b></div><span class="exchange-execution-live">LINKED</span></div>'+items+(stale&&t.status==='CLOSED'?'<button class="btn dim" style="margin-top:8px" onclick="reconcileProtection(\''+t.id+'\')">Reconcile Protection Orders</button>':'')+'</section>';
+ return '<section class="exchange-execution-card"><div class="exchange-execution-head"><span class="exchange-execution-mark">Γåù</span><div><b>'+String(t.exchange_mode||'').toUpperCase()+' ┬╖ Exchange-linked position</b></div><span class="exchange-execution-live">LINKED</span></div>'+items+(stale&&t.status==='CLOSED'?'<button class="btn dim" style="margin-top:8px" onclick="reconcileProtection(\''+t.id+'\')">Reconcile Protection Orders</button>':'')+'</section>';
 }
 
-function durationShort(start,end,seconds){let s=Number.isFinite(Number(seconds))&&seconds!=null?Math.max(0,Math.floor(Number(seconds))):null;if(s===null){const a=Date.parse(start||''),b=Date.parse(end||'');if(!Number.isFinite(a)||!Number.isFinite(b)||b<a)return '—';s=Math.floor((b-a)/1000);}const d=Math.floor(s/86400);s%=86400;const h=Math.floor(s/3600);s%=3600;const m=Math.floor(s/60);s%=60;return [[d,'D'],[h,'H'],[m,'M'],[s,'S']].filter(x=>x[0]>0).map(x=>x[0]+x[1]).join(' ')||'0S';}
+function durationShort(start,end,seconds){let s=Number.isFinite(Number(seconds))&&seconds!=null?Math.max(0,Math.floor(Number(seconds))):null;if(s===null){const a=Date.parse(start||''),b=Date.parse(end||'');if(!Number.isFinite(a)||!Number.isFinite(b)||b<a)return 'ΓÇö';s=Math.floor((b-a)/1000);}const d=Math.floor(s/86400);s%=86400;const h=Math.floor(s/3600);s%=3600;const m=Math.floor(s/60);s%=60;return [[d,'D'],[h,'H'],[m,'M'],[s,'S']].filter(x=>x[0]>0).map(x=>x[0]+x[1]).join(' ')||'0S';}
 function marketStructureHTML(m,p){
  if(!m)return '';
  const pressure=m.market_pressure||{},tfs=pressure.timeframes||{},multi=pressure.multi_exchange||{};
@@ -7679,35 +7685,35 @@ function marketStructureHTML(m,p){
   const oi1h=multi.oi_change_1h_pct??m.oi_change_1h_pct??m.oi_change_pct,oi4h=multi.oi_change_4h_pct??m.oi_change_4h_pct,oi24h=multi.oi_change_24h_pct??m.oi_change_24h_pct??ml.oi_change_24h_pct;
   const oiVenueCount=Number(multi.oi_venue_count??m.oi_coverage??0);
  const labels=['5m','15m','1h','4h','1d'];
- const fmt=(v,d=1)=>v==null||!Number.isFinite(Number(v))?'—':Number(v).toFixed(d);
- const compact=v=>{if(v==null||!Number.isFinite(Number(v)))return '—';const n=Number(v),a=Math.abs(n);return a>=1e9?(n/1e9).toFixed(1)+'B':a>=1e6?(n/1e6).toFixed(1)+'M':a>=1e3?(n/1e3).toFixed(1)+'K':n.toFixed(0);};
- const cell=tf=>{const x=tfs[tf]||{},buy=Number(x.buy_usdt),sell=Number(x.sell_usdt),long=x.long_pct,short=x.short_pct;const bc=Number.isFinite(buy)&&Number.isFinite(sell)?(buy>=sell?'var(--gn)':'var(--rd)'):'var(--text)',sc=Number.isFinite(buy)&&Number.isFinite(sell)?(sell>=buy?'var(--rd)':'var(--gn)'):'var(--text)';const flow=(v,pct)=>v==null||!Number.isFinite(Number(v))?'—':compact(v)+(pct!=null?' '+fmt(pct)+'%':'');return '<tr><td title="'+(tf==='1d'?'UTC daily candle; resets at 06:00 Bangladesh':'')+'" style="font-weight:800;text-align:left;padding:2px 1px">'+(tf==='1d'?'1D':tf)+'</td><td style="text-align:left;color:var(--gn);font-weight:800;padding:2px 0">'+(long==null?'—':fmt(long)+'%')+'</td><td style="text-align:left;color:var(--rd);font-weight:800;padding:2px 0">'+(short==null?'—':fmt(short)+'%')+'</td><td style="padding:2px 0;white-space:nowrap;font-size:9px"><div style="display:grid;grid-template-columns:1fr auto 1fr;text-align:center;gap:2px"><span style="color:'+bc+';font-weight:700">'+flow(x.buy_usdt,x.buy_pct)+'</span><span style="opacity:.5">/</span><span style="color:'+sc+';font-weight:700">'+flow(x.sell_usdt,x.sell_pct)+'</span></div></td><td style="text-align:right;font-weight:800;color:'+bc+';padding:2px 1px">'+compact(x.total_volume_usdt)+'</td></tr>';};
+ const fmt=(v,d=1)=>v==null||!Number.isFinite(Number(v))?'ΓÇö':Number(v).toFixed(d);
+ const compact=v=>{if(v==null||!Number.isFinite(Number(v)))return 'ΓÇö';const n=Number(v),a=Math.abs(n);return a>=1e9?(n/1e9).toFixed(1)+'B':a>=1e6?(n/1e6).toFixed(1)+'M':a>=1e3?(n/1e3).toFixed(1)+'K':n.toFixed(0);};
+ const cell=tf=>{const x=tfs[tf]||{},buy=Number(x.buy_usdt),sell=Number(x.sell_usdt),long=x.long_pct,short=x.short_pct;const bc=Number.isFinite(buy)&&Number.isFinite(sell)?(buy>=sell?'var(--gn)':'var(--rd)'):'var(--text)',sc=Number.isFinite(buy)&&Number.isFinite(sell)?(sell>=buy?'var(--rd)':'var(--gn)'):'var(--text)';const flow=(v,pct)=>v==null||!Number.isFinite(Number(v))?'ΓÇö':compact(v)+(pct!=null?' '+fmt(pct)+'%':'');return '<tr><td title="'+(tf==='1d'?'UTC daily candle; resets at 06:00 Bangladesh':'')+'" style="font-weight:800;text-align:left;padding:2px 1px">'+(tf==='1d'?'1D':tf)+'</td><td style="text-align:left;color:var(--gn);font-weight:800;padding:2px 0">'+(long==null?'ΓÇö':fmt(long)+'%')+'</td><td style="text-align:left;color:var(--rd);font-weight:800;padding:2px 0">'+(short==null?'ΓÇö':fmt(short)+'%')+'</td><td style="padding:2px 0;white-space:nowrap;font-size:9px"><div style="display:grid;grid-template-columns:1fr auto 1fr;text-align:center;gap:2px"><span style="color:'+bc+';font-weight:700">'+flow(x.buy_usdt,x.buy_pct)+'</span><span style="opacity:.5">/</span><span style="color:'+sc+';font-weight:700">'+flow(x.sell_usdt,x.sell_pct)+'</span></div></td><td style="text-align:right;font-weight:800;color:'+bc+';padding:2px 1px">'+compact(x.total_volume_usdt)+'</td></tr>';};
  const hasRows=labels.some(tf=>tfs[tf]&&Object.values(tfs[tf]).some(v=>v!=null));
    const liqRow=tf=>{const remote=remoteLiq[tf]||{},local=localLiq[tf]||{},hasRemote=remote.long_usdt!=null||remote.short_usdt!=null,localReady=!!(m.liquidations&&m.liquidations.collected_since),hasLocal=localReady&&(local.long_usdt!=null||local.short_usdt!=null),chosen=hasLocal?local:(hasRemote?remote:null);const values=chosen?("<span style=\"white-space:nowrap\"><span style=\"color:var(--gn)\">L "+compact(chosen.long_usdt)+"</span> / <span style=\"color:var(--rd)\">S "+compact(chosen.short_usdt)+"</span></span>"):"<small style=\"opacity:.65\">No feed</small>";return "<span style=\"white-space:normal\"><b>"+tf.toUpperCase()+"</b> "+values+"</span>";};
  const box='margin-top:4px;padding:4px 4px;border:1px solid var(--bd,#263449);border-radius:7px;font-size:9px;line-height:1.25;min-width:0;width:100%;max-width:100%;box-sizing:border-box;overflow:hidden';
  const oiColor='var(--cyan)';
  const book=multi.book_imbalance_pct,bookColor=book==null?'var(--mut)':Number(book)>0?'var(--gn)':Number(book)<0?'var(--rd)':'var(--mut)';
   const cvd=(m.order_flow&&m.order_flow.cvd&&m.order_flow.cvd.values_usdt)||{};
-  const cvdText=['5m','15m','1h','4h','24h'].map(tf=>{const v=cvd[tf];if(v==null)return tf.toUpperCase()+' —';const n=Number(v),color=n>0?'var(--gn)':n<0?'var(--rd)':'var(--mut)';return tf.toUpperCase()+' <b style="color:'+color+'">'+(n>0?'+':n<0?'−':'')+compact(Math.abs(n))+'</b>';}).join(' · ');
+  const cvdText=['5m','15m','1h','4h','24h'].map(tf=>{const v=cvd[tf];if(v==null)return tf.toUpperCase()+' ΓÇö';const n=Number(v),color=n>0?'var(--gn)':n<0?'var(--rd)':'var(--mut)';return tf.toUpperCase()+' <b style="color:'+color+'">'+(n>0?'+':n<0?'ΓêÆ':'')+compact(Math.abs(n))+'</b>';}).join(' ┬╖ ');
  return '<div class="market-pressure" style="'+box+'"><b style="font-size:10px;letter-spacing:.04em">MARKET STRUCTURE</b>'+
  '<div style="width:100%;min-width:0;overflow:hidden"><table style="width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;margin-top:2px;font-size:10px"><colgroup><col style="width:9%"><col style="width:15%"><col style="width:16%"><col style="width:40%"><col style="width:20%"></colgroup><thead><tr style="color:var(--mut);white-space:nowrap"><th style="text-align:left;padding:2px 1px;white-space:nowrap">TF</th><th style="text-align:left;padding:2px 0;white-space:nowrap">LONG %</th><th style="text-align:left;padding:2px 0;white-space:nowrap">SHORT %</th><th style="padding:2px 0;white-space:nowrap"><div style="display:grid;grid-template-columns:1fr auto 1fr;text-align:center;gap:2px"><b style="color:var(--gn)">BUY</b><span></span><b style="color:var(--rd)">SELL</b></div></th><th style="text-align:right;padding:2px 1px;white-space:nowrap">VOL</th></tr></thead><tbody>'+labels.map(cell).join('')+'</tbody></table></div>'+
 
  '<div style="display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:7px;padding-top:6px;border-top:1px solid var(--bd,#263449)"><b>LIQ</b>'+['1h','4h','1d'].map(liqRow).join('')+'</div>'+
-  '<div style="display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;margin-top:6px;padding-top:5px;border-top:1px solid var(--bd,#263449);font-size:10px"><span>OI <b style="color:var(--text)">'+compact(oiUsd)+'</b></span><span>1H <b style="color:'+oiColor+'">'+(oi1h==null?'—':(Number(oi1h)>0?'+':'')+fmt(oi1h)+'%')+'</b></span><span>4H <b style="color:'+oiColor+'">'+(oi4h==null?'—':(Number(oi4h)>0?'+':'')+fmt(oi4h)+'%')+'</b></span><span>24H <b style="color:'+oiColor+'">'+(oi24h==null?'—':(Number(oi24h)>0?'+':'')+fmt(oi24h)+'%')+'</b></span><span>Venues <b style="color:var(--text)">'+(oiVenueCount||'—')+'</b></span><span>Book <b style="color:'+bookColor+'">'+(book==null?'—':(Number(book)>0?'+':'')+fmt(book)+'%')+'</b></span><span style="overflow-wrap:anywhere">CVD '+cvdText+'</span></div>'+
+  '<div style="display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;margin-top:6px;padding-top:5px;border-top:1px solid var(--bd,#263449);font-size:10px"><span>OI <b style="color:var(--text)">'+compact(oiUsd)+'</b></span><span>1H <b style="color:'+oiColor+'">'+(oi1h==null?'ΓÇö':(Number(oi1h)>0?'+':'')+fmt(oi1h)+'%')+'</b></span><span>4H <b style="color:'+oiColor+'">'+(oi4h==null?'ΓÇö':(Number(oi4h)>0?'+':'')+fmt(oi4h)+'%')+'</b></span><span>24H <b style="color:'+oiColor+'">'+(oi24h==null?'ΓÇö':(Number(oi24h)>0?'+':'')+fmt(oi24h)+'%')+'</b></span><span>Venues <b style="color:var(--text)">'+(oiVenueCount||'ΓÇö')+'</b></span><span>Book <b style="color:'+bookColor+'">'+(book==null?'ΓÇö':(Number(book)>0?'+':'')+fmt(book)+'%')+'</b></span><span style="overflow-wrap:anywhere">CVD '+cvdText+'</span></div>'+
  (hasRows?'':'<div style="opacity:.7;margin-top:4px">No market data yet</div>')+
  '</div>';
 }
 function timeframeHTML(s){
  const trends=s.timeframe_trends||{},items=['5m','15m','1h','4h','1d'].filter(tf=>trends[tf]).map(tf=>({label:tf.toUpperCase(),trend:trends[tf]}));
- const bias=v=>{const x=String(v||'').toLowerCase();return x==='bull'?'Bull':x==='bear'?'Bear':x?x[0].toUpperCase()+x.slice(1):'—';};
+ const bias=v=>{const x=String(v||'').toLowerCase();return x==='bull'?'Bull':x==='bear'?'Bear':x?x[0].toUpperCase()+x.slice(1):'ΓÇö';};
  const cls=v=>String(v||'').toLowerCase()==='bull'?'up':String(v||'').toLowerCase()==='bear'?'dn':'side';
  const htf='<span class="tf-chip '+(String(s.bias_1d).toLowerCase()==='bear'?'dn':String(s.bias_1d).toLowerCase()==='bull'?'up':'side')+'">HTF '+bias(s.bias_1d)+'/'+bias(s.bias_4h)+'</span>';
  const entry=s.entry_timeframe||({'scalp':'5m','day':'15m','swing':'1h','hybrid':'15m'}[String((s.styles||[s.style||'day'])[0]).toLowerCase()]||'15m');
- return '<div class="tf-strip">'+(items.map(x=>'<span class="tf-chip '+(x.trend==='UP'?'up':x.trend==='DOWN'?'dn':'side')+'">'+x.label+' '+x.trend+'</span>').join('')||'<span class="tf-chip side">TF —</span>')+htf+'</div>';
+ return '<div class="tf-strip">'+(items.map(x=>'<span class="tf-chip '+(x.trend==='UP'?'up':x.trend==='DOWN'?'dn':'side')+'">'+x.label+' '+x.trend+'</span>').join('')||'<span class="tf-chip side">TF ΓÇö</span>')+htf+'</div>';
 }
 function marketSummaryHTML(t){
- const m=t.market_structure||t,price=(v)=>v==null?'—':fmtSymbolPrice(t.symbol,v,t.price_precision);
- const pct=(v)=>'<span class="'+(Number(v)>=0?'up':'dn')+'">'+(v==null?'—':(Number(v)>0?'+':'')+fmt(v)+'%')+'</span>';
+ const m=t.market_structure||t,price=(v)=>v==null?'ΓÇö':fmtSymbolPrice(t.symbol,v,t.price_precision);
+ const pct=(v)=>'<span class="'+(Number(v)>=0?'up':'dn')+'">'+(v==null?'ΓÇö':(Number(v)>0?'+':'')+fmt(v)+'%')+'</span>';
  const dayOpen=Number(t.daily_open)||0,livePrice=Number(t.status==='CLOSED'?(t.close_price||t.current_price):(t.current_price||t.market_price||t.price))||0;
  const dayPct=dayOpen>0&&livePrice>0?((livePrice/dayOpen-1)*100):t.change_1d_pct;
  return '<div class="market-summary"><span class="ms-label">24H</span><span>O: <b class="open">'+price(t.rolling_24h_open??m.rolling_24h_open??t.daily_open)+'</b></span><span>H: <b class="high">'+price(t.rolling_24h_high??m.rolling_24h_high??t.daily_high)+'</b></span><span>L: <b class="low">'+price(t.rolling_24h_low??m.rolling_24h_low??t.daily_low)+'</b></span><span>1D '+pct(dayPct)+'</span><span>2D '+pct(t.change_2d_pct)+'</span><span>7D '+pct(t.change_7d_pct)+'</span><span>30D '+pct(t.change_30d_pct)+'</span><span>1Y '+pct(t.change_1y_pct)+'</span><span>S: <b class="support">'+price(m.support)+'</b></span><span>R: <b class="resistance">'+price(m.resistance)+'</b></span></div>';
@@ -7715,7 +7721,7 @@ function marketSummaryHTML(t){
 function setAcc(a){if(!a)return;sBal.textContent='$'+fmt(a.balance);sEq.textContent='$'+fmt(a.equity);sReal.textContent=(a.realized_pnl>=0?'+':'')+'$'+fmt(a.realized_pnl);sReal.className=a.realized_pnl>=0?'up':'dn';if(window.aBal){if(window.aStart)aStart.textContent='$'+fmt(a.start_balance);aBal.textContent='$'+fmt(a.balance);aAvailable.textContent='$'+fmt(a.available_balance??a.balance);aUsedMargin.textContent='$'+fmt(a.used_margin??0);aEq.textContent='$'+fmt(a.equity);const unrealized=Number(a.unrealized_pnl??(Number(a.equity||0)-Number(a.balance||0)));aUnrealized.textContent=(unrealized>=0?'+':'-')+'$'+fmt(Math.abs(unrealized));aUnrealized.className=unrealized>=0?'up':'dn';aReal.textContent=(Number(a.realized_pnl||0)>=0?'+':'-')+'$'+fmt(Math.abs(Number(a.realized_pnl||0)));aReal.className=Number(a.realized_pnl||0)>=0?'up':'dn';}}
 function renderStats(st,el){if(!st||!el)return;el.innerHTML=`
   <div class="metric"><label>Trades</label><b>${st.total_trades||0}</b></div>
-  <div class="metric"><label>Win / Loss</label><b class="up">${st.wins||0}</b> / <b class="dn">${st.losses||0}</b>${st.breakeven?` <small class="muted" title="Breakeven: closed trade with zero net profit or loss">· ${st.breakeven} Breakeven</small>`:""}</div>
+  <div class="metric"><label>Win / Loss</label><b class="up">${st.wins||0}</b> / <b class="dn">${st.losses||0}</b>${st.breakeven?` <small class="muted" title="Breakeven: closed trade with zero net profit or loss">┬╖ ${st.breakeven} Breakeven</small>`:""}</div>
   <div class="metric"><label>Win rate</label><b>${st.win_rate||0}%</b></div>
   <div class="metric"><label>Total PnL</label><b class="${(st.total_pnl||0)>=0?'up':'dn'}">${(st.total_pnl||0)>=0?'+':''}$${fmt(st.total_pnl||0)}</b></div>
   <div class="metric"><label>Open</label><b>${st.open||0}</b></div>
@@ -7739,7 +7745,7 @@ function updateOrderPreview(){
  else if(mode==='risk'){const bal=+(sBal.textContent||'').replace(/[^0-9.]/g,'')||10000;const risk=(+m_risk.value||1)/100*bal,dist=Math.abs(px-(+m_sl.value||px));notional=dist>0?risk/dist*px:0;}
  const qty=px>0?notional/px:0,margin=lev>0?notional/lev:0;
   const precisionMeta=window._selectedSignal||{},pricePrecision=precisionMeta.price_precision,qtyStep=Number(precisionMeta.qty_step)||0,qtyText=fmtQty(qty,qtyStep||0.000001);
- order_preview.textContent=useMax?('POSITION VALUE  '+fmt(notional)+' USDT   ·   MARGIN / VENUE TIER   ·   QTY '+qtyText):('POSITION VALUE  '+fmt(notional)+' USDT   ·   MARGIN '+fmt(margin)+' USDT   ·   QTY '+qtyText);
+ order_preview.textContent=useMax?('POSITION VALUE  '+fmt(notional)+' USDT   ┬╖   MARGIN / VENUE TIER   ┬╖   QTY '+qtyText):('POSITION VALUE  '+fmt(notional)+' USDT   ┬╖   MARGIN '+fmt(margin)+' USDT   ┬╖   QTY '+qtyText);
  const n=parseInt(m_scale_n.value||'',10),sm=m_scale.value,sp=document.getElementById('scale_preview');
  if(sm&&Number.isInteger(n)&&n>=2&&n<=50&&notional>0&&px>0){
    const market=+(m_mkt.value||0),rows=[];let totalQty=0;
@@ -7762,13 +7768,13 @@ function updateOrderPreview(){
      }
      const finalAverage=totalQty>0?cumulativeCost/totalQty:0;
      sp.style.display='block';
-     sp.innerHTML='<div class="scale-row scale-head"><b>Step'+endB+'<span>Order Price'+endSpan+'<span>Amount'+endSpan+'<span>Qty'+endSpan+'<span>Avg Entry After Fill'+endSpan+endDiv+rows.join('')+'<div class="scale-row"><b>Total'+endB+'<span>—'+endSpan+'<b>$'+fmt(notional)+endB+'<b>'+fmtQty(totalQty,qtyStep||0.000001)+endB+'<b>'+fmtPrice(finalAverage,pricePrecision)+endB+endDiv+'<div class="hint">Final average entry assumes every limit order fills at its preview price.</div>';
+     sp.innerHTML='<div class="scale-row scale-head"><b>Step'+endB+'<span>Order Price'+endSpan+'<span>Amount'+endSpan+'<span>Qty'+endSpan+'<span>Avg Entry After Fill'+endSpan+endDiv+rows.join('')+'<div class="scale-row"><b>Total'+endB+'<span>ΓÇö'+endSpan+'<b>$'+fmt(notional)+endB+'<b>'+fmtQty(totalQty,qtyStep||0.000001)+endB+'<b>'+fmtPrice(finalAverage,pricePrecision)+endB+endDiv+'<div class="hint">Final average entry assumes every limit order fills at its preview price.</div>';
    }
  }else{sp.style.display='none';sp.innerHTML='';}
  clearTimeout(window._liqPreviewTimer);
  window._liqPreviewTimer=setTimeout(async()=>{
    try{
-     if(!(notional>0&&px>0&&+m_sl.value>0)){liq_preview.textContent='LIQUIDATION ESTIMATE · Enter position value and Stop Loss.';return;}
+     if(!(notional>0&&px>0&&+m_sl.value>0)){liq_preview.textContent='LIQUIDATION ESTIMATE ┬╖ Enter position value and Stop Loss.';return;}
 
      const pb={symbol:m_symbol.value,side:m_side.value,order_type:actualOrderType(),entry:px,limit_price:actualOrderType()==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value||0,leverage:lev,margin_mode:m_mm.value};
      if(mode==='amount')pb.amount_usd=+m_amount.value||0;
@@ -7777,7 +7783,7 @@ function updateOrderPreview(){
      else pb.risk_pct=+m_risk.value||1;
      const res=await fetch('/api/trade-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pb)});
      const data=await res.json();
-     liq_preview.textContent=data.ok?(data.liquidation_price?'UI balance Liq. est. '+fmt(data.liquidation_price)+' · '+data.liquidation_risk+' · '+(data.liquidation_distance_pct==null?'—':data.liquidation_distance_pct+'%')+' away · venue price after sync':(data.no_liquidation_price?'No liq. price at current cross equity · SAFE':'Liq. estimate unavailable · check size')):(data.error||'Liquidation preview unavailable');
+     liq_preview.textContent=data.ok?(data.liquidation_price?'UI balance Liq. est. '+fmt(data.liquidation_price)+' ┬╖ '+data.liquidation_risk+' ┬╖ '+(data.liquidation_distance_pct==null?'ΓÇö':data.liquidation_distance_pct+'%')+' away ┬╖ venue price after sync':(data.no_liquidation_price?'No liq. price at current cross equity ┬╖ SAFE':'Liq. estimate unavailable ┬╖ check size')):(data.error||'Liquidation preview unavailable');
    }catch(e){liq_preview.textContent='Liquidation preview unavailable';}
  },350);
 }
@@ -7796,7 +7802,7 @@ function startSignalCopy(event,sym,side){
  window._signalCopyTimer=setTimeout(()=>{
   window._signalCopyDidFire=true;window._signalCopyTimer=null;window._suppressSignalChartClickUntil=Date.now()+1800;
   const sig=(window._signalCache||{})[String(sym)+'|'+String(side)];
-  if(sig)copyPublicSignal(sig);else toast('Signal data unavailable — refresh signals');
+  if(sig)copyPublicSignal(sig);else toast('Signal data unavailable ΓÇö refresh signals');
  },850);
 }
 function finishSignalCopy(event){
@@ -7823,16 +7829,16 @@ async function loadSocialPublishingSettings(){
    if(el)el.value=eventTemplates[category]?.template_id||el.options[0].value;
   }
   const templateRows=[
-   ['classic','01 · Classic Signal','Current approved format · unchanged'],['hook_market','02 · Hook First','Market hook + context'],
-   ['minimal_clean','03 · Minimal Clean','Short, low clutter'],['analysis_brief','04 · Analysis Summary','Reason before levels'],
-   ['analysis_deep','05 · Detailed Analysis','Expanded available evidence'],['no_emoji_pro','06 · No Emoji','Professional plain text'],
-   ['levels_first','07 · Levels First','Entry and risk first'],['community_question','08 · Community Question','Discussion-led opening'],
-   ['trader_journal','09 · Trader Journal','Setup and invalidation'],['hashtag_discovery','10 · Discovery Tags','Controlled coin/topic tags'],
-   ['premium_thesis','11 · Premium Thesis','Thesis-led format'],['hook_plan','12 · Hook + Plan','Verified analysis + level percentages'],
-   ['trade_card','13 · Trade Card','Compact levels and percentages'],['discussion','14 · Discussion','Evidence-led community question'],
-   ['how_read','15 · How I Read It','Available analysis context'],['long_short_poll','16 · Long vs Short Poll','Directional community poll'],
-   ['if_then','17 · If / Then Scenario','Entry confirmation and SL invalidation'],['risk_lesson','18 · Risk Lesson','Risk-first trade framing'],
-   ['pretrade_checklist','20 · Pre-Trade Checklist','Entry, stop and target checklist']];
+   ['classic','01 ┬╖ Classic Signal','Current approved format ┬╖ unchanged'],['hook_market','02 ┬╖ Hook First','Market hook + context'],
+   ['minimal_clean','03 ┬╖ Minimal Clean','Short, low clutter'],['analysis_brief','04 ┬╖ Analysis Summary','Reason before levels'],
+   ['analysis_deep','05 ┬╖ Detailed Analysis','Expanded available evidence'],['no_emoji_pro','06 ┬╖ No Emoji','Professional plain text'],
+   ['levels_first','07 ┬╖ Levels First','Entry and risk first'],['community_question','08 ┬╖ Community Question','Discussion-led opening'],
+   ['trader_journal','09 ┬╖ Trader Journal','Setup and invalidation'],['hashtag_discovery','10 ┬╖ Discovery Tags','Controlled coin/topic tags'],
+   ['premium_thesis','11 ┬╖ Premium Thesis','Thesis-led format'],['hook_plan','12 ┬╖ Hook + Plan','Verified analysis + level percentages'],
+   ['trade_card','13 ┬╖ Trade Card','Compact levels and percentages'],['discussion','14 ┬╖ Discussion','Evidence-led community question'],
+   ['how_read','15 ┬╖ How I Read It','Available analysis context'],['long_short_poll','16 ┬╖ Long vs Short Poll','Directional community poll'],
+   ['if_then','17 ┬╖ If / Then Scenario','Entry confirmation and SL invalidation'],['risk_lesson','18 ┬╖ Risk Lesson','Risk-first trade framing'],
+   ['pretrade_checklist','20 ┬╖ Pre-Trade Checklist','Entry, stop and target checklist']];
   const customRows=Array.isArray(c.custom_post_templates)?c.custom_post_templates:[];
   const custom=customRows[0]||{};
   if(socialField('social_custom_template_id'))socialField('social_custom_template_id').value=custom.id||'custom_primary';
@@ -7840,7 +7846,7 @@ async function loadSocialPublishingSettings(){
   if(socialField('social_custom_template_body'))socialField('social_custom_template_body').value=custom.body||'';
   for(const row of customRows){templateRows.push([row.id,row.name||row.id,'User-created template']);}
   const templateSelect=socialField('social_post_template_id');
-  for(const row of customRows){if(templateSelect&&!Array.from(templateSelect.options).some(o=>o.value===row.id)){const option=document.createElement('option');option.value=row.id;option.textContent='Custom · '+(row.name||row.id);templateSelect.appendChild(option);}}
+  for(const row of customRows){if(templateSelect&&!Array.from(templateSelect.options).some(o=>o.value===row.id)){const option=document.createElement('option');option.value=row.id;option.textContent='Custom ┬╖ '+(row.name||row.id);templateSelect.appendChild(option);}}
   if(templateSelect&&c.post_template_id)templateSelect.value=c.post_template_id;
   const checks=socialField('social_template_checks');
   if(checks)checks.innerHTML=templateRows.map(([id,name,desc])=>'<label style="display:flex;align-items:flex-start;gap:8px;padding:7px;border:1px solid rgba(125,153,184,.14);border-radius:8px"><input type="checkbox" value="'+id+'" '+((c.enabled_post_templates||['classic']).includes(id)?'checked':'')+' style="margin-top:2px"><span><b>'+name+'</b><small style="display:block;color:#8fa5bb">'+desc+'</small></span></label>').join('');
@@ -7857,31 +7863,31 @@ async function loadSocialPublishingSettings(){
   if(socialField('social_coin_repost_mode'))socialField('social_coin_repost_mode').value=c.coin_repost_mode||'until_resolved';
   const hourBox=socialField('social_signal_hours');if(hourBox){hourBox.innerHTML=Array.from({length:24},(_,h)=>'<label style="display:flex;align-items:center;gap:5px"><input type="checkbox" value="'+h+'" '+((c.signal_time_hours||[]).includes(h)?'checked':'')+'> '+String(h).padStart(2,'0')+':00</label>').join('');}
   toggleSocialSignalTimeMode();
-  for(const [name,row] of Object.entries(d.credentials||{})){const el=socialField('social_'+name+'_credential_status');if(el)el.textContent=row.configured?'Credentials saved · encrypted':(row.legacy_credentials_unreadable?'Previous encrypted credentials need re-entry':'Not configured');}
+  for(const [name,row] of Object.entries(d.credentials||{})){const el=socialField('social_'+name+'_credential_status');if(el)el.textContent=row.configured?'Credentials saved ┬╖ encrypted':(row.legacy_credentials_unreadable?'Previous encrypted credentials need re-entry':'Not configured');}
  }catch(e){}
 }
 async function saveSocialCredentials(platform){
  const fields={telegram:['bot_token','chat_id'],facebook:['page_id','page_access_token'],binance_square:['openapi_key']},body={platform};
  for(const key of fields[platform]||[]){const el=socialField('social_'+platform+'_'+key);if(el&&el.value.trim())body[key]=el.value.trim();}
- const status=socialField('social_'+platform+'_credential_status');status.textContent='Saving securely…';
+ const status=socialField('social_'+platform+'_credential_status');status.textContent='Saving securelyΓÇª';
  try{const r=await fetch('/api/social-publishing/credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Credential save failed');
   for(const key of fields[platform]||[]){const el=socialField('social_'+platform+'_'+key);if(el)el.value='';}
-  status.textContent='Credentials saved · encrypted';toast('API credentials saved securely');
+  status.textContent='Credentials saved ┬╖ encrypted';toast('API credentials saved securely');
  }catch(e){status.textContent=e.message||'Save failed';}
 }
 async function testSocialCredentials(platform){
- const status=socialField('social_'+platform+'_credential_status');status.textContent='Testing…';
+ const status=socialField('social_'+platform+'_credential_status');status.textContent='TestingΓÇª';
  try{const r=await fetch('/api/social-publishing/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({platform})}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Connection test failed');
-  status.textContent=d.verification==='manual_post_required'?'Key saved · actual post required':'Connected · '+(d.account||'Verified');toast(status.textContent);
+  status.textContent=d.verification==='manual_post_required'?'Key saved ┬╖ actual post required':'Connected ┬╖ '+(d.account||'Verified');toast(status.textContent);
  }catch(e){status.textContent=e.message||'Connection failed';}
 }
 async function loadManualMoverSignal(){
- const status=socialField('socialManualStatus');status.textContent='Finding latest qualified Top Movers signal…';
+ const status=socialField('socialManualStatus');status.textContent='Finding latest qualified Top Movers signalΓÇª';
  try{
   const r=await fetch('/api/social-publishing/manual-mover-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({universe:socialField('social_manual_mover_source').value,template_id:socialField('social_post_template_id').value})});
   const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'No matching mover signal');
   socialField('social_manual_text').value=d.text||'';
-  status.textContent='Loaded '+d.symbol+' · '+d.mover_group+' · '+(Number(d.mover_change_pct)>=0?'+':'')+d.mover_change_pct+'% · Score '+d.score+'. Review and publish manually.';
+  status.textContent='Loaded '+d.symbol+' ┬╖ '+d.mover_group+' ┬╖ '+(Number(d.mover_change_pct)>=0?'+':'')+d.mover_change_pct+'% ┬╖ Score '+d.score+'. Review and publish manually.';
  }catch(e){status.textContent=e.message||'Could not load mover signal';}
 }
 async function publishManualSocialPost(){
@@ -7889,10 +7895,10 @@ async function publishManualSocialPost(){
  if(!text){status.textContent='Write post text first';return;}
  if(file&&file.size>8*1024*1024){status.textContent='Image must be 8 MB or smaller';return;}
  if(!confirm('Publish this '+(file?'image + text':'text')+' post now to '+platform.replace('_',' ')+'? This will create a real post.'))return;
- status.textContent='Uploading image and publishing…';
+ status.textContent='Uploading image and publishingΓÇª';
  try{const form=new FormData();form.append('platform',platform);form.append('text',text);if(file)form.append('attachment',file,file.name);
   const r=await fetch('/api/social-publishing/publish',{method:'POST',body:form}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Publishing failed');
-  status.textContent='Published · '+(d.post_id||'post ID unavailable')+(d.url?' · '+d.url:'');toast('Post published successfully');
+  status.textContent='Published ┬╖ '+(d.post_id||'post ID unavailable')+(d.url?' ┬╖ '+d.url:'');toast('Post published successfully');
  }catch(e){status.textContent=e.message||'Publishing failed';}
 }
 function toggleSocialSignalTimeMode(){
@@ -7902,7 +7908,7 @@ function toggleSocialSignalTimeMode(){
  if(hours)hours.style.display=mode==='hours'?'grid':'none';
 }
 async function saveSocialPublishingSettings(){
- const status=socialField('socialPublishingStatus');status.textContent='Saving…';
+ const status=socialField('socialPublishingStatus');status.textContent='SavingΓÇª';
  const platforms={};for(const name of ['telegram','facebook','binance_square']){
   const get=k=>socialField('social_'+name+'_'+k);
   platforms[name]={enabled:get('enabled').checked,signals_enabled:get('signals').checked,results_enabled:get('results').checked,win_enabled:get('win').checked,daily_summary_enabled:get('daily_summary').checked,result_filter:get('filter').value,
@@ -7935,7 +7941,7 @@ async function saveSocialPublishingSettings(){
 }
 async function previewSocialEventTemplate(){
  const category=socialField('social_event_preview_category').value,template_id=socialField('social_event_'+category).value;
- const box=socialField('socialEventTemplatePreview');box.textContent='Generating '+category.replaceAll('_',' ')+' preview…';
+ const box=socialField('socialEventTemplatePreview');box.textContent='Generating '+category.replaceAll('_',' ')+' previewΓÇª';
  try{
   const response=await fetch('/api/social-publishing/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({category,template_id})});
   const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||'Preview unavailable');
@@ -7944,11 +7950,11 @@ async function previewSocialEventTemplate(){
 }
 async function previewSocialTemplate(){
  const box=socialField('socialTemplatePreview');if(!box)return;
- box.textContent='Generating sample preview…';
+ box.textContent='Generating sample previewΓÇª';
  const signal={symbol:'BTCUSDT',side:'LONG',trade_style:'day',entry_timeframe:'15m',
   entry:87500,stop_loss:86800,tp1:88900,tp2:90200,rr:2.0,rr2:3.4,
   analysis_summary:'4H structure support with improving momentum',
-  analysis_details:'ADX 26 · RSI 58 · VWAP support'};
+  analysis_details:'ADX 26 ┬╖ RSI 58 ┬╖ VWAP support'};
  try{
   const response=await fetch('/api/social-publishing/preview',{method:'POST',
    headers:{'Content-Type':'application/json'},body:JSON.stringify({signal,template_id:socialField('social_post_template_id').value})});
@@ -7967,8 +7973,8 @@ async function copyPublicSignal(s){
   if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(out);copied=true;}catch(e){}}
   if(!copied){const ta=document.createElement('textarea');ta.value=out;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();copied=document.execCommand('copy');ta.remove();}
   if(!copied)throw new Error('Clipboard unavailable');
-  toast('Public post copied · '+String(data.template_id||'classic').replaceAll('_',' '));
- }catch(e){toast('Copy failed — '+(e.message||'allow clipboard access and try again'));}
+  toast('Public post copied ┬╖ '+String(data.template_id||'classic').replaceAll('_',' '));
+ }catch(e){toast('Copy failed ΓÇö '+(e.message||'allow clipboard access and try again'));}
 }
 function cardHTML(s){
   const L=s.side==='LONG';const sideLabel=s.market_type==='SPOT'?'BUY':s.side;const mp=s.market_price??s.entry;const lev=s.market_type==='SPOT'?null:s.max_leverage;const signalStyle=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();const cid='ch_'+s.symbol+'_'+signalStyle;
@@ -7976,13 +7982,13 @@ function cardHTML(s){
   window._signalCache=window._signalCache||Object.create(null);
   window._signalCache[String(s.symbol)+'|'+String(s.side)]=s;
   const btn=s.market_type==='SPOT'?'<button class="btn dim" disabled title="Spot paper trading will be enabled in the Paper Trade phase">Spot Paper Trade · Next Phase</button>':`<button class="btn good" onclick="openSignalTrade('${String(s.symbol)}','${String(s.side)}')">Add Trade</button>`;
-  const v5Details=s.v5_score_breakdown?'<div class="sub">V5 Score · '+Object.entries(s.v5_score_breakdown).map(([k,v])=>k.replaceAll('_',' ')+' '+v.points+'/'+v.weight).join(' · ')+'</div>':'';
-  const v5Structure=s.v5_structure?`<div class="sub">Structure · ${s.v5_structure.bias||'neutral'} · BOS ${s.v5_structure.bullish_bos?'↑':s.v5_structure.bearish_bos?'↓':'—'} · Sweep ${s.v5_structure.bullish_sweep?'bullish':s.v5_structure.bearish_sweep?'bearish':'—'} · Swing ${s.v5_structure.higher_highs&&s.v5_structure.higher_lows?'HH/HL':s.v5_structure.lower_highs&&s.v5_structure.lower_lows?'LH/LL':'mixed'}</div>`:'';
+  const v5Details=s.v5_score_breakdown?'<div class="sub">V5 Score ┬╖ '+Object.entries(s.v5_score_breakdown).map(([k,v])=>k.replaceAll('_',' ')+' '+v.points+'/'+v.weight).join(' ┬╖ ')+'</div>':'';
+  const v5Structure=s.v5_structure?`<div class="sub">Structure ┬╖ ${s.v5_structure.bias||'neutral'} ┬╖ BOS ${s.v5_structure.bullish_bos?'Γåæ':s.v5_structure.bearish_bos?'Γåô':'ΓÇö'} ┬╖ Sweep ${s.v5_structure.bullish_sweep?'bullish':s.v5_structure.bearish_sweep?'bearish':'ΓÇö'} ┬╖ Swing ${s.v5_structure.higher_highs&&s.v5_structure.higher_lows?'HH/HL':s.v5_structure.lower_highs&&s.v5_structure.lower_lows?'LH/LL':'mixed'}</div>`:'';
   return `<article class="card ${L?'L':'S'}">
     <div class="head"><div><span class="side ${L?'L':'S'}">${sideLabel}</span><span class="sym">${s.symbol}</span>
-      <span class="tag q">${s.quality||'B'}</span><span class="tag">${s.market_type==='SPOT'?'Spot · No leverage':lev?lev+'x max':'20x max'}</span><span class="tag ${(Number(s.daily_change_pct)||0)>=0?'up':'dn'}">${s.daily_change_pct==null?'—':(Number(s.daily_change_pct)>=0?'+':'')+Number(s.daily_change_pct).toFixed(2)+'% 24H'}</span></div>
+      <span class="tag q">${s.quality||'B'}</span><span class="tag">${s.market_type==='SPOT'?'Spot ┬╖ No leverage':lev?lev+'x max':'20x max'}</span><span class="tag ${(Number(s.daily_change_pct)||0)>=0?'up':'dn'}">${s.daily_change_pct==null?'ΓÇö':(Number(s.daily_change_pct)>=0?'+':'')+Number(s.daily_change_pct).toFixed(2)+'% 24H'}</span></div>
       <div class="score" title="Confluence score capped at 100; it is not a win probability">${s.score}</div></div>
-      <div class="sub">${s.setup||''} · ${(s.styles||[]).map(x=>({scalp:'Scalp',day:'Day',swing:'Swing',hybrid:'Hybrid'}[String(x).toLowerCase()]||String(x))).join('/')}</div>
+      <div class="sub">${s.setup||''} ┬╖ ${(s.styles||[]).map(x=>({scalp:'Scalp',day:'Day',swing:'Swing',hybrid:'Hybrid'}[String(x).toLowerCase()]||String(x))).join('/')}</div>
       <div class="sub" id="ind_${s.symbol}_${signalStyle}">${signalIndicatorHTML(s)}</div>
       ${timeframeHTML(s)}
       ${marketSummaryHTML(s)}
@@ -7990,17 +7996,18 @@ function cardHTML(s){
       <div><em>Entry</em><strong>${fmtSymbolPrice(s.symbol,s.entry,s.price_precision)}</strong></div>
       <div><em>Market</em><strong>${fmtSymbolPrice(s.symbol,mp,s.price_precision)}</strong></div>
       <div><em>SL</em><strong>${fmtSymbolPrice(s.symbol,s.stop_loss,s.price_precision)}</strong></div>
-      <div><em>TP1</em><strong>${fmtSymbolPrice(s.symbol,s.tp1,s.price_precision)}</strong></div>      <div><em>TP2</em><strong>${fmtSymbolPrice(s.symbol,s.tp2,s.price_precision)}</strong></div>
+      <div><em>TP1</em><strong>${fmtSymbolPrice(s.symbol,s.tp1,s.price_precision)}</strong></div>
+      <div><em>TP2</em><strong>${fmtSymbolPrice(s.symbol,s.tp2,s.price_precision)}</strong></div>
       <div><em>TP1 RR</em><strong>1:${s.rr}</strong></div>
-      <div><em>TP2 RR</em><strong>1:${(s.rr_tp2??'—')}</strong></div>
-      <div><em>SL</em><strong>${s.risk_pct==null?'—':fmt(s.risk_pct)+'%'}</strong></div>
-      <div><em>TP1</em><strong>${s.tp1_pct==null?'—':fmt(s.tp1_pct)+'%'}</strong></div>
-      <div><em>TP2</em><strong>${s.tp2_pct==null?'—':fmt(s.tp2_pct)+'%'}</strong></div>
+      <div><em>TP2 RR</em><strong>1:${(s.rr_tp2??'ΓÇö')}</strong></div>
+      <div><em>SL</em><strong>${s.risk_pct==null?'ΓÇö':fmt(s.risk_pct)+'%'}</strong></div>
+      <div><em>TP1</em><strong>${s.tp1_pct==null?'ΓÇö':fmt(s.tp1_pct)+'%'}</strong></div>
+      <div><em>TP2</em><strong>${s.tp2_pct==null?'ΓÇö':fmt(s.tp2_pct)+'%'}</strong></div>
     </div>
     ${v5Details}
     ${v5Structure}
     <div id="ms_${cid}">${marketStructureHTML(s.market_structure,s.price_precision)}</div>
-    <div class="sub">${(s.reasons||[]).slice(0,4).join(' · ')}</div>
+    <div class="sub">${(s.reasons||[]).slice(0,4).join(' ┬╖ ')}</div>
     <div class="actions">${btn}<button type="button" class="btn dim" onpointerdown="startSignalCopy(event,'${s.symbol}','${s.side}')" onpointerup="finishSignalCopy(event)" onpointercancel="cancelSignalCopy()" onpointerleave="cancelSignalCopy()" onclick="openSignalChart(event,'${s.symbol}')">Chart</button></div>
     <div class="chartbox" id="${cid}"></div></article>`;
 }
@@ -8008,14 +8015,14 @@ function signalIndicatorHTML(s){
   const adx=s.adx==null?NaN:Number(s.adx),rsi=s.rsi==null?NaN:Number(s.rsi);
   const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':adx>=20?'var(--gd)':'var(--rd)'):'var(--mut)';
   const rsiColor=Number.isFinite(rsi)?(rsi>=55&&rsi<70?'var(--gn)':((rsi<=45&&rsi>30)||rsi>=70||rsi<=30)?'var(--rd)':'var(--gd)'):'var(--mut)';
-  const direction=v=>v==='UP'?'↑':v==='DOWN'?'↓':'→';
+  const direction=v=>v==='UP'?'Γåæ':v==='DOWN'?'Γåô':'ΓåÆ';
   const directionColor=v=>v==='UP'?'var(--gn)':v==='DOWN'?'var(--rd)':'var(--gd)';
   const style=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();
   const entryTf=s.entry_timeframe||({scalp:'5m',day:'15m',swing:'1h',hybrid:'15m'}[style]||'15m');
   const vwap=Number(s.vwap),marketPrice=Number(s.market_price||s.entry||0),vwapPct=Number.isFinite(vwap)&&vwap>0&&marketPrice>0?(marketPrice-vwap)/vwap*100:null;
   const vwapNeutral=vwapPct!==null&&Math.abs(vwapPct)<=0.05,vwapColor=vwapPct===null?'var(--mut)':vwapNeutral?'var(--gd)':vwapPct>0?'var(--gn)':'var(--rd)';
-  const vwapHTML=Number.isFinite(vwap)&&vwap>0?' · VWAP <b style="color:'+vwapColor+'">'+fmtSymbolPrice(s.symbol,vwap,s.price_precision)+'</b> <b style="color:'+vwapColor+'">'+(vwapNeutral?'→':vwapPct>0?'↑':'↓')+' '+(vwapPct>0?'+':'')+vwapPct.toFixed(2)+'%</b>':'';
-  return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b style="color:#fff">'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr,s.price_precision))+'</b> <b style="color:#fff">'+(s.atr!=null&&Number.isFinite(Number(s.atr))&&marketPrice>0?(Number(s.atr)/marketPrice*100).toFixed(2)+'%':'—')+'</b>'+fundingInlineHTML(s.funding)+vwapHTML;
+  const vwapHTML=Number.isFinite(vwap)&&vwap>0?' ┬╖ VWAP <b style="color:'+vwapColor+'">'+fmtSymbolPrice(s.symbol,vwap,s.price_precision)+'</b> <b style="color:'+vwapColor+'">'+(vwapNeutral?'ΓåÆ':vwapPct>0?'Γåæ':'Γåô')+' '+(vwapPct>0?'+':'')+vwapPct.toFixed(2)+'%</b>':'';
+  return 'Entry '+entryTf.toUpperCase()+' ┬╖ ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'ΓÇö')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> ┬╖ +DI <b style="color:var(--gn)">'+(s.di_plus==null?'ΓÇö':Number(s.di_plus).toFixed(1))+'</b> ┬╖ -DI <b style="color:var(--rd)">'+(s.di_minus==null?'ΓÇö':Number(s.di_minus).toFixed(1))+'</b> ┬╖ RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'ΓÇö')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> ┬╖ ATR(14) <b style="color:#fff">'+(s.atr==null?'ΓÇö':fmtSymbolPrice(s.symbol,s.atr,s.price_precision))+'</b> <b style="color:#fff">'+(s.atr!=null&&Number.isFinite(Number(s.atr))&&marketPrice>0?(Number(s.atr)/marketPrice*100).toFixed(2)+'%':'ΓÇö')+'</b>'+fundingInlineHTML(s.funding)+vwapHTML;
 }
 async function refreshLiveSignalIndicators(){
   if(signalMarket==='SPOT')return;
@@ -8037,15 +8044,15 @@ async function refreshLiveSignalIndicators(){
 function renderScanStatus(){
   const state=window._scanStatus;if(!state)return;
   if(state.scanning){
-    let suffix='Estimating…';
+    let suffix='EstimatingΓÇª';
     if(Number.isFinite(Number(state.startedAt))&&Number.isFinite(Number(state.estimateSeconds))&&Number(state.estimateSeconds)>0){
       const elapsed=Math.max(0,Date.now()/1000-Number(state.startedAt));
       const remaining=Math.max(0,Math.ceil(Number(state.estimateSeconds)-elapsed));
-      suffix=remaining>0?'~'+remaining+'s remaining':'Taking longer than usual…';
+      suffix=remaining>0?'~'+remaining+'s remaining':'Taking longer than usualΓÇª';
     }
-    status.textContent='Scanning… '+suffix;
+    status.textContent='ScanningΓÇª '+suffix;
   }else{
-    status.textContent=state.error?'⚠️ '+state.error:`${state.count||0} signals · ${state.scannedCount||0} pairs · ${state.lastUpdated||''}${state.autoScan?' · auto':''}`;
+    status.textContent=state.error?'ΓÜá∩╕Å '+state.error:`${state.count||0} signals ┬╖ ${state.scannedCount||0} pairs ┬╖ ${state.lastUpdated||''}${state.autoScan?' ┬╖ auto':''}`;
   }
 }
 let signalMarket = (localStorage.getItem('dailySignalMarket')||'FUTURES').toUpperCase()==='SPOT'?'SPOT':'FUTURES';
@@ -8135,7 +8142,7 @@ async function analyzeManual(){
   const d=await(await fetch('/api/analyze/'+s+'?style='+(style==='all'?'day':style))).json();
   const list=document.getElementById('signalList');
   if(!d.ok){list.innerHTML=`<div class="empty">${d.error||'Failed'}</div>`;return;}
-  if(!d.signal){const tr=d.timeframe_trends||{},ind=d.indicators||{};list.innerHTML=`<div class="card"><div class="sym">${d.symbol}</div><div class="sub">Market ${d.market_price??'—'} · max ${d.max_leverage||'—'}x</div><div class="sub">ADX ${ind.adx??'—'} · RSI ${ind.rsi??'—'}</div><div class="sub">15M ${tr['15m']||'—'} · 1H ${tr['1h']||'—'} · 4H ${tr['4h']||'—'} · 1D ${tr['1d']||'—'} · HTF ${d.bias_1d||'—'}/${d.bias_4h||'—'}</div><div class="empty">${d.message||'NO TRADE — wait for confirmation'}</div>
+  if(!d.signal){const tr=d.timeframe_trends||{},ind=d.indicators||{};list.innerHTML=`<div class="card"><div class="sym">${d.symbol}</div><div class="sub">Market ${d.market_price??'ΓÇö'} ┬╖ max ${d.max_leverage||'ΓÇö'}x</div><div class="sub">ADX ${ind.adx??'ΓÇö'} ┬╖ RSI ${ind.rsi??'ΓÇö'}</div><div class="sub">15M ${tr['15m']||'ΓÇö'} ┬╖ 1H ${tr['1h']||'ΓÇö'} ┬╖ 4H ${tr['4h']||'ΓÇö'} ┬╖ 1D ${tr['1d']||'ΓÇö'} ┬╖ HTF ${d.bias_1d||'ΓÇö'}/${d.bias_4h||'ΓÇö'}</div><div class="empty">${d.message||'NO TRADE ΓÇö wait for confirmation'}</div>
     <div class="actions"><button class="btn dim" onclick="pinManual=false;loadSignals()">Back to list</button><button class="btn dim" onclick="toggleChart('chm','${d.symbol}')">Chart</button></div><div class="chartbox" id="chm"></div></div>`;return;}
   list.innerHTML=cardHTML(d.signal)+`<div class="actions" style="padding:0 10px"><button class="btn dim" onclick="pinManual=false;loadSignals()">Back to list</button></div>`;
   speak(`${d.signal.side} ${d.signal.symbol.replace('USDT','')}`);
@@ -8197,7 +8204,7 @@ async function submitTrade(){
   if(mode==='risk')body.risk_pct=+m_risk.value||1;
   if(mode==='qty')body.quantity=+m_qty.value;
   if(body.scale_mode&&typ!=='LIMIT'){toast('Scaled orders require Limit order type');return;}
-  if(body.scale_mode&&(!Number.isInteger(body.scale_orders)||body.scale_orders<2||body.scale_orders>100)){toast('Set number of scaled orders (2–100)');return;}
+  if(body.scale_mode&&(!Number.isInteger(body.scale_orders)||body.scale_orders<2||body.scale_orders>100)){toast('Set number of scaled orders (2ΓÇô100)');return;}
   if(body.scale_mode&&(!(rangeLow>0&&rangeHigh>rangeLow))){toast('Set a valid Lower Range and Upper Range');return;}
   if(body.scale_mode&&((m_side.value==='LONG'&&rangeHigh>=(+m_mkt.value||0))||(m_side.value==='SHORT'&&rangeLow<=(+m_mkt.value||0)))){toast('LONG range must be below market; SHORT range must be above market');return;}
   if(body.scale_mode&&body.scale_orders>=2&&!confirm('Place '+body.scale_orders+' separate pending orders?'))return;
@@ -8209,13 +8216,13 @@ async function submitTrade(){
     margin_usd:mode==='margin'?+m_margin.value:null,
     quantity:mode==='qty'?+m_qty.value:null
   }:body;
-  submitBtn.disabled=true;submitBtn.textContent='Placing…';
+  submitBtn.disabled=true;submitBtn.textContent='PlacingΓÇª';
   try{
     const requestUrl=dcaParent?('/api/trades/'+encodeURIComponent(dcaParent)+'/dca'):'/api/trades';
     const response=await fetch(requestUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody)});
     const d=await response.json();
-    if(response.ok&&d.ok){closeModal();toast(d.exchange_placing?'Exchange order queued · syncing':(d.pending?(dcaParent?'DCA submitted · waiting for exchange fill':'Limit order placed'):(dcaParent?'DCA added':(d.auto_dca?'Auto DCA added':(d.duplicate?'Position updated':'Trade opened')))));speak(m_symbol.value.replace('USDT','')+(dcaParent?(d.pending?' DCA submitted':' DCA added'):' opened'));if(d.account)setAcc(d.account);pinManual=false;showTab('trades');}
-    else{const detail=Array.isArray(d.detail)?d.detail.map(x=>x.msg||x.loc?.join('.')).join(', '):d.detail;const venueErrors=Object.entries(d.exchange_results||{}).map(([name,row])=>name.toUpperCase()+': '+(row.reason||row.status||'REJECTED'));const message=[d.error||detail||('Order failed · HTTP '+response.status),...venueErrors.filter(x=>!(d.error||'').includes(x))].join(' — ');toast(message,8000);}
+    if(response.ok&&d.ok){closeModal();toast(d.exchange_placing?'Exchange order queued ┬╖ syncing':(d.pending?(dcaParent?'DCA submitted ┬╖ waiting for exchange fill':'Limit order placed'):(dcaParent?'DCA added':(d.auto_dca?'Auto DCA added':(d.duplicate?'Position updated':'Trade opened')))));speak(m_symbol.value.replace('USDT','')+(dcaParent?(d.pending?' DCA submitted':' DCA added'):' opened'));if(d.account)setAcc(d.account);pinManual=false;showTab('trades');}
+    else{const detail=Array.isArray(d.detail)?d.detail.map(x=>x.msg||x.loc?.join('.')).join(', '):d.detail;const venueErrors=Object.entries(d.exchange_results||{}).map(([name,row])=>name.toUpperCase()+': '+(row.reason||row.status||'REJECTED'));const message=[d.error||detail||('Order failed ┬╖ HTTP '+response.status),...venueErrors.filter(x=>!(d.error||'').includes(x))].join(' ΓÇö ');toast(message,8000);}
   }catch(e){console.error('submitTrade',e);toast('Order request failed: '+(e.message||'network error'),5000);}
   finally{submitBtn.disabled=false;submitBtn.textContent='Open Trade';}
 }
@@ -8323,39 +8330,39 @@ async function loadTrades(){
   const rejectedExpanded=foldState('rejectedTradesDetails',false);
   const closedExpanded=foldState('closedTradesDetails',false);
   let h='';
-  if(pending.length){h+='<details id="pendingOrdersDetails" class="trade-section" '+(pendingExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Pending Orders ('+pending.length+')</summary><div class="section-actions"><button class="btn bad" onclick="cancelAllPending(event)">Cancel All</button></div>';h+=pending.map(t=>`<div class="list-row"><div><span><b class="side ${t.side==='LONG'?'L':'S'}">${t.side}</b> ${t.symbol} · ${t.exchange_placing?'EXCHANGE SUBMITTING':String(t.order_type||'LIMIT')} · ${t.order_type==='LIMIT'?fmtSymbolPrice(t.symbol,t.limit_price,t.price_precision):'Market'} · Value $ ${fmt(t.notional)} · Qty ${t.qty} · ${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span>${exchangeExecutionHTML(t)}</div>${t.exchange_placing?'<button class="btn dim" disabled>Placing…</button>':'<button class="btn dim" onclick="cancelPending(\''+t.id+'\')">Cancel</button>'}</div>`).join('');h+='</details>';}
-  if(rejected.length){h+='<details id="rejectedTradesDetails" class="trade-section" '+(rejectedExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Exchange Rejected ('+rejected.length+')</summary><div class="section-actions"><button class="btn bad" onclick="clearRejectedTrades(event)">Clear Rejected</button></div>';h+=rejected.map(t=>'<div class="list-row"><div><b class="side '+(t.side==='LONG'?'L':'S')+'">'+t.side+'</b> '+t.symbol+' · REJECTED · '+String(t.exchange_execution_error||'Exchange did not accept the order').slice(0,160)+exchangeExecutionHTML(t)+'</div></div>').join('');h+='</details>';}
+  if(pending.length){h+='<details id="pendingOrdersDetails" class="trade-section" '+(pendingExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Pending Orders ('+pending.length+')</summary><div class="section-actions"><button class="btn bad" onclick="cancelAllPending(event)">Cancel All</button></div>';h+=pending.map(t=>`<div class="list-row"><div><span><b class="side ${t.side==='LONG'?'L':'S'}">${t.side}</b> ${t.symbol} ┬╖ ${t.exchange_placing?'EXCHANGE SUBMITTING':String(t.order_type||'LIMIT')} ┬╖ ${t.order_type==='LIMIT'?fmtSymbolPrice(t.symbol,t.limit_price,t.price_precision):'Market'} ┬╖ Value $ ${fmt(t.notional)} ┬╖ Qty ${t.qty} ┬╖ ${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span>${exchangeExecutionHTML(t)}</div>${t.exchange_placing?'<button class="btn dim" disabled>PlacingΓÇª</button>':'<button class="btn dim" onclick="cancelPending(\''+t.id+'\')">Cancel</button>'}</div>`).join('');h+='</details>';}
+  if(rejected.length){h+='<details id="rejectedTradesDetails" class="trade-section" '+(rejectedExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Exchange Rejected ('+rejected.length+')</summary><div class="section-actions"><button class="btn bad" onclick="clearRejectedTrades(event)">Clear Rejected</button></div>';h+=rejected.map(t=>'<div class="list-row"><div><b class="side '+(t.side==='LONG'?'L':'S')+'">'+t.side+'</b> '+t.symbol+' ┬╖ REJECTED ┬╖ '+String(t.exchange_execution_error||'Exchange did not accept the order').slice(0,160)+exchangeExecutionHTML(t)+'</div></div>').join('');h+='</details>';}
   window._tradeCache=Object.fromEntries((d.trades||[]).map(t=>[String(t.id),t]));
   if(open.length){h+='<details id="openTradesDetails" class="trade-section" '+(openExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Running Trades ('+open.length+')</summary>';h+=open.map(t=>{
     const L=t.side==='LONG';const up=(t.unrealized_pnl||0)>=0;
-    const trail=t.callback_rate?(t.callback_rate+'%'):((t.trailing_pct||0)?(t.trailing_pct+'%'):'—');
+    const trail=t.callback_rate?(t.callback_rate+'%'):((t.trailing_pct||0)?(t.trailing_pct+'%'):'ΓÇö');
     return `<article data-trade-id="${t.id}" class="card ${L?'L':'S'}${t.hit?' hit':''}">
       <div class="head"><div><span class="side ${L?'L':'S'}">${t.side}</span><span class="sym">${t.symbol}</span>
         <span class="tag">${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span><span class="tag">${t.margin_mode||'CROSS'}</span><span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span>
         ${tradePriceChangeTags(t,false)}
-        <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'% 24H'}</span>
+        <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'ΓÇö':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'% 24H'}</span>
         ${t.auto_trade?'<span class="tag" style="background:#164e3b;color:#6ee7b7">BOT</span>':''}
         ${t.hit?`<span class="tag" style="background:#fbbf24;color:#111">${t.hit}</span>`:''}
         ${(t.dca_count||0)?`<span class="tag">DCA ${t.dca_count}</span>`:''}</div>
         <div class="score" style="color:${up?'var(--gn)':'var(--rd)'}">${up?'+':''}$${fmt(t.unrealized_pnl||0)}</div></div>
-${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8px;margin:8px 0;border-radius:8px">⚠ '+t.analysis_alert+'</div>':''}
+${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8px;margin:8px 0;border-radius:8px">ΓÜá '+t.analysis_alert+'</div>':''}
       ${t.last_dca_rejection?'<div class="hint" style="border:1px solid #d9a441;padding:8px;margin:8px 0;border-radius:8px">DCA not placed: '+String(t.last_dca_rejection).slice(0,200)+'</div>':''}
-      ${t.auto_dca_pending?'<div class="hint" style="border:1px solid #22d3ee;padding:8px;margin:8px 0;border-radius:8px">DCA submitted · waiting for exchange fill confirmation</div>':''}
-      ${t.trailing_recommendation&&!t.exchange_executions?'<div class="hint" style="border:1px solid #22d3ee;padding:8px;margin:8px 0;border-radius:8px">Suggested trailing: activate at +'+t.trailing_recommendation.activation_profit_pct+'% profit · callback '+t.trailing_recommendation.callback_pct+'% <button class="btn dim" onclick="applySuggestedTrail(\''+t.id+'\','+t.trailing_recommendation.activation_profit_pct+','+t.trailing_recommendation.callback_pct+')">Apply</button></div>':''}
+      ${t.auto_dca_pending?'<div class="hint" style="border:1px solid #22d3ee;padding:8px;margin:8px 0;border-radius:8px">DCA submitted ┬╖ waiting for exchange fill confirmation</div>':''}
+      ${t.trailing_recommendation&&!t.exchange_executions?'<div class="hint" style="border:1px solid #22d3ee;padding:8px;margin:8px 0;border-radius:8px">Suggested trailing: activate at +'+t.trailing_recommendation.activation_profit_pct+'% profit ┬╖ callback '+t.trailing_recommendation.callback_pct+'% <button class="btn dim" onclick="applySuggestedTrail(\''+t.id+'\','+t.trailing_recommendation.activation_profit_pct+','+t.trailing_recommendation.callback_pct+')">Apply</button></div>':''}
       ${marketSummaryHTML(t)}
       ${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}
       ${t.exchange_close_error?'<div class="hint" style="color:var(--rd)">Close failed: '+String(t.exchange_close_error).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))+'</div>':''}
       ${t.exchange_dca_error?'<div class="hint" style="color:var(--rd)">DCA failed: '+String(t.exchange_dca_error).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))+'</div>':''}
       <div class="vals">
         <div><em>Average Entry</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div>
-        <div><em>Mark Price</em><strong>${t.current_price==null?'—':fmtSymbolPrice(t.symbol,t.current_price,t.price_precision)}</strong></div>
+        <div><em>Mark Price</em><strong>${t.current_price==null?'ΓÇö':fmtSymbolPrice(t.symbol,t.current_price,t.price_precision)}</strong></div>
         <div><em>Position Value</em><strong>${fmt((Number(t.current_price||t.entry)||0)*Math.abs(Number(t.qty)||0))}</strong></div>
-        <div><em>${t.exchange_executions?'Venue Liq.':'Liquidation Price'}</em><strong>${tradeLiquidationValue(t)?fmtSymbolPrice(t.symbol,tradeLiquidationValue(t),t.price_precision):"—"}</strong></div>
+        <div><em>${t.exchange_executions?'Venue Liq.':'Liquidation Price'}</em><strong>${tradeLiquidationValue(t)?fmtSymbolPrice(t.symbol,tradeLiquidationValue(t),t.price_precision):"ΓÇö"}</strong></div>
         <div class="trade-levels">
-          <div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div>
-          <div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div>
-          <div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div>
-          ${t.tp3?'<div><em>TP3 %</em><strong>'+fmtSymbolPrice(t.symbol,t.tp3,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp3)-Number(t.entry)):(Number(t.entry)-Number(t.tp3)))/Number(t.entry)*100).toFixed(2):'—')+'%</strong></div>':''}
+          <div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} ┬╖ ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'ΓÇö'}%</strong></div>
+          <div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} ┬╖ ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'ΓÇö'}%</strong></div>
+          <div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' ┬╖ '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'ΓÇö')+'%':'ΓÇö'}</strong></div>
+          ${t.tp3?'<div><em>TP3 %</em><strong>'+fmtSymbolPrice(t.symbol,t.tp3,t.price_precision)+' ┬╖ '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp3)-Number(t.entry)):(Number(t.entry)-Number(t.tp3)))/Number(t.entry)*100).toFixed(2):'ΓÇö')+'%</strong></div>':''}
         </div>
         <div><em>${t.exchange_executions?'Reference Margin':'Margin'}</em><strong>${fmt(t.margin)}</strong></div>
         <div><em>${t.exchange_executions?'Reference Qty':'Qty'}</em><strong>${fmtQty(t.qty,t.qty_step)}</strong></div>
@@ -8364,17 +8371,17 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
         ${t.realized_pnl!=null?'<div><em>Realized PnL</em><strong class="'+(Number(t.realized_pnl)>=0?'up':'dn')+'">'+(Number(t.realized_pnl)>=0?'+':'')+fmt(t.realized_pnl)+'</strong></div>':''}
         <div><em>Fee</em><strong class="dn">-${tradeFeeSummary(t).fee.toFixed(2)} ${tradeFeeSummary(t).pct.toFixed(2)}%</strong></div>
         <div><em>Net PnL</em><strong class="${(Number(t.unrealized_pnl||0)+Number(t.realized_pnl||0))>=0?'up':'dn'}">${(Number(t.unrealized_pnl||0)+Number(t.realized_pnl||0)>=0?'+':'-')}${fmt(Math.abs(Number(t.unrealized_pnl||0)+Number(t.realized_pnl||0)))}</strong></div>
-        <div><em>Liq. Distance</em><strong>${t.liquidation_distance_pct==null?"—":fmt(t.liquidation_distance_pct)+"%"}</strong></div>
-        <div><em>Max Drawdown</em><strong class="dn">${t.max_drawdown_pct==null?'—':fmt(t.max_drawdown_pct)+'%'}</strong></div>
-        <div><em>Trail</em><strong>${trail}${t.trailing_active?" · ACTIVE":""}</strong></div>
-        <div class="trade-time"><em>Opened</em><strong>${(t.opened_at||t.filled_at||t.created_at)?new Date(t.opened_at||t.filled_at||t.created_at).toLocaleString():'—'}</strong></div>
+        <div><em>Liq. Distance</em><strong>${t.liquidation_distance_pct==null?"ΓÇö":fmt(t.liquidation_distance_pct)+"%"}</strong></div>
+        <div><em>Max Drawdown</em><strong class="dn">${t.max_drawdown_pct==null?'ΓÇö':fmt(t.max_drawdown_pct)+'%'}</strong></div>
+        <div><em>Trail</em><strong>${trail}${t.trailing_active?" ┬╖ ACTIVE":""}</strong></div>
+        <div class="trade-time"><em>Opened</em><strong>${(t.opened_at||t.filled_at||t.created_at)?new Date(t.opened_at||t.filled_at||t.created_at).toLocaleString():'ΓÇö'}</strong></div>
         <div class="trade-time"><em>Time</em><strong>${durationShort(t.opened_at||t.filled_at||t.created_at,new Date().toISOString(),null)}</strong></div>
       </div>
       ${marketStructureHTML(t.market_structure,t.price_precision)}
       ${dcaReferenceHTML(t)}
       <div class="actions">
-        <button class="btn good" ${t.exchange_action_in_progress==='DCA'?'disabled':''} onclick="addDcaTrade('${t.id}')">${t.exchange_action_in_progress==='DCA'?'Adding…':'Add Trade / DCA'}</button>
-        <button class="btn bad" ${t.exchange_action_in_progress==='CLOSE'?'disabled':''} onclick="closeTrade('${t.id}')">${t.exchange_action_in_progress==='CLOSE'?'Closing…':'Close'}</button>
+        <button class="btn good" ${t.exchange_action_in_progress==='DCA'?'disabled':''} onclick="addDcaTrade('${t.id}')">${t.exchange_action_in_progress==='DCA'?'AddingΓÇª':'Add Trade / DCA'}</button>
+        <button class="btn bad" ${t.exchange_action_in_progress==='CLOSE'?'disabled':''} onclick="closeTrade('${t.id}')">${t.exchange_action_in_progress==='CLOSE'?'ClosingΓÇª':'Close'}</button>
         ${exchangeHasPendingOrders(t)?`<button class="btn dim" onclick="cancelPending('${t.id}')">Cancel Pending Remainder</button>`:''}
         ${'<button class="btn dim" onclick="trailPrompt(\''+t.id+'\','+(t.callback_rate||t.trailing_pct||0)+','+(t.trailing_activation_price||0)+')">Trailing Stop</button>'}
         <button class="btn dim" onclick="editLevels('${t.id}',${t.stop_loss},${t.tp1},${t.tp2||0})">SL/TP</button>
@@ -8389,10 +8396,10 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
     const roiNetPnl=(t.pnl_source||'')==='exchange_fills_fees_funding'?pnl:(pnl-feeSummary.fee);
     const roiPct=t.pnl_sync_pending||!(marginValue>0)?null:(roiNetPnl/marginValue*100);
     const pnlLabel=t.exchange_executions&&t.pnl_sync_pending?'Sync Pending':((pnl>=0?'+':'')+fmt(pnl));
-    const openedStamp=t.opened_at||t.filled_at||t.created_at;const openedAt=openedStamp?new Date(openedStamp).toLocaleString():'—';
-    const closedAt=t.closed_at?new Date(t.closed_at).toLocaleString():'—';
+    const openedStamp=t.opened_at||t.filled_at||t.created_at;const openedAt=openedStamp?new Date(openedStamp).toLocaleString():'ΓÇö';
+    const closedAt=t.closed_at?new Date(t.closed_at).toLocaleString():'ΓÇö';
     const tradeAmount=Array.isArray(t.dca_history)&&t.dca_history.length?t.dca_history.reduce((sum,x)=>sum+(Number(x.notional)||0),0):(Number(t.notional)||((Number(t.entry)||0)*(Number(t.qty)||0)));
-    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'—':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} ${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} · ${(()=>{const hit=String(t.hit||'').toUpperCase();const r=String(hit&&hit!=='EXCHANGE_POSITION_CLOSED'?hit:(t.close_reason||hit||'')).toUpperCase();const label=({SL_TRAILING:'Trailing SL',TP_TRAILING:'Profit-lock · Trail SL',TP1_TRAILING:'TP1 hit · Trail SL',TP2_TRAILING:'TP2 hit · Trail SL',TP3_TRAILING:'TP3 hit · Trail SL',SCALP_TP_TRAILING:'Scalp · Trail SL',STOP_LOSS:'SL · Direct',SL:'SL · Direct',TP1:'TP1 hit',TP2:'TP2 hit',TP3:'TP3 hit',TAKE_PROFIT:'TP hit',AUTO_SIGNAL_EXIT:'Opposite signal exit',OPPOSITE_SIGNAL_EXIT:'Opposite signal exit',MANUAL_EXIT:'Manual exit',LIQUIDATION:'Liquidation'}[r]||(r==='EXCHANGE_POSITION_CLOSED'?(Object.values(t.exchange_executions||{}).some(x=>x.close_history_pending)?'Exchange close · syncing':'Exchange close · source unknown'):(r||'Closed').replace(/_/g,' ')));return r==='OPPOSITE_SIGNAL_EXIT'&&t.exit_reason_detail?label+' · '+t.exit_reason_detail:label;})()}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Average Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'—'}</strong></div><div><em>Quantity</em><strong>${fmtQty(t.qty,t.qty_step)}</strong></div><div><em>Position Value</em><strong>${fmt(exit*Math.abs(Number(t.qty)||0))} USDT</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-performance"><div><em>PNL %</em><strong class="${marginValue>0?(pnl/marginValue>=0?'up':'dn'):(pnl>=0?'up':'dn')}">${marginValue>0?(pnl/marginValue*100).toFixed(2)+'%':'—'}</strong></div><div><em>Fee</em><strong class="dn">-${feeSummary.fee.toFixed(2)} ${feeSummary.pct.toFixed(2)}%</strong></div><div><em>ROI %</em><strong class="${roiPct===null?'':(roiPct>=0?'up':'dn')}">${roiPct===null?'—':roiPct.toFixed(2)+'%'}</strong></div><div><em>Max Drawdown</em><strong class="dn">${t.max_drawdown_pct==null?'—':fmt(t.max_drawdown_pct)+'%'}</strong></div></div><div class="trade-levels"><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} · ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} · ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'—'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'—')+'%':'—'}</strong></div>${t.tp3?'<div><em>TP3 %</em><strong>'+fmtSymbolPrice(t.symbol,t.tp3,t.price_precision)+' · '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp3)-Number(t.entry)):(Number(t.entry)-Number(t.tp3)))/Number(t.entry)*100).toFixed(2):'—')+'%</strong></div>':''}</div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}${dcaReferenceHTML(t)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
+    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'ΓÇö'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'ΓÇö':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} ${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} ┬╖ ${(()=>{const hit=String(t.hit||'').toUpperCase();const r=String(hit&&hit!=='EXCHANGE_POSITION_CLOSED'?hit:(t.close_reason||hit||'')).toUpperCase();const label=({SL_TRAILING:'Trailing SL',TP_TRAILING:'Profit-lock ┬╖ Trail SL',TP1_TRAILING:'TP1 hit ┬╖ Trail SL',TP2_TRAILING:'TP2 hit ┬╖ Trail SL',TP3_TRAILING:'TP3 hit ┬╖ Trail SL',SCALP_TP_TRAILING:'Scalp ┬╖ Trail SL',STOP_LOSS:'SL ┬╖ Direct',SL:'SL ┬╖ Direct',TP1:'TP1 hit',TP2:'TP2 hit',TP3:'TP3 hit',TAKE_PROFIT:'TP hit',AUTO_SIGNAL_EXIT:'Opposite signal exit',OPPOSITE_SIGNAL_EXIT:'Opposite signal exit',MANUAL_EXIT:'Manual exit',LIQUIDATION:'Liquidation'}[r]||(r==='EXCHANGE_POSITION_CLOSED'?(Object.values(t.exchange_executions||{}).some(x=>x.close_history_pending)?'Exchange close ┬╖ syncing':'Exchange close ┬╖ source unknown'):(r||'Closed').replace(/_/g,' ')));return r==='OPPOSITE_SIGNAL_EXIT'&&t.exit_reason_detail?label+' ┬╖ '+t.exit_reason_detail:label;})()}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Average Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'ΓÇö'}</strong></div><div><em>Quantity</em><strong>${fmtQty(t.qty,t.qty_step)}</strong></div><div><em>Position Value</em><strong>${fmt(exit*Math.abs(Number(t.qty)||0))} USDT</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-performance"><div><em>PNL %</em><strong class="${marginValue>0?(pnl/marginValue>=0?'up':'dn'):(pnl>=0?'up':'dn')}">${marginValue>0?(pnl/marginValue*100).toFixed(2)+'%':'ΓÇö'}</strong></div><div><em>Fee</em><strong class="dn">-${feeSummary.fee.toFixed(2)} ${feeSummary.pct.toFixed(2)}%</strong></div><div><em>ROI %</em><strong class="${roiPct===null?'':(roiPct>=0?'up':'dn')}">${roiPct===null?'ΓÇö':roiPct.toFixed(2)+'%'}</strong></div><div><em>Max Drawdown</em><strong class="dn">${t.max_drawdown_pct==null?'ΓÇö':fmt(t.max_drawdown_pct)+'%'}</strong></div></div><div class="trade-levels"><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} ┬╖ ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'ΓÇö'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} ┬╖ ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'ΓÇö'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' ┬╖ '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'ΓÇö')+'%':'ΓÇö'}</strong></div>${t.tp3?'<div><em>TP3 %</em><strong>'+fmtSymbolPrice(t.symbol,t.tp3,t.price_precision)+' ┬╖ '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp3)-Number(t.entry)):(Number(t.entry)-Number(t.tp3)))/Number(t.entry)*100).toFixed(2):'ΓÇö')+'%</strong></div>':''}</div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}${dcaReferenceHTML(t)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
   }).join('');h+='</details>';}
   patchTradeList(h||'<div class="empty">No trades</div>');
   for(const oldNode of openCharts){const fresh=document.getElementById(oldNode.id);if(fresh)fresh.replaceWith(oldNode);}
@@ -8413,7 +8420,7 @@ function addDcaTrade(id){
   };
   window._dcaParentTradeId=String(id);
   openModal(signal);
-  mTitle.textContent='Add Trade / DCA · '+t.symbol;
+  mTitle.textContent='Add Trade / DCA ┬╖ '+t.symbol;
   m_mm.value=t.margin_mode||'CROSS';
   m_lev.value=Number(t.leverage)||20;
   m_lev.removeAttribute('max');
@@ -8435,7 +8442,7 @@ function syncBinanceDesignOptions(){
  const selected=selectedBinanceDesign();
  select.replaceChildren(...Object.entries(BINANCE_SHARE_DESIGNS).map(([id,meta],index)=>{
   const option=document.createElement('option');option.value=id;
-  option.textContent=(index+1).toString().padStart(2,'0')+' · '+meta.label;
+  option.textContent=(index+1).toString().padStart(2,'0')+' ┬╖ '+meta.label;
   return option;
  }));
  select.value=selected;
@@ -8475,7 +8482,7 @@ function drawShareCard(t){
  txt('DAILY SIGNAL',68,105,29,'#f4f7fb','800');txt('TRADE PERFORMANCE',68,134,15,'#91a2ba','600');txt('LIVE TRADE CARD',832,103,14,gold,'700','right');
  rr(64,166,772,112,20,'#121f32','#2a3b53');
  const side=String(t.side||'').toUpperCase(),sideColor=side==='LONG'?green:red;
- txt(t.symbol||'—',90,220,42,'#f5f7fb','800');rr(90,236,116,27,9,side==='LONG'?'#123b35':'#421c2b');txt(side,104,256,16,sideColor,'800');
+ txt(t.symbol||'ΓÇö',90,220,42,'#f5f7fb','800');rr(90,236,116,27,9,side==='LONG'?'#123b35':'#421c2b');txt(side,104,256,16,sideColor,'800');
  txt(closed?'CLOSED':'RUNNING',810,252,16,closed?'#b9c5d5':'#63c9e6','700','right');
  txt(t.exchange_executions?'EXCHANGE P&L':'TRADE P&L',90,337,16,'#91a2ba','700');
  txt((positive?'+':'-')+'$'+fmt(Math.abs(pnl)),90,420,70,positive?green:red,'800');
@@ -8484,8 +8491,8 @@ function drawShareCard(t){
  rr(64,470,772,286,18,'#0e1929','#26364d');
  rows.forEach((r,i)=>{const col=i%2,row=Math.floor(i/2),x=94+col*365,y=520+row*78;txt(r[0],x,y,14,'#8fa1b9','700');txt(r[1],x,y+34,25,'#edf3ff','700');});
  ctx.strokeStyle='#2b3b52';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(64,790);ctx.lineTo(836,790);ctx.stroke();
- txt((t.hit||(closed?'CLOSED':'RUNNING'))+' · '+(t.margin_mode||'CROSS'),90,827,16,'#c5d0df','700');
- const stamp=t.created_at?shareCardTimestamp(t.created_at):'—';txt('Opened '+stamp+(closed&&t.closed_at?' · Closed '+shareCardTimestamp(t.closed_at):''),90,854,14,'#8799b2','500');
+ txt((t.hit||(closed?'CLOSED':'RUNNING'))+' ┬╖ '+(t.margin_mode||'CROSS'),90,827,16,'#c5d0df','700');
+ const stamp=t.created_at?shareCardTimestamp(t.created_at):'ΓÇö';txt('Opened '+stamp+(closed&&t.closed_at?' ┬╖ Closed '+shareCardTimestamp(t.closed_at):''),90,854,14,'#8799b2','500');
  rr(64,888,772,250,20,'#111d2d','#33445a');txt('JOIN OUR EXCHANGE COMMUNITY',450,922,16,'#f2f5fa','700','center');
  const bybitQr='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAIAAAC2BqGFAAAEEUlEQVR42u2dUW/jMAyD28P9/7/cexgwDIVLkFR6i5vPb21TL9UoipJl5/54PG6M948/mABDY2gGhsbQGJqBoTE0A0OfdfzVH9/v93TGr1Tz+4tPL3+++f3+U3a6vFjfyXIGPa15/+kPB9HnRrTzv9J4caDxCu9LeE7QKnzuHb8dRBMML04d2keWzqU9PQpEjqfPi716fv+Hg+itEF0DZKL2ltc4kVP/lYmEhaMJhlDHm+Z98uhX5PD1Uvvyq6lSWf1/KAJEb4XoQkVpeefouQjgx0bgA+UjiD4Togt2M+XdEp66uOGUPopax6tbOorZQTTB8LPG/U0tYWYRcskDUSASXzHXCnSwBdGfhWiNOAEcHbscFWVWKsT9a3mn/WbpkaZeBNEEQ6gjimw+22h+cKSr9vRIXB/Fh1DHhrUOR0tFasyJKtpFli+LezDFX+3oIJpgeCnq8LWnjgxODIzcX5OPU1l99RVnlb3IHkH0ORBd1xk6cSai66RcqZ3Md6BJVQREEwwJhksfLxpcbnK5Wnt60T460drzCUH0KTNDX2CZAPEX6PQMTq2jC6eO18LRBMPrjWaFJfpKJL1rSbvkIrOhQF/s8xWIvkZm+ATSAgtzAadj49f7UXEGjv5QeecnLHpzXITHeUtu1ExStJyBaOQd1OHrpKj/atKONVklWM7gNJfO28ZA9DkSliWinVA2l2VRS1iEuHrruVmxAdEEQ6ijKD5EvuzXUuZ7tc1Cqx/SIwIB0bvVOsxUyil9TLo+RPWu2+9W7ygA0QRDMkO9LdCRz+YuPl9HF0c4TdYMfTuA6K0yQxEoovKFo7QmZcxI7UUNmN2VIJpgeM3MMKoBOXvYozpUtIbt536TNRQ2C20u7zR8Jqmgk4jqRcLlGvbTNcWxnfNUEETvI+9Snd+xW9Q4Gwm7Sf5SlF9ANPLustRRaJ2oDjAPyA45mGzjT0VmuKG88+sMZttrUZoo2r30DAee5OJ7LYgmGF6KOvyDJKNTk953HmtxfJJDL/PGMBB9pmDonKujs6bD8ejsGehW14YJLYgmGEIdEQ84HS1Rmjc5D9BZa4/oUf98ikr7IFpHP6d3OHKRoldRtHtFT8OaPOsLjiYYQh2OvzvnaHUbI4QXR8dUFPLfyRsnKQKIPlNmWFQbuk+djbTz3DLailvsyAPRBEOoo87uIk8szhuMyMdJJid7eMkMd0N0lLlp+NRLcGZ3s3NNcRiR1qwEw20RPcT+LVlGihr0nR0u5jnGRcICopF3UMevjKhbxX+OZNTi77S/dtEVRJ8Y0f66b9RRGD2vY6kXJ88kiQ7qo9ZBMGT41DF55uzSyxzHjx4Cq8+PrlPBgjNB9C+Pdz0KlQGiMTSGZmBoDM3A0BgaQzMw9C7jH237qCalKPU7AAAAAElFTkSuQmCC',binanceQr='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcCAIAAAAF2lUaAAADXklEQVR42u3dwQ6jMAyE4WW17//K3WsvSFj2BEK//1hRoBnZUyfBHJ/P5w/exV9DQFQQFUQFUUFUooKoICqICqICqL+Ov+uHHQcx/iFz+acO9e6Mo99dv7q/XSulRg3kSr9gqjYw1OrOb3qMR3fql73+5xT93N2/vS4iVTpF0TF3p5azfVVLznzvERdeOVa359P1Z2JcROp0i+Iir09NcGUb1Xr0SvHJ2pokQqiEhU8dZL0fOwVH63eW3q+WqSCqETFb3nqSv/oXKtTsyZ+b3rcRKr0C6JiD09N7GXt7CG64n9Xzp/4PD1uIlX6BVGxn6c+YT6zusaZOL46PneNm0iVfkFUPNdTq2uQnfNcWaesrmueHT/lhZ09TYn9UCJV+gVR8VxP7XhJ1RsS66adZ2Om9jp1xk2kgqhExfs9tVOTfR9zZQ42/Xzq1O+qfndq/lmkSr8gKm7nWNljr+MfVd9dec+J63a8X6RKvyAqnlunTu1x7XjSVH+GqbXhld+t3rNIlX5BVDy3Tu3k/U5/wU5/3WrNnX4GZmo+gKdKvyAq3umpiXe8pD2v4+udWjkxHyBSpV8QFY9i7F1vU+uOiZ77K/stTI1Jx19FqvQLouK5njpVI1Y9b6rerV7rrl4NU9cVqdIviIq969SVdVu1Bq0+qzpV+071uBCpICpR8f46dcpHr3jMVO/AznkS+5ZFKohKVPyWp1b9ZmoOdmp9NL33uPpfRB8lEBVEfSXH1D7YqpdM7XGd6ruUrh1XvudcpEq/ICr2rlMTvXw773RL++hKjxSpICpR8Vuemu7Jl9jL06mhp/YcJdZfRar0C6JiP09N+MrU2mdiTrjz7vTOuIlUEJWo2IJWD/1Ev730muvKPUor/5eIVOkXRMUedWq6X3zHR9N9BKt+3PmfoU4FUYmK93tqeq00XadO1YjlSYCb3oEjUqVfEBXP9dSpmvVpe2XT9zM1N67fL4hKVLzTU3fxyJU17tkeq6lzqlNBVKLi/Z56V+04VS8m+iVN9Y1Sp4KoRAVPvdN3O+uy1edQO55Xra1FKohKVLzfU1fO607Vc9V+TJ0at/NfwXtpQFSi4v2empibTXhYZ2013a84XfuKVOkXRMUtHHf1pIVIBVGJCqKCqCAqiAqiEhVEBVER4z9+nLlnh7jOBAAAAElFTkSuQmCC';
  function addQr(data,cx,label,ref,color){return new Promise(resolve=>{const img=new Image();img.onload=()=>{rr(cx-65,940,130,130,9,'#fff');ctx.drawImage(img,cx-58,947,116,116);txt(label,cx,1090,14,color,'800','center');txt('Referral: '+ref,cx,1117,13,'#e8edf5','600','center');resolve();};img.onerror=resolve;img.src=data;});}
@@ -8544,13 +8551,13 @@ function drawBinanceShareCard(t){
    const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(14,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
    const stamp=shareCardTimestamp();
    tx(stamp,180,250,27,'#e8e8e8','400',680);
-   const sym=String(t.symbol||'—').replace('/','').replace(':USDT','').replace(':USDC','').replace(':','');
+   const sym=String(t.symbol||'ΓÇö').replace('/','').replace(':USDT','').replace(':USDC','').replace(':','');
    const quote=/USDC/i.test(String(t.symbol||''))?'USDC':'USDT';
    tx(sym+' Perpetual',60,455,48,'#fff','700',820);
    const side=String(t.side||'LONG').toUpperCase();
    tx(side==='LONG'?'Long':'Short',60,520,34,side==='LONG'?green:red,'500');
    tx('|',164,520,34,'#555','400');
-   tx((lev?String(lev).replace(/\.0$/,''):'—')+'x',190,520,34,'#ddd','500');
+   tx((lev?String(lev).replace(/\.0$/,''):'ΓÇö')+'x',190,520,34,'#ddd','500');
    const qty=Number(t.qty)||0,notional=Number(t.notional)||Number(t.entry||0)*qty,margin=Number(t.margin)||(lev>0?notional/lev:0),pct=margin>0?pnl/margin*100:0;
    if(meta.pnl==='amount'||meta.pnl==='both')tx((pnl>=0?'+':'-')+fmt(Math.abs(pnl))+' '+quote,60,655,72,positive?green:red,'700',820);
    if(meta.pnl==='percent')tx((pct>=0?'+':'')+fmt(pct)+'%',60,690,70,positive?green:red,'700',820);
@@ -8576,11 +8583,11 @@ function drawBybitShareCard(t){
    c.width=1174;c.height=1696;ctx.scale(2,2);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.clearRect(0,0,587,848);ctx.drawImage(bg,0,0,587,848);
    const tx=(v,x,y,z,col,weight='500',maxWidth=0)=>{ctx.fillStyle=col;ctx.font=weight+' '+z+'px Arial,sans-serif';if(maxWidth&&ctx.measureText(String(v)).width>maxWidth)ctx.font=weight+' '+Math.max(15,Math.floor(z*maxWidth/ctx.measureText(String(v)).width))+'px Arial,sans-serif';ctx.fillText(String(v),x,y);};
    tx('Win Ratio 100% VIP Trader',80,126,20,'#fff','700',465);
-   const sym=String(t.symbol||'—').replace('/','').replace(':USDT','').replace(':','');
+   const sym=String(t.symbol||'ΓÇö').replace('/','').replace(':USDT','').replace(':','');
    tx(sym,37,222,37,'#fff','700',550);
    const side=String(t.side||'LONG').toUpperCase();
    ctx.fillStyle='#303238';ctx.beginPath();ctx.roundRect(225,190,162,35,17);ctx.fill();
-   tx((side==='LONG'?'Long':'Short')+' '+(lev||'—')+'.0X',240,215,21,side==='LONG'?green:red,'600',140);
+   tx((side==='LONG'?'Long':'Short')+' '+(lev||'ΓÇö')+'.0X',240,215,21,side==='LONG'?green:red,'600',140);
    tx(closed?'Realized P&L(USDT)':'Unrealized P&L(USDT)',37,282,21,'#85858b','500');
    tx((pnl>=0?'+':'-')+fmt(Math.abs(pnl)),37,357,63,positive?green:red,'700',330);
    tx('Entry Price',37,430,21,'#85858b','500');
@@ -8594,7 +8601,7 @@ function drawBybitShareCard(t){
  });
 }
 function shareFileName(){const t=window._sharingTrade||{};const design=shareTemplate.value==='binance'?'-'+(shareBinanceDesign.value||'binance_1'):'';return (t.symbol||'trade')+design+'-'+(t.status||'trade').toLowerCase()+'.png';}
-function shareSummary(){const t=window._sharingTrade||{},closed=t.status==='CLOSED',pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0)),exit=closed?(Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);return (t.symbol||'Trade')+' '+(t.side||'')+' · '+(closed?'Closed':'Running')+' · Entry '+fmtPrice(t.entry,t.price_precision)+' · '+(closed?'Close ':'Mark ')+fmtPrice(exit,t.price_precision)+' · PnL '+(pnl>=0?'+':'-')+'$'+fmt(Math.abs(pnl))+(t.exchange_executions?' · Exchange estimate':' · Paper trade');}
+function shareSummary(){const t=window._sharingTrade||{},closed=t.status==='CLOSED',pnl=closed?(Number(t.realized_pnl)||0):((Number(t.realized_pnl)||0)+(Number(t.unrealized_pnl)||0)),exit=closed?(Number(t.close_price)||Number(t.current_price)||0):(Number(t.current_price)||Number(t.entry)||0);return (t.symbol||'Trade')+' '+(t.side||'')+' ┬╖ '+(closed?'Closed':'Running')+' ┬╖ Entry '+fmtPrice(t.entry,t.price_precision)+' ┬╖ '+(closed?'Close ':'Mark ')+fmtPrice(exit,t.price_precision)+' ┬╖ PnL '+(pnl>=0?'+':'-')+'$'+fmt(Math.abs(pnl))+(t.exchange_executions?' ┬╖ Exchange estimate':' ┬╖ Paper trade');}
 function shareCardBlob(){return new Promise(resolve=>shareCanvas.toBlob(resolve,'image/png'));}
 async function saveShareCard(){await (window._shareCardReady||Promise.resolve());const blob=await shareCardBlob();if(!blob){toast('Could not create image');return;}const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=shareFileName();a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
 
@@ -8602,7 +8609,7 @@ async function saveShareCard(){await (window._shareCardReady||Promise.resolve())
 async function cancelPending(id){if(!confirm('Cancel pending limit order?'))return;const d=await(await fetch('/api/trades/'+id,{method:'DELETE'})).json();if(d.ok){toast('Limit order canceled');loadTrades();}else toast(d.error||'Cancel failed');}
 async function reconcileProtection(id){if(!confirm('Reconcile/cancel tracked protection orders on the closed exchange position?'))return;const r=await fetch('/api/trades/'+id+'/reconcile-protection',{method:'POST'});const d=await r.json();toast(d.ok?'Protection orders reconciled':(d.error||'Reconciliation failed'));loadTrades();}
 async function cancelAllPending(event){if(event){event.preventDefault();event.stopPropagation();}if(!confirm('Cancel ALL pending orders? Running positions will not be affected.'))return;try{const r=await fetch('/api/trades/pending',{method:'DELETE'}),d=await r.json();if(r.ok&&d.ok){toast(d.canceled+' pending orders canceled');loadTrades();}else toast(d.error||'Bulk cancel failed');}catch(e){toast('Bulk cancel failed: '+(e.message||'network error'));}}
-async function closeTrade(id){const t=(window._tradeCache||{})[String(id)]||{},linked=Object.values(t.exchange_executions||{}).some(x=>{const rows=(Array.isArray(x.entry_orders)?x.entry_orders:[x]).concat(x.add_orders||[]);return rows.some(r=>r&&r.order_id&&['OPEN','PENDING'].includes(r.status));});const promptText=linked?'This trade is linked to an exchange order. Close will send a reduce-only close to the linked exchange position even if its API toggle is OFF. Paper trade history will close only after the venue confirms. Continue?':'Close this paper trade?';if(!confirm(promptText))return;try{const response=await fetch('/api/trades/'+id+'/close',{method:'POST'}),d=await response.json();if(d.ok){toast(d.closing?'Exchange close submitted · syncing':'Closed');if(!d.closing)speak('Trade closed');if(d.account)setAcc(d.account);alertBar.style.display='none';loadTrades();loadSignals();}else toast(d.error||'Exchange close failed');}catch(e){toast('Close request failed: '+(e.message||'network error'),6000);}}
+async function closeTrade(id){const t=(window._tradeCache||{})[String(id)]||{},linked=Object.values(t.exchange_executions||{}).some(x=>{const rows=(Array.isArray(x.entry_orders)?x.entry_orders:[x]).concat(x.add_orders||[]);return rows.some(r=>r&&r.order_id&&['OPEN','PENDING'].includes(r.status));});const promptText=linked?'This trade is linked to an exchange order. Close will send a reduce-only close to the linked exchange position even if its API toggle is OFF. Paper trade history will close only after the venue confirms. Continue?':'Close this paper trade?';if(!confirm(promptText))return;try{const response=await fetch('/api/trades/'+id+'/close',{method:'POST'}),d=await response.json();if(d.ok){toast(d.closing?'Exchange close submitted ┬╖ syncing':'Closed');if(!d.closing)speak('Trade closed');if(d.account)setAcc(d.account);alertBar.style.display='none';loadTrades();loadSignals();}else toast(d.error||'Exchange close failed');}catch(e){toast('Close request failed: '+(e.message||'network error'),6000);}}
 async function applySuggestedTrail(id,activationPct,callbackPct){const t=(window._tradeCache||{})[String(id)]||{};const entry=Number(t.entry)||0;if(!(entry>0))return;const act=entry*(String(t.side).toUpperCase()==='LONG'?1+activationPct/100:1-activationPct/100);try{const r=await fetch('/api/trades/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({callback_rate:callbackPct,trailing_activation_price:act,profit_lock_enabled:true,profit_activation_pct:activationPct,profit_callback_pct:callbackPct})}),d=await r.json();if(r.ok&&d.ok){toast('Suggested trailing protection applied');loadTrades();}else toast(d.error||'Could not apply trailing');}catch(e){toast('Could not apply trailing');}}
 function suggestedCallbackRate(t){
  const existing=Number(t&&(t.callback_rate||t.trailing_pct));
@@ -8621,11 +8628,11 @@ function trailPrompt(id,cur,activation){
  const rate=Number(cur)>0?Math.max(0.1,Math.min(5,Number(cur))):suggestedCallbackRate(t);
  manageTrailRate.value=rate.toFixed(2);
  const hint=document.getElementById('manageTrailSuggestion');
- if(hint)hint.textContent=rate.toFixed(2)+'%'+(Number(t.management_atr)>0?' · ATR-based':' · analysis/style fallback');
+ if(hint)hint.textContent=rate.toFixed(2)+'%'+(Number(t.management_atr)>0?' ┬╖ ATR-based':' ┬╖ analysis/style fallback');
  manageBg.style.display='flex';
 }
 function closeManage(){manageBg.style.display='none';}
-async function saveManage(){const id=manageTradeId.value;let body={};if(manageLevelsFields.style.display!=='none'){const sl=+manageSL.value,tp1=+manageTP1.value,tp2=manageTP2.value.trim()?+manageTP2.value:null,orig=window._manageOriginalLevels||{};if(!(sl>0&&tp1>0)){toast('Enter valid Stop Loss and Take Profit');return;}if(sl!==orig.sl)body.stop_loss=sl;if(tp1!==orig.tp1)body.tp1=tp1;if((tp2??0)!==(orig.tp2??0))body.tp2=tp2;if(!Object.keys(body).length){closeManage();toast('No protection changes');return;}}else{const rate=+manageTrailRate.value;if(!Number.isFinite(rate)||rate<0||rate>5||(rate>0&&rate<0.1)){toast('Callback must be 0 or 0.1–5%');return;}body={callback_rate:rate};if(manageTrailActivation.value.trim()){const p=+manageTrailActivation.value;if(!Number.isFinite(p)||p<=0){toast('Invalid activation price');return;}body.trailing_activation_price=p;}else{body.trailing_activation_price=0;}}try{const response=await fetch('/api/trades/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await response.json();if(response.ok&&d.ok){closeManage();toast('Position protection updated');loadTrades();}else toast(d.error||'Update failed');}catch(e){toast('Could not save protection: '+(e.message||'network error'),5000);}}
+async function saveManage(){const id=manageTradeId.value;let body={};if(manageLevelsFields.style.display!=='none'){const sl=+manageSL.value,tp1=+manageTP1.value,tp2=manageTP2.value.trim()?+manageTP2.value:null,orig=window._manageOriginalLevels||{};if(!(sl>0&&tp1>0)){toast('Enter valid Stop Loss and Take Profit');return;}if(sl!==orig.sl)body.stop_loss=sl;if(tp1!==orig.tp1)body.tp1=tp1;if((tp2??0)!==(orig.tp2??0))body.tp2=tp2;if(!Object.keys(body).length){closeManage();toast('No protection changes');return;}}else{const rate=+manageTrailRate.value;if(!Number.isFinite(rate)||rate<0||rate>5||(rate>0&&rate<0.1)){toast('Callback must be 0 or 0.1ΓÇô5%');return;}body={callback_rate:rate};if(manageTrailActivation.value.trim()){const p=+manageTrailActivation.value;if(!Number.isFinite(p)||p<=0){toast('Invalid activation price');return;}body.trailing_activation_price=p;}else{body.trailing_activation_price=0;}}try{const response=await fetch('/api/trades/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await response.json();if(response.ok&&d.ok){closeManage();toast('Position protection updated');loadTrades();}else toast(d.error||'Update failed');}catch(e){toast('Could not save protection: '+(e.message||'network error'),5000);}}
 async function editLevels(id,sl,tp1,tp2){
  const t=(window._tradeCache||{})[String(id)]||{};manageTradeId.value=id;manageTitle.textContent='Stop Loss / Take Profit';
  manageTrailFields.style.display='none';manageLevelsFields.style.display='block';window._manageEntry=Number(t.entry)||0;window._manageSide=String(t.side||'LONG').toUpperCase();
@@ -8638,7 +8645,7 @@ function updateLevelEstimates(){
  const estimate=(price)=>{const p=Number(price);if(!(entry>0&&qty>0&&Number.isFinite(p)&&p>0))return null;return (p-entry)*qty*(side==='LONG'?1:-1);};
  [['manageSLUSDT',manageSL.value,'sl'],['manageTP1USDT',manageTP1.value,'tp'],['manageTP2USDT',manageTP2.value,'tp']].forEach(([id,price,kind])=>{
   const el=document.getElementById(id);if(!el)return;const pnl=estimate(price);
-  el.textContent=pnl===null?'—':(pnl>=0?'+':'−')+'$'+fmt(Math.abs(pnl))+' USDT';
+  el.textContent=pnl===null?'ΓÇö':(pnl>=0?'+':'ΓêÆ')+'$'+fmt(Math.abs(pnl))+' USDT';
   el.style.color=pnl===null?'var(--mut)':kind==='sl'?'var(--rd)':(pnl>=0?'var(--gn)':'var(--rd)');
  });
 }
@@ -8668,8 +8675,8 @@ async function requestMoversAdvanced(){
    }
   }
   if(status){
-   if(d.rate_limited)status.textContent='Binance rate limit · retrying in '+(d.retry_after_seconds||60)+'s';
-   else status.textContent=(all?'All Movers':side==='gainers'?'Top 20 Gainers':side==='losers'?'Top 20 Losers':'Top 20 Gainers + Top 20 Losers')+' · '+(d.ready||0)+' / '+(d.requested||0)+' ready · '+(d.coverage||0)+' cached'+(d.loading?' · processing in small batches':' · complete');
+   if(d.rate_limited)status.textContent='Binance rate limit ┬╖ retrying in '+(d.retry_after_seconds||60)+'s';
+   else status.textContent=(all?'All Movers':side==='gainers'?'Top 20 Gainers':side==='losers'?'Top 20 Losers':'Top 20 Gainers + Top 20 Losers')+' ┬╖ '+(d.ready||0)+' / '+(d.requested||0)+' ready ┬╖ '+(d.coverage||0)+' cached'+(d.loading?' ┬╖ processing in small batches':' ┬╖ complete');
   }
   if(advancedDataChanged)loadMovers();
   if(d.loading)setTimeout(pollMoversAdvanced,2000);
@@ -8720,17 +8727,17 @@ async function startMoversAdvanced(all){
  const top=document.getElementById('moversAdvancedBtn'),every=document.getElementById('moversAdvancedAllBtn');
  if(top)top.setAttribute('aria-pressed',String(!all));
  if(every)every.setAttribute('aria-pressed',String(!!all));
- if(status)status.textContent=all?'Loading all Movers in small batches…':window._moversAdvancedSide==='gainers'?'Loading Top 20 Gainers…':window._moversAdvancedSide==='losers'?'Loading Top 20 Losers…':'Loading Top 20 Gainers + Top 20 Losers…';
+ if(status)status.textContent=all?'Loading all Movers in small batchesΓÇª':window._moversAdvancedSide==='gainers'?'Loading Top 20 GainersΓÇª':window._moversAdvancedSide==='losers'?'Loading Top 20 LosersΓÇª':'Loading Top 20 Gainers + Top 20 LosersΓÇª';
  loadMovers();
  await requestMoversAdvanced();
 }
 
-function mvFmt(v,suffix=''){return v===null||v===undefined||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString('en-US',{maximumFractionDigits:2})+suffix;}
-function mvCompact(v){if(v===null||v===undefined||!Number.isFinite(Number(v)))return '—';const n=Number(v),a=Math.abs(n);return a>=1e9?(n/1e9).toFixed(2).replace(/\.?0+$/,'')+'B':a>=1e6?(n/1e6).toFixed(2).replace(/\.?0+$/,'')+'M':a>=1e3?(n/1e3).toFixed(2).replace(/\.?0+$/,'')+'K':n.toFixed(0);}
-function mvPrice(x){const n=Number(x.price);if(!Number.isFinite(n)||n<=0)return '—';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
+function mvFmt(v,suffix=''){return v===null||v===undefined||!Number.isFinite(Number(v))?'ΓÇö':Number(v).toLocaleString('en-US',{maximumFractionDigits:2})+suffix;}
+function mvCompact(v){if(v===null||v===undefined||!Number.isFinite(Number(v)))return 'ΓÇö';const n=Number(v),a=Math.abs(n);return a>=1e9?(n/1e9).toFixed(2).replace(/\.?0+$/,'')+'B':a>=1e6?(n/1e6).toFixed(2).replace(/\.?0+$/,'')+'M':a>=1e3?(n/1e3).toFixed(2).replace(/\.?0+$/,'')+'K':n.toFixed(0);}
+function mvPrice(x){const n=Number(x.price);if(!Number.isFinite(n)||n<=0)return 'ΓÇö';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
 function mvWords(value){return value||'No data';}
-function mvPriceValue(v){const n=Number(v);if(v===null||v===undefined||!Number.isFinite(n)||n<=0)return '—';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
-function mvPlan(a){const side=a.plan_side||'WAIT';if(side==='WAIT')return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong>WAIT</strong><small>'+mvWords(a.plan_reason||'Wait for confirmation')+'</small></div>';return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong class="'+(side==='LONG'?'up':'dn')+'">'+side+'</strong><small>Entry zone: '+mvPriceValue(a.plan_entry_low)+' – '+mvPriceValue(a.plan_entry_high)+'</small><small>Stop: '+mvPriceValue(a.plan_stop)+' · Target 1: '+mvPriceValue(a.plan_target_1)+' · Target 2: '+mvPriceValue(a.plan_target_2)+'</small><small>'+mvWords(a.plan_reason)+'</small></div>'; }
+function mvPriceValue(v){const n=Number(v);if(v===null||v===undefined||!Number.isFinite(n)||n<=0)return 'ΓÇö';return n.toLocaleString('en-US',{maximumFractionDigits:5});}
+function mvPlan(a){const side=a.plan_side||'WAIT';if(side==='WAIT')return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong>WAIT</strong><small>'+mvWords(a.plan_reason||'Wait for confirmation')+'</small></div>';return '<div class="mv-plan"><b>7-Day Trade Plan</b><strong class="'+(side==='LONG'?'up':'dn')+'">'+side+'</strong><small>Entry zone: '+mvPriceValue(a.plan_entry_low)+' ΓÇô '+mvPriceValue(a.plan_entry_high)+'</small><small>Stop: '+mvPriceValue(a.plan_stop)+' ┬╖ Target 1: '+mvPriceValue(a.plan_target_1)+' ┬╖ Target 2: '+mvPriceValue(a.plan_target_2)+'</small><small>'+mvWords(a.plan_reason)+'</small></div>'; }
 
 function loadMoreMovers(){loadMovers();}
 function loadMovers(){
@@ -8740,8 +8747,8 @@ function loadMovers(){
  const mk=(arr,up)=>arr.map(x=>{
   const a=data[x.symbol]||{},hasAnalysis=advanced&&Object.prototype.hasOwnProperty.call(data,x.symbol);
   const cell=(label,value)=>'<span class="mv-cell"><small>'+label+'</small><b>'+value+'</b></span>';
-  return `<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${hasAnalysis?`<div class="mv-advanced">${cell('Price',mvPrice(x))}${cell('24H Volume',mvCompact(x.volume))}<div class="mv-horizons">${['1','2','3','4','7'].map(n=>cell(n+'D',mvFmt(a[n+'d_pct'],'%'))).join('')}</div>${cell('7D High / Low',mvFmt(a.high_7d)+' / '+mvFmt(a.low_7d))}${cell('20D Range / Position',mvFmt(a.range_20d_pct,'%')+' · '+mvFmt(a.range_position_pct,'%'))}${cell('ATR / RSI',mvFmt(a.atr14_pct,'%')+' / '+mvFmt(a.rsi14))}${cell('ADX / +DI / -DI',mvFmt(a.adx14)+' / '+mvFmt(a.di_plus14)+' / '+mvFmt(a.di_minus14))}${cell('Momentum',mvWords(a.momentum))}${cell('Reversal Clue',mvWords(a.reversal))}${cell('7D Range Status',mvWords(a.range_status||'Waiting for data'))}${mvPlan(a)}</div>`:''}</div>`;
- }).join('')||'<div class="empty">Waiting for scan…</div>';
+  return `<div class="i" onclick="symIn.value='${x.symbol}';showTab('signals');analyzeManual()"><b>${x.symbol.replace(/(USDT|USDC)$/,'')}</b><span class="${up?'up':'dn'}">${x.change>=0?'+':''}${Number(x.change).toFixed(2)}%</span>${hasAnalysis?`<div class="mv-advanced">${cell('Price',mvPrice(x))}${cell('24H Volume',mvCompact(x.volume))}<div class="mv-horizons">${['1','2','3','4','7'].map(n=>cell(n+'D',mvFmt(a[n+'d_pct'],'%'))).join('')}</div>${cell('7D High / Low',mvFmt(a.high_7d)+' / '+mvFmt(a.low_7d))}${cell('20D Range / Position',mvFmt(a.range_20d_pct,'%')+' ┬╖ '+mvFmt(a.range_position_pct,'%'))}${cell('ATR / RSI',mvFmt(a.atr14_pct,'%')+' / '+mvFmt(a.rsi14))}${cell('ADX / +DI / -DI',mvFmt(a.adx14)+' / '+mvFmt(a.di_plus14)+' / '+mvFmt(a.di_minus14))}${cell('Momentum',mvWords(a.momentum))}${cell('Reversal Clue',mvWords(a.reversal))}${cell('7D Range Status',mvWords(a.range_status||'Waiting for data'))}${mvPlan(a)}</div>`:''}</div>`;
+ }).join('')||'<div class="empty">Waiting for scanΓÇª</div>';
  gainers.innerHTML=mk(m.gainers||[],true);losers.innerHTML=mk(m.losers||[],false);
  gainers.scrollLeft=gainScroll;losers.scrollLeft=lossScroll;
  const more=document.getElementById('moversLoadMoreBtn');if(more)more.style.display='none';
@@ -8774,21 +8781,21 @@ async function loadSignalAnalytics(){
   const ns=d.no_sl||{}, side=d.side_stats||{};
   const cells=[['Signals',d.total],['Win Rate',String(d.win_ratio||0)+'%'],['Wins',d.wins],['Losses',d.losses],
     ['TP1 Hit',d.tp1_hit],['TP2 Hit',d.tp2_hit],['TP3 Hit',d.tp3_hit],['SL Hit',d.sl_hit],
-    ['TP1 → SL',d.tp1_then_sl],['SL → TP',d.sl_then_tp],['ROI',Number(d.roi_pct||0).toFixed(3)+'%'],
+    ['TP1 ΓåÆ SL',d.tp1_then_sl],['SL ΓåÆ TP',d.sl_then_tp],['ROI',Number(d.roi_pct||0).toFixed(3)+'%'],
     ['Net PNL',money(d.net_pnl_usdt)],['LONG W / L',Number(side.LONG?.wins||0)+' / '+Number(side.LONG?.losses||0)],
     ['SHORT W / L',Number(side.SHORT?.wins||0)+' / '+Number(side.SHORT?.losses||0)],
     ['Avg / Max DD',Number(d.avg_drawdown||0).toFixed(3)+'% / '+Number(d.max_drawdown||0).toFixed(3)+'%'],
-    ['Signal Profit Factor',d.profit_factor==null?'—':Number(d.profit_factor).toFixed(3)],
+    ['Signal Profit Factor',d.profit_factor==null?'ΓÇö':Number(d.profit_factor).toFixed(3)],
     ['Expectancy / Signal',money(d.expectancy_usdt)],
-    ['LONG PF',side.LONG?.profit_factor==null?'—':Number(side.LONG.profit_factor).toFixed(3)],
-    ['SHORT PF',side.SHORT?.profit_factor==null?'—':Number(side.SHORT.profit_factor).toFixed(3)],
+    ['LONG PF',side.LONG?.profit_factor==null?'ΓÇö':Number(side.LONG.profit_factor).toFixed(3)],
+    ['SHORT PF',side.SHORT?.profit_factor==null?'ΓÇö':Number(side.SHORT.profit_factor).toFixed(3)],
     ['Unique Coins',d.unique_coins],['Running',d.running],['Expired',d.expired]];
   const root=document.getElementById('signalAnalyticsStats');
   if(root)root.innerHTML=cells.map(([label,value])=>'<div class="metric"><label>'+label+'</label><b>'+analyticsEsc(value??0)+'</b></div>').join('');
   const bestHours=document.getElementById('signalAnalyticsBestHours');
   const hourRows=d.top_entry_hours_dhaka||[];
-  if(bestHours)bestHours.innerHTML='<div class="analytics-subhead">Best Entry Hours · Dhaka Time (BDT)</div>'+
-    (hourRows.length?'<div class="analytics-roi-grid">'+hourRows.map((h,i)=>'<div class="metric"><label>#'+(i+1)+' · '+String(h.hour).padStart(2,'0')+':00–'+String(h.hour).padStart(2,'0')+':59</label><b>'+Number(h.win_rate||0).toFixed(1)+'% Win Rate</b><small>'+h.wins+' Wins / '+h.losses+' Losses · '+h.signals+' Signals</small></div>').join('')+'</div>':'<div class="hint">Not enough resolved signals yet. Each hour needs at least 2 resolved signals to qualify.</div>');
+  if(bestHours)bestHours.innerHTML='<div class="analytics-subhead">Best Entry Hours ┬╖ Dhaka Time (BDT)</div>'+
+    (hourRows.length?'<div class="analytics-roi-grid">'+hourRows.map((h,i)=>'<div class="metric"><label>#'+(i+1)+' ┬╖ '+String(h.hour).padStart(2,'0')+':00ΓÇô'+String(h.hour).padStart(2,'0')+':59</label><b>'+Number(h.win_rate||0).toFixed(1)+'% Win Rate</b><small>'+h.wins+' Wins / '+h.losses+' Losses ┬╖ '+h.signals+' Signals</small></div>').join('')+'</div>':'<div class="hint">Not enough resolved signals yet. Each hour needs at least 2 resolved signals to qualify.</div>');
   const adv=document.getElementById('signalAnalyticsAdvancedStats');
   const targetPnl=d.target_scenarios||{};
   if(adv)adv.innerHTML='<div class="analytics-subhead">No-SL Shadow Analysis</div>'+
@@ -8803,9 +8810,9 @@ async function loadSignalAnalytics(){
     '<div class="metric"><label>Avg / Max Favorable Move</label><b>'+Number(ns.average_favorable_move||0).toFixed(3)+'% / '+Number(ns.maximum_favorable_move||0).toFixed(3)+'%</b></div></div>'+
     '<div class="hint">'+analyticsEsc(ns.warning||'MFE-based shadow estimate from scan snapshots; not an executable no-SL strategy result.')+'</div>';
   const diag=document.getElementById('signalAnalyticsDiag'),last=d.last_scan;
-  if(diag)diag.textContent=last?('Last scan: '+Number(last.received||0)+' received · '+Number(last.added||0)+' recorded · '+Number(last.duplicates||0)+' duplicate · '+Number(last.rejected||0)+' invalid'):'Waiting for a completed scan';
+  if(diag)diag.textContent=last?('Last scan: '+Number(last.received||0)+' received ┬╖ '+Number(last.added||0)+' recorded ┬╖ '+Number(last.duplicates||0)+' duplicate ┬╖ '+Number(last.rejected||0)+' invalid'):'Waiting for a completed scan';
   const recent=document.getElementById('signalAnalyticsRecent');
-  if(recent){const rows=d.recent||[];recent.innerHTML=rows.length?rows.slice(0,12).map(r=>'<div class="list-row"><span><b>'+analyticsEsc(r.symbol)+'</b> <small>'+analyticsEsc(r.side)+' · '+analyticsEsc(r.style)+' · DD '+Number(r.max_adverse_pct||0)+'%</small></span><b>'+analyticsEsc(r.result||r.final_status||'RUNNING')+'</b></div>').join(''):'<div class="empty">No tracked signals match these filters.</div>';}
+  if(recent){const rows=d.recent||[];recent.innerHTML=rows.length?rows.slice(0,12).map(r=>'<div class="list-row"><span><b>'+analyticsEsc(r.symbol)+'</b> <small>'+analyticsEsc(r.side)+' ┬╖ '+analyticsEsc(r.style)+' ┬╖ DD '+Number(r.max_adverse_pct||0)+'%</small></span><b>'+analyticsEsc(r.result||r.final_status||'RUNNING')+'</b></div>').join(''):'<div class="empty">No tracked signals match these filters.</div>';}
  }catch(e){const root=document.getElementById('signalAnalyticsRecent');if(root)root.textContent='Analytics data temporarily unavailable.';}
 }
 async function toggleSignalAnalytics(){
@@ -8845,7 +8852,7 @@ async function copyBroadcastUrl(){const url=broadcastUrl();if(!url){toast('Creat
 function openBroadcastStudio(){const url=broadcastUrl();if(!url){toast('Create a destination token first');return;}window.open(url,'dailySignalBroadcast','noopener,noreferrer');}
 async function loadBroadcastProfiles(){
  try{const d=await(await fetch('/api/broadcast/profiles')).json(),root=document.getElementById('broadcastProfiles');if(!root)return;
- root.innerHTML=(d.profiles||[]).map(p=>'<div class="broadcast-profile"><span><b>'+analyticsEsc(p.label)+'</b><small>'+analyticsEsc(p.platform)+' · '+analyticsEsc(p.content)+' · '+Number(p.rotation_seconds??30)+'s</small></span><span class="broadcast-profile-actions"><button class="btn dim" onclick="rotateBroadcastProfile(\''+p.id+'\')">Rotate</button><button class="btn bad" onclick="revokeBroadcastProfile(\''+p.id+'\')">Remove</button></span></div>').join('')||'<div class="hint">No destination tokens yet.</div>';
+ root.innerHTML=(d.profiles||[]).map(p=>'<div class="broadcast-profile"><span><b>'+analyticsEsc(p.label)+'</b><small>'+analyticsEsc(p.platform)+' ┬╖ '+analyticsEsc(p.content)+' ┬╖ '+Number(p.rotation_seconds??30)+'s</small></span><span class="broadcast-profile-actions"><button class="btn dim" onclick="rotateBroadcastProfile(\''+p.id+'\')">Rotate</button><button class="btn bad" onclick="revokeBroadcastProfile(\''+p.id+'\')">Remove</button></span></div>').join('')||'<div class="hint">No destination tokens yet.</div>';
  }catch(e){}
 }
 async function rotateBroadcastProfile(id){
@@ -8854,7 +8861,7 @@ async function rotateBroadcastProfile(id){
 async function revokeBroadcastProfile(id){if(!confirm('Remove this broadcast destination? Its token will stop working immediately.'))return;try{const r=await fetch('/api/broadcast/profiles/'+encodeURIComponent(id),{method:'DELETE'});if(!r.ok)throw new Error('Could not remove destination');await loadBroadcastProfiles();toast('Destination removed');}catch(e){toast(e.message||'Remove failed');}}
 async function loadAccount(){const a=await(await fetch('/api/account')).json();setAcc(a);renderStats(a.stats,accStats);sOpen.textContent=a.open_trades||0;const panel=document.getElementById('signalAnalyticsPanel');if(panel&&panel.open)loadSignalAnalytics();}
 async function adjustFunds(action){const input=document.getElementById('fundAmount'),amount=Number(input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}const label=action==='add'?'Add':'Remove';if(!confirm(label+' $'+fmt(amount)+' USDT '+(action==='add'?'to':'from')+' paper account?'))return;try{const r=await fetch('/api/account/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Balance adjustment failed');return;}setAcc(d.account);const account=await(await fetch('/api/account')).json();renderStats(account.stats,accStats);input.value='';toast(label+'ed $'+fmt(amount)+' USDT');loadTrades();}catch(e){toast('Balance adjustment failed: '+(e.message||'network error'));}}
-async function checkAlerts(){try{const d=await(await fetch('/api/alerts')).json();if(d.count>0){const msg=d.alerts.map(t=>`${t.hit} ${t.symbol} ${t.pnl_pct||0}%`).join(' · ');alertBar.textContent='ALERT · '+msg;alertBar.style.display='block';d.alerts.forEach(t=>{const key=t.id+t.hit;if(!spokenAlerts.has(key)){spokenAlerts.add(key);speak(`${t.symbol.replace('USDT','')} ${t.hit} hit. PnL ${t.pnl_pct} percent`);beep(4);}});}else alertBar.style.display='none';}catch(e){}}
+async function checkAlerts(){try{const d=await(await fetch('/api/alerts')).json();if(d.count>0){const msg=d.alerts.map(t=>`${t.hit} ${t.symbol} ${t.pnl_pct||0}%`).join(' ┬╖ ');alertBar.textContent='ALERT ┬╖ '+msg;alertBar.style.display='block';d.alerts.forEach(t=>{const key=t.id+t.hit;if(!spokenAlerts.has(key)){spokenAlerts.add(key);speak(`${t.symbol.replace('USDT','')} ${t.hit} hit. PnL ${t.pnl_pct} percent`);beep(4);}});}else alertBar.style.display='none';}catch(e){}}
 loadBotSettings();
 loadBroadcastSettings();
 collapseSocialAccountPanels();
