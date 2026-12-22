@@ -3975,13 +3975,22 @@ def _classify_trailing_exit_hit(trigger: Optional[str], side: str, entry: float,
 
 
 def _infer_exchange_close_reason(trade: Dict[str, Any], close_price: float) -> str:
-    """Resolve exchange exits from matched protection fills, then use price levels."""
+    """Resolve explicit app exits and matched exchange protection fills before price heuristics."""
     try:
+        explicit = str(trade.get("pending_exit_reason") or trade.get("close_reason") or trade.get("hit") or "").upper()
+        if explicit in ("AUTO_SIGNAL_EXIT", "OPPOSITE_SIGNAL_EXIT"):
+            return "OPPOSITE_SIGNAL_EXIT"
+        if explicit in ("MANUAL_EXIT", "LIQUIDATION"):
+            return explicit
         price = float(close_price or 0)
         entry = float(trade.get("entry") or 0)
         side = str(trade.get("side") or "").upper()
         if price <= 0 or entry <= 0 or side not in ("LONG", "SHORT"):
             return "EXCHANGE_POSITION_CLOSED"
+
+        def _favorable():
+            return (price > entry) if side == "LONG" else (price < entry)
+
         def _stop_exit_reason():
             initial_stop = float(trade.get("initial_stop_loss") or 0)
             current_stop = float(trade.get("stop_loss") or 0)
@@ -3994,8 +4003,7 @@ def _infer_exchange_close_reason(trade: Dict[str, Any], close_price: float) -> s
             if label and label != "SL":
                 return label
             if trade.get("trailing_active") or trade.get("smart_trailing_last_stop") or trade.get("tp1_filled"):
-                favorable = (price > entry) if side == "LONG" else (price < entry)
-                return "TP_TRAILING" if favorable else "SL_TRAILING"
+                return "TP_TRAILING" if _favorable() else "SL_TRAILING"
             return "SL"
 
         for row in (trade.get("exchange_executions") or {}).values():
@@ -4003,53 +4011,76 @@ def _infer_exchange_close_reason(trade: Dict[str, Any], close_price: float) -> s
             tp_ids = row.get("take_profit_order_ids") or {}
             for slot, order_id in tp_ids.items():
                 if order_id and str(order_id) in close_ids:
-                    return "TP2" if str(slot).lower() == "tp2" else "TP1"
+                    slot_name = str(slot).lower()
+                    return "TP3" if slot_name == "tp3" else "TP2" if slot_name == "tp2" else "TP1"
             primary_tp = row.get("take_profit_order_id")
             if primary_tp and str(primary_tp) in close_ids:
                 return "TP1"
             trailing_id = row.get("native_trailing_order_id")
             if trailing_id and str(trailing_id) in close_ids:
-                favorable = (price > entry) if side == "LONG" else (price < entry)
-                return "TP_TRAILING" if favorable else "SL_TRAILING"
+                return "TP_TRAILING" if _favorable() else "SL_TRAILING"
             stop_id = row.get("stop_order_id")
             if stop_id and str(stop_id) in close_ids:
                 return _stop_exit_reason()
+
+            for detail in (row.get("close_order_details") or []):
+                stop_type = str(detail.get("stop_order_type") or "").upper()
+                if "TRAIL" in stop_type:
+                    return "TP_TRAILING" if _favorable() else "SL_TRAILING"
+                if "TAKE" in stop_type or "PROFIT" in stop_type:
+                    trigger = float(detail.get("trigger_price") or 0)
+                    tp3 = float(trade.get("tp3") or 0)
+                    tp2 = float(trade.get("tp2") or 0)
+                    if tp3 > 0 and trigger and ((side == "LONG" and trigger >= tp3 * 0.998) or (side == "SHORT" and trigger <= tp3 * 1.002)):
+                        return "TP3"
+                    if tp2 > 0 and trigger and ((side == "LONG" and trigger >= tp2 * 0.998) or (side == "SHORT" and trigger <= tp2 * 1.002)):
+                        return "TP2"
+                    return "TP1"
+                if "STOP" in stop_type:
+                    return _stop_exit_reason()
+
             for order_type in (row.get("close_order_types") or []):
                 normalized_type = str(order_type).upper()
                 if "TRAIL" in normalized_type:
-                    favorable = (price > entry) if side == "LONG" else (price < entry)
-                    return "TP_TRAILING" if favorable else "SL_TRAILING"
+                    return "TP_TRAILING" if _favorable() else "SL_TRAILING"
                 if "TAKE_PROFIT" in normalized_type or normalized_type in ("TP", "LIMIT_MAKER"):
+                    tp3 = float(trade.get("tp3") or 0)
                     tp2 = float(trade.get("tp2") or 0)
-                    if tp2 > 0 and ((side == "LONG" and price >= tp2 * 0.9985) or
-                                    (side == "SHORT" and price <= tp2 * 1.0015)):
+                    if tp3 > 0 and ((side == "LONG" and price >= tp3 * 0.9985) or (side == "SHORT" and price <= tp3 * 1.0015)):
+                        return "TP3"
+                    if tp2 > 0 and ((side == "LONG" and price >= tp2 * 0.9985) or (side == "SHORT" and price <= tp2 * 1.0015)):
                         return "TP2"
                     return "TP1"
                 if normalized_type.startswith("STOP"):
                     return _stop_exit_reason()
+
+            # Bybit position-level trailing has no ordinary order ID. The monitor
+            # records when its activation threshold was crossed, so a later
+            # favorable exchange close can be labelled as a probable trail exit.
+            if row.get("native_trailing") and row.get("native_trailing_activation_reached") and _favorable():
+                return "TP_TRAILING"
+
         atr = float(trade.get("management_atr") or trade.get("signal_atr") or 0)
         tolerance = max(0.0015, min(0.005, (atr / price) * 0.25 if atr > 0 else 0.0015))
+        tp3 = float(trade.get("tp3") or 0)
         tp2 = float(trade.get("tp2") or 0)
         tp1 = float(trade.get("tp1") or 0)
         stop = float(trade.get("stop_loss") or 0)
         if side == "LONG":
+            if tp3 > 0 and price >= tp3 * (1 - tolerance): return "TP3"
             if tp2 > 0 and price >= tp2 * (1 - tolerance): return "TP2"
             if tp1 > 0 and price >= tp1 * (1 - tolerance): return "TP1"
             stop_touched = stop > 0 and price <= stop * (1 + tolerance)
         else:
+            if tp3 > 0 and price <= tp3 * (1 + tolerance): return "TP3"
             if tp2 > 0 and price <= tp2 * (1 + tolerance): return "TP2"
             if tp1 > 0 and price <= tp1 * (1 + tolerance): return "TP1"
             stop_touched = stop > 0 and price >= stop * (1 - tolerance)
         if stop_touched:
-            label, _ = _classify_trailing_exit_hit(
-                "SL", side, entry, float(trade.get("initial_stop_loss") or stop), stop,
-                bool(trade.get("trailing_active")), bool(trade.get("smart_trailing_last_stop")),
-                bool(trade.get("tp1_filled")))
-            return label or "SL"
+            return _stop_exit_reason()
     except (TypeError, ValueError, OverflowError):
         pass
     return "EXCHANGE_POSITION_CLOSED"
-
 
 def _apply_trade_price(symbol: str, price: float) -> bool:
     changed = False
