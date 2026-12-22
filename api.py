@@ -4092,8 +4092,6 @@ def _infer_exchange_close_reason(trade: Dict[str, Any], close_price: float) -> s
             )
             if label and label != "SL":
                 return label
-            if trade.get("trailing_active") or trade.get("smart_trailing_last_stop") or trade.get("tp1_filled"):
-                return "TP_TRAILING" if _favorable() else "SL_TRAILING"
             return "SL"
 
         for row in (trade.get("exchange_executions") or {}).values():
