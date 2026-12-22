@@ -1111,6 +1111,7 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
         fees = 0.0
         fee_known = True
         actual_fee_seen = False
+        estimated_fee_seen = False
         for fill in fills:
             if not isinstance(fill, dict):
                 continue
@@ -1159,6 +1160,7 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
                 except (TypeError, ValueError):
                     fee_known = False
             else:
+                estimated_fee_seen = True
                 liquidity = str(fill.get("takerOrMaker") or "").lower()
                 if liquidity not in ("maker", "taker"):
                     maker_flag = info.get("maker") if info.get("maker") is not None else info.get("isMaker")
@@ -1248,6 +1250,10 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
             except Exception:
                 funding = None
 
+        if actual_fee_seen and estimated_fee_seen:
+            fee_source = "MIXED_ACTUAL_AND_VENUE_ESTIMATED_FEES"
+        elif actual_fee_seen:
+            fee_source = "ACTUAL_EXCHANGE_FILL_FEES"
         fee_total = round(fees, 10) if fee_known else None
         net = round(float(gross) - float(fee_total or 0) + float(funding or 0), 8) if gross is not None and fee_total is not None else None
         return {
@@ -1258,7 +1264,7 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
             "gross_realized_pnl": round(gross, 8) if gross is not None else None,
             "trading_fees": fee_total,
             "fee_rate_source": fee_source,
-            "fee_rates_verified": bool(actual_fee_seen or fee_source.endswith("ACCOUNT_FEE_ESTIMATE") or fee_source.startswith("BINANCE")),
+            "fee_rates_verified": bool((actual_fee_seen and not estimated_fee_seen) or fee_rates.get("verified")),
             "funding_pnl": round(funding, 8) if funding is not None else None,
             "net_realized_pnl": net,
             "fee_data_available": fee_total is not None,
