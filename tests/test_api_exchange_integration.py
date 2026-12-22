@@ -551,6 +551,22 @@ class ExchangeApiIntegrationTests(unittest.TestCase):
         self.assertFalse(row["protection_reconcile_pending"])
         self.assertEqual(row["stale_protection_order_ids"], [])
 
+    def test_exchange_close_reason_preserves_opposite_signal_and_native_trailing(self):
+        opposite = {
+            "side": "LONG", "entry": 100.0, "hit": "AUTO_SIGNAL_EXIT",
+            "exit_reason_detail": "Strong opposite SHORT signal (score 88, threshold 75)",
+        }
+        self.assertEqual(api._infer_exchange_close_reason(opposite, 99.0), "OPPOSITE_SIGNAL_EXIT")
+        native_trailing = {
+            "side": "LONG", "entry": 100.0,
+            "exchange_executions": {"bybit": {
+                "status": "CLOSED", "native_trailing": True,
+                "native_trailing_activation_reached": True,
+                "native_trailing_requested_activation_price": 101.0,
+            }},
+        }
+        self.assertEqual(api._infer_exchange_close_reason(native_trailing, 101.2), "TP_TRAILING")
+
     def test_exchange_close_reason_uses_tp_sl_and_trailing_levels(self):
         base = {
             "side": "LONG", "entry": 100.0, "initial_stop_loss": 95.0,
