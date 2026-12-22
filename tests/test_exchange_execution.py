@@ -583,16 +583,24 @@ def test_closed_position_summary_uses_exchange_fills_fees_and_funding():
     client = FakeExchange()
     client.fetch_my_trades = lambda symbol, since, limit: [
         {"id": "entry-1", "symbol": symbol, "side": "buy", "amount": 1,
-         "price": 100, "fee": {"cost": 0.10}, "info": {"positionIdx": 1}},
+         "price": 100, "timestamp": "2026-12-01T00:00:10+00:00",
+         "fee": {"cost": 0.10}, "info": {"positionIdx": 1, "orderId": "entry-order"}},
         {"id": "close-1", "symbol": symbol, "side": "sell", "amount": 1,
-         "price": 110, "fee": {"cost": 0.11}, "info": {
-             "positionIdx": 1, "reduceOnly": True, "realizedPnl": "10.0"}},
+         "price": 110, "timestamp": "2026-12-01T00:00:50+00:00",
+         "fee": {"cost": 0.11}, "info": {
+             "positionIdx": 1, "orderId": "close-order", "reduceOnly": True, "realizedPnl": "10.0"}},
+        # A later trade on the same symbol/side must not be assigned to this position.
+        {"id": "close-later", "symbol": symbol, "side": "sell", "amount": 5,
+         "price": 90, "timestamp": "2026-12-01T00:02:00+00:00",
+         "fee": {"cost": 0.50}, "info": {
+             "positionIdx": 1, "orderId": "later-order", "reduceOnly": True, "realizedPnl": "-50.0"}},
     ]
     client.fetch_ledger = lambda currency, since, limit: [
         {"amount": -0.05, "type": "funding", "info": {"symbol": "BTCUSDT"}}
     ]
     result = fetch_position_close_summary(
         execution={"symbol": "BTCUSDT", "created_at": "2026-12-01T00:00:00+00:00",
+                   "closed_at": "2026-12-01T00:01:00+00:00", "filled_amount": 1,
                    "actual_entry_price": 100},
         exchange_id="bybit", mode="demo", side="LONG",
         entry_price=100, client_factory=lambda _exchange, _mode: client)
@@ -602,6 +610,29 @@ def test_closed_position_summary_uses_exchange_fills_fees_and_funding():
     assert result["trading_fees"] == 0.21
     assert result["funding_pnl"] == -0.05
     assert result["net_realized_pnl"] == 9.74
+    assert result["closed_amount"] == 1
+    assert result["close_order_ids"] == ["close-order"]
+    assert "later-order" not in result["close_order_ids"]
+
+
+def test_close_summary_rejects_close_fills_larger_than_this_position():
+    client = FakeExchange()
+    client.fetch_my_trades = lambda symbol, since, limit: [
+        {"symbol": symbol, "side": "sell", "amount": 2.5, "price": 90,
+         "timestamp": "2026-12-01T00:00:50+00:00",
+         "info": {"positionIdx": 1, "reduceOnly": True, "realizedPnl": "-25.0"}},
+    ]
+    client.fetch_ledger = lambda currency, since, limit: []
+    result = fetch_position_close_summary(
+        execution={"symbol": "BTCUSDT", "created_at": "2026-12-01T00:00:00+00:00",
+                   "closed_at": "2026-12-01T00:01:00+00:00", "filled_amount": 1,
+                   "actual_entry_price": 100},
+        exchange_id="bybit", mode="demo", side="LONG",
+        entry_price=100, client_factory=lambda _exchange, _mode: client)
+    assert result["available"] is False
+    assert result["reason"] == "CLOSE_FILL_QUANTITY_EXCEEDS_POSITION"
+    assert result["expected_opened_amount"] == 1
+    assert result["observed_closed_amount"] == 2.5
 
 
 def test_full_market_close_uses_confirmed_fill_without_second_position_fetch():
