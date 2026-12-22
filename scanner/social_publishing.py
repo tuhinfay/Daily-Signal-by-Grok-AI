@@ -1017,7 +1017,6 @@ def render_event_post(category: str, payload: Dict[str, Any], template_id: str =
     resolved = int(stats.get("resolved") or 0)
     win_rate = float(stats.get("win_rate") or 0)
     roi = float(stats.get("estimated_roi") or 0)
-    pnl_1usdt = float(stats.get("pnl_1usdt") or 0)
     tp1 = int(stats.get("tp1_hits") or wins)
     tp2 = int(stats.get("tp2_hits") or 0)
     tp3 = int(stats.get("tp3_hits") or 0)
@@ -1027,8 +1026,8 @@ def render_event_post(category: str, payload: Dict[str, Any], template_id: str =
     return (f"DAILY SIGNAL SUMMARY · BDT\nSignals: {signals} · Rejected: {rejected}\n"
             f"TP1: {tp1} · TP2: {tp2} · TP3: {tp3} · SL: {losses} · Running: {running}\n"
             f"Win rate: {win_rate:.2f}% ({resolved} resolved)\n"
-            f"Estimated net PNL: {pnl_1usdt:+.4f} USDT · ROI: {roi:+.4f}%\n"
-            "Basis: 1 USDT notional per accepted signal. Excludes fees, funding and slippage; not realized exchange PNL.")
+            f"Estimated ROI: {roi:+.4f}%\n"
+            "Gross signal-level estimate; excludes fees, funding and slippage. Not realized account ROI.")
 
 
 def mover_signal_post_allowed(settings: Dict[str, Any], payload: Dict[str, Any], event_at=None) -> bool:
