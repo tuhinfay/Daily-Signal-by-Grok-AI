@@ -201,44 +201,12 @@ def create_spot_exchange(exchange_id: str, mode: str = "live"):
 
 def execute_spot_live_entry(exchange_id: str, mode: str, symbol: str, notional: float,
                             stop_loss: float, take_profit: float, client_factory=None) -> dict:
-    """Fail-closed Spot entry. Requires exchange-reported native SL and TP support.
+    """Fail closed until exchange-native protection and lifecycle reconciliation ship.
 
-    No entry is sent unless both protective capabilities are advertised by CCXT.
-    This prevents creating an unprotected live Spot holding.
+    The UI/API also reject order submission. This second guard ensures internal callers
+    cannot bypass the same safety lock while Spot live-order tracking is incomplete.
     """
-    client = (client_factory or create_spot_exchange)(exchange_id, mode)
-    try:
-        markets = client.load_markets()
-        market_symbol = normalize_spot_symbol(symbol)
-        market = client.market(market_symbol)
-        if not market or market.get("spot") is not True or market.get("active") is False:
-            raise RuntimeError("SPOT_MARKET_UNAVAILABLE")
-        feature = getattr(client, "feature_value", None)
-        sl_ok = bool(callable(feature) and feature(market_symbol, "createOrder", "stopLoss"))
-        tp_ok = bool(callable(feature) and feature(market_symbol, "createOrder", "takeProfit"))
-        if not (sl_ok and tp_ok):
-            raise RuntimeError("SPOT_NATIVE_SL_TP_NOT_CONFIRMED; live entry blocked before order submission")
-        ticker = client.fetch_ticker(market_symbol)
-        price = float(ticker.get("last") or 0)
-        if price <= 0:
-            raise RuntimeError("SPOT_REFERENCE_PRICE_UNAVAILABLE")
-        validate_levels(price, float(stop_loss), float(take_profit))
-        if not math.isfinite(float(notional)) or float(notional) <= 0:
-            raise RuntimeError("SPOT_NOTIONAL_MUST_BE_POSITIVE")
-        amount = float(client.amount_to_precision(market_symbol, float(notional) / price))
-        if amount <= 0 or amount * price < float((market.get("limits") or {}).get("cost", {}).get("min") or 0):
-            raise RuntimeError("SPOT_ORDER_BELOW_EXCHANGE_MINIMUM")
-        params = {"stopLoss": {"triggerPrice": client.price_to_precision(market_symbol, stop_loss)},
-                  "takeProfit": {"triggerPrice": client.price_to_precision(market_symbol, take_profit)}}
-        order = client.create_order(market_symbol, "market", "buy", amount, None, params)
-        if not order or not order.get("id"):
-            raise RuntimeError("SPOT_ENTRY_ORDER_NOT_CONFIRMED")
-        return {"ok": True, "exchange": exchange_id, "mode": mode, "symbol": market_symbol,
-                "order_id": str(order["id"]), "status": order.get("status") or "submitted",
-                "amount": amount, "average": order.get("average"),
-                "protection": "exchange_response_confirmed"}
-    finally:
-        try:
-            client.close()
-        except Exception:
-            pass
+    raise RuntimeError(
+        "SPOT_EXECUTION_LOCKED: native Spot TP/SL placement, fill reconciliation, "
+        "OCO cancellation and emergency-close handling are not yet verified"
+    )

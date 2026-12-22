@@ -47,19 +47,15 @@ def test_paper_limit_order_fills_only_when_price_reaches_limit():
     assert pos["status"] == "OPEN"
 
 
-def test_live_entry_fails_closed_without_native_protection_before_order():
-    class FakeClient:
-        def __init__(self): self.orders = 0
-        def load_markets(self): return {}
-        def market(self, symbol): return {"spot": True, "active": True}
-        def feature_value(self, *args): return False
-        def close(self): pass
-        def create_order(self, *args): self.orders += 1
-    client = FakeClient()
-    with pytest.raises(RuntimeError, match="SPOT_NATIVE_SL_TP_NOT_CONFIRMED"):
+def test_live_entry_is_locked_before_client_or_order_submission():
+    called = {"factory": False}
+    def factory(*_):
+        called["factory"] = True
+        raise AssertionError("Exchange client must not be created while execution is locked")
+    with pytest.raises(RuntimeError, match="SPOT_EXECUTION_LOCKED"):
         execute_spot_live_entry("binance", "live", "BTCUSDT", 100, 90, 120,
-                                client_factory=lambda *_: client)
-    assert client.orders == 0
+                                client_factory=factory)
+    assert called["factory"] is False
 
 
 def test_partial_tp1_then_tp2_tracks_remaining_quantity_and_all_fees():
