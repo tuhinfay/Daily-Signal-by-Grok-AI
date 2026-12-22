@@ -1028,7 +1028,9 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
         client.load_markets()
         market_symbol, market = _symbol_for_market(client, execution.get("symbol") or execution.get("requested_symbol") or "")
         since_ms = _to_ms(execution.get("created_at") or execution.get("opened_at"))
-        until_ms = _to_ms(execution.get("closed_at") or execution.get("close_time")) or int(time.time() * 1000)
+        explicit_until_ms = _to_ms(execution.get("closed_at") or execution.get("close_time"))
+        has_time_window = since_ms is not None or explicit_until_ms is not None
+        until_ms = explicit_until_ms or int(time.time() * 1000)
         since = since_ms
         fetch_trades = getattr(client, "fetch_my_trades", None)
         if not callable(fetch_trades):
@@ -1137,7 +1139,7 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
             fill_side = str(fill.get("side") or "").lower()
             reduce_only = bool(fill.get("reduceOnly") or info.get("reduceOnly") or info.get("reduce_only"))
             has_realized = any(info.get(k) not in (None, "") for k in ("realizedPnl", "closedPnl", "realisedPnl"))
-            if stamp is None and (since_ms is not None or until_ms is not None) and order_id not in (known_entry_ids | known_protection_ids):
+            if stamp is None and has_time_window and order_id not in (known_entry_ids | known_protection_ids):
                 # Without a timestamp or a tracked order id this fill cannot be
                 # safely attributed to this position's lifetime.
                 continue
@@ -1243,7 +1245,7 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
                     if item_symbol and item_symbol != market_id:
                         continue
                     stamp = _fill_ms(item)
-                    if stamp is None and (since_ms is not None or until_ms is not None):
+                    if stamp is None and has_time_window:
                         continue
                     if stamp is not None and ((since_ms is not None and stamp < since_ms - 2000) or (until_ms is not None and stamp > until_ms + 5000)):
                         continue
