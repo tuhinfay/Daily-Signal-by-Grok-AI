@@ -3420,6 +3420,12 @@ def _run_paper_auto_bot(signals):
             if tp1_pct > 0: tp = order_entry * (1 + tp1_pct/100 if side == "LONG" else 1 - tp1_pct/100)
             tp2 = sig.get("tp2")
             if tp2_pct > 0: tp2 = order_entry * (1 + tp2_pct/100 if side == "LONG" else 1 - tp2_pct/100)
+            scalp_mode = bool(cfg.get("scalp_full_exit", False) and strategy == "scalp")
+            if scalp_mode:
+                scalp_tp_value = float(cfg.get("scalp_tp_pct", 0.5) if cfg.get("scalp_tp_pct") is not None else 0.5)
+                scalp_sl_value = float(cfg.get("scalp_sl_pct", 1.0) if cfg.get("scalp_sl_pct") is not None else 1.0)
+                if scalp_tp_value == 0: tp = float(sig.get("tp1") or tp)
+                if scalp_sl_value == 0: sl = float(sig.get("stop_loss") or sl)
             req = TradeCreate(
                 symbol=sym, side=side, entry=order_entry, stop_loss=sl, tp1=tp, tp2=tp2,
                 order_type="LIMIT" if limit_px else "MARKET", limit_price=limit_px,
@@ -3434,7 +3440,7 @@ def _run_paper_auto_bot(signals):
                 dca_mode=cfg.get("dca_mode", "traditional"), dca_zone_timeframe=cfg.get("dca_zone_timeframe", "1h+4h"),
                 dca_atr_multiplier=cfg.get("dca_atr_multiplier", 1.0), dca_confirmation_score=cfg.get("dca_confirmation_score", 2),
                 dca_fixed_fallback=bool(cfg.get("dca_fixed_fallback", True)), dca_cooldown_seconds=cfg.get("dca_cooldown_seconds", 300),
-                scalp_full_exit=bool(cfg.get("scalp_full_exit", False)), scalp_tp_pct=cfg.get("scalp_tp_pct"), scalp_sl_pct=cfg.get("scalp_sl_pct"),
+                scalp_full_exit=bool(cfg.get("scalp_full_exit", False) and strategy == "scalp"), scalp_tp_pct=cfg.get("scalp_tp_pct"), scalp_sl_pct=cfg.get("scalp_sl_pct"),
                 dca_lower_price=None, dca_upper_price=None,
                 sl_pct=sl_pct, tp1_pct=tp1_pct, tp2_pct=tp2_pct,
                 profit_lock_enabled=bool(cfg.get("advanced_profit_lock")) if advanced else False,
@@ -5059,8 +5065,8 @@ def set_auto_trade(body: Dict[str, Any]):
             "dca_range_min_pct": max(0.0, min(float(body.get("dca_range_min_pct", 0)), 50.0)),
             "dca_range_max_pct": max(0.0, min(float(body.get("dca_range_max_pct", 0)), 100.0)),
             "scalp_full_exit": bool(body.get("scalp_full_exit", False)),
-            "scalp_tp_pct": max(0.05, min(float(body.get("scalp_tp_pct", 0.5)), 20.0)),
-            "scalp_sl_pct": max(0.05, min(float(body.get("scalp_sl_pct", 1.0)), 20.0)),
+            "scalp_tp_pct": max(0.0, min(float(body.get("scalp_tp_pct", 0.5)), 20.0)),
+            "scalp_sl_pct": max(0.0, min(float(body.get("scalp_sl_pct", 1.0)), 20.0)),
             "smart_trailing_mode": str(body.get("smart_trailing_mode") or "off").lower() if str(body.get("smart_trailing_mode") or "off").lower() in ("off", "atr", "supertrend", "combined") else "off",
             "smart_trailing_activation_pct": max(0.1, min(float(body.get("smart_trailing_activation_pct", 0.8)), 20.0)),
             "smart_trailing_atr_multiplier": max(0.5, min(float(body.get("smart_trailing_atr_multiplier", 2.0)), 6.0)),
@@ -5495,7 +5501,7 @@ async def api_trade_preview(body: TradeCreate):
         offset = min(float(body.limit_offset_pct), 20.0) / 100.0
         entry = float(market) * (1-offset if side == "LONG" else 1+offset)
     if body.advanced_enabled and body.sl_pct and body.sl_pct > 0:
-        p = min(float(body.sl_pct), 99.99) / 100.0
+        p = min(float(body.sl_pct), 99.99 if side == "LONG" else 100.0) / 100.0
         body.stop_loss = entry * (1-p if side == "LONG" else 1+p)
     if entry <= 0:
         return {"ok": False, "error": "Live price unavailable"}
@@ -5578,10 +5584,10 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         offset = min(float(body.limit_offset_pct), 20.0) / 100.0
         entry_price = market_reference * (1 - offset if side == "LONG" else 1 + offset)
     if body.advanced_enabled:
-        if body.sl_pct and body.sl_pct > 0:
-            p = min(float(body.sl_pct), 50.0) / 100.0
+        if body.sl_pct and body.sl_pct > 0 and not (body.scalp_full_exit and str(body.trade_style or "day").lower() == "scalp" and float(0 if body.scalp_sl_pct is None else body.scalp_sl_pct) == 0):
+            p = min(float(body.sl_pct), 99.99 if side == "LONG" else 100.0) / 100.0
             body.stop_loss = entry_price * (1 - p if side == "LONG" else 1 + p)
-        if body.tp1_pct and body.tp1_pct > 0:
+        if body.tp1_pct and body.tp1_pct > 0 and not (body.scalp_full_exit and str(body.trade_style or "day").lower() == "scalp" and float(0 if body.scalp_tp_pct is None else body.scalp_tp_pct) == 0):
             p = min(float(body.tp1_pct), 99.0 if side == "SHORT" else 100.0) / 100.0
             body.tp1 = entry_price * (1 + p if side == "LONG" else 1 - p)
         if body.tp2_pct and body.tp2_pct > 0:
@@ -5706,13 +5712,13 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         "dca_cooldown_seconds": max(0, min(int(300 if body.dca_cooldown_seconds is None else body.dca_cooldown_seconds), 3600)),
         "dca_next_step": 1,
         "original_entry": entry_price,
-        "scalp_full_exit": bool(body.scalp_full_exit),
-        "scalp_tp_pct": max(0.05,min(float(body.scalp_tp_pct or 0.5),20.0)),
-        "scalp_sl_pct": max(0.05,min(float(body.scalp_sl_pct or 1.0),20.0)),
+        "scalp_full_exit": bool(body.scalp_full_exit and str(body.trade_style or "day").lower() == "scalp"),
+        "scalp_tp_pct": max(0.0,min(float(0.5 if body.scalp_tp_pct is None else body.scalp_tp_pct),20.0)),
+        "scalp_sl_pct": max(0.0,min(float(1.0 if body.scalp_sl_pct is None else body.scalp_sl_pct),20.0)),
         "dca_lower_price": float(body.dca_lower_price or 0) or None,
         "dca_upper_price": float(body.dca_upper_price or 0) or None,
         "auto_dca_base_usd": round(notional, 2),
-        "sl_pct_setting": min(99.99, float(body.sl_pct or 0)) if body.advanced_enabled else 0,
+        "sl_pct_setting": (0.0 if (body.scalp_full_exit and str(body.trade_style or "day").lower() == "scalp" and float(0 if body.scalp_sl_pct is None else body.scalp_sl_pct) == 0) else min(99.99 if side == "LONG" else 100.0, float(body.sl_pct or 0))) if body.advanced_enabled else 0,
         "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0, float(body.tp1_pct or 0)) if body.advanced_enabled else 0,
         "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0, float(body.tp2_pct or 0)) if body.advanced_enabled else 0,
         "profit_lock_enabled": bool(body.advanced_enabled and body.profit_lock_enabled),
@@ -5730,10 +5736,12 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         "dca_count": 0,
     }
     if trade.get("scalp_full_exit"):
-        tp_pct = trade["scalp_tp_pct"] / 100.0
-        sl_pct = trade["scalp_sl_pct"] / 100.0
-        trade["tp1"] = round(entry_price * (1 + tp_pct if side == "LONG" else 1 - tp_pct), 8)
-        trade["stop_loss"] = round(entry_price * (1 - sl_pct if side == "LONG" else 1 + sl_pct), 8)
+        tp_pct = float(trade.get("scalp_tp_pct") or 0) / 100.0
+        sl_pct = float(trade.get("scalp_sl_pct") or 0) / 100.0
+        if tp_pct > 0:
+            trade["tp1"] = round(entry_price * (1 + tp_pct if side == "LONG" else 1 - tp_pct), 8)
+        if sl_pct > 0:
+            trade["stop_loss"] = round(entry_price * (1 - sl_pct if side == "LONG" else 1 + sl_pct), 8)
         trade["tp2"] = None
         trade["tp1_close_pct"] = 100.0
         trade["tp2_remaining_close_pct"] = 0.0
@@ -6744,7 +6752,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="bot-section">
         <div class="bot-section-title"><span>07</span> Special & Advanced</div>
         <label><input id="botScalpFullExit" type="checkbox"> Scalping only · close 100% at one TP</label>
-        <div class="row2"><div><label>Scalp TP (%)</label><input id="botScalpTP" type="number" min="0.05" max="20" step="0.05" value="0.5"></div><div><label>Scalp SL (%)</label><input id="botScalpSL" type="number" min="0.05" max="20" step="0.05" value="1"></div></div>
+        <div class="row2"><div><label>Scalp TP (%)</label><input id="botScalpTP" type="number" min="0" max="20" step="0.05" value="0.5"></div><div><label>Scalp SL (%)</label><input id="botScalpSL" type="number" min="0" max="20" step="0.05" value="1"></div></div>
+        <small class="bot-help">Set 0 to use the Main Signal TP/SL. This one-TP 100% exit applies only when Trade Style is Scalp.</small>
         <label><input id="botHedgeOpposite" type="checkbox"> <b>Allow opposite-side hedge entries</b></label>
         <small class="bot-help">Requires exchange Hedge Mode. Keep OFF unless you intentionally use independent LONG and SHORT positions.</small>
         <label style="margin-top:10px"><input id="botOpposite" type="checkbox" checked> Exit if a strong opposite signal appears</label>
@@ -7106,7 +7115,7 @@ async function saveBotSettings(){
  const saveBtn=document.querySelector('#botPanel .bot-footer .btn');
  const oldLabel=saveBtn?.textContent||'Save bot settings';
  if(saveBtn){saveBtn.disabled=true;saveBtn.textContent='Saving…';}
- const p={advanced_enabled:botAdvanced.value==='true',advanced_sl_pct:+botAdvSL.value,advanced_tp1_pct:+botAdvTP1.value,advanced_tp2_pct:+botAdvTP2.value,entry_mode:document.getElementById('botEntryMode').value,entry_offset_pct:+botAdvOffset.value,advanced_limit_offset_pct:+botAdvOffset.value,advanced_profit_lock:botAdvProfitLock.checked,advanced_profit_activation_pct:+botAdvActivation.value,advanced_profit_callback_pct:+botAdvCallback.value,smart_trailing_mode:botSmartTrailMode.value,smart_trailing_activation_pct:+botSmartTrailActivation.value,smart_trailing_atr_multiplier:+botSmartTrailATR.value,smart_trailing_timeframe:botSmartTrailTF.value,enabled:botEnabled.value==='true',min_score:+botScore.value,min_quality:botQuality.value,trade_style:botStyle.value,direction:botDirection.value,mover_universe:document.getElementById('botMoverUniverse').value,amount_usd:+botAmount.value,max_open:+botMaxOpen.value,trailing_pct:+botTrail.value,schedule_enabled:document.getElementById('botScheduleEnabled').value==='true',schedule_start:document.getElementById('botScheduleStart').value,schedule_end:document.getElementById('botScheduleEnd').value,min_rr:+botMinRR.value,cooldown_minutes:+botCooldown.value,max_symbol_trades_day:+botMaxSymbolDay.value,max_daily_loss_pct:+botDailyLoss.value,symbols:botSymbols.value,dca_enabled:botDcaEnabled.value==='true',dca_gap_pct:+botDcaGap.value,dca_max_orders:+botDcaMax.value,dca_multiplier:+botDcaMultiplier.value,dca_mode:botDcaMode.value,dca_zone_timeframe:botDcaZoneTF.value,dca_atr_multiplier:+botDcaATR.value,dca_confirmation_score:+botDcaConfirm.value,dca_fixed_fallback:botDcaFallback.checked,dca_cooldown_seconds:+botDcaCooldown.value,dca_reference_mode:botDcaReference.value,dca_smart_catchup:botDcaSmart.value==="true",scalp_full_exit:botScalpFullExit.checked,scalp_tp_pct:+botScalpTP.value||0.5,scalp_sl_pct:+botScalpSL.value||1,dca_range_min_pct:+botDcaMinPct.value||0,dca_range_max_pct:+botDcaMaxPct.value||0,exit_on_opposite:botOpposite.checked,hedge_opposite_enabled:botHedgeOpposite.checked};
+ const p={advanced_enabled:botAdvanced.value==='true',advanced_sl_pct:+botAdvSL.value,advanced_tp1_pct:+botAdvTP1.value,advanced_tp2_pct:+botAdvTP2.value,entry_mode:document.getElementById('botEntryMode').value,entry_offset_pct:+botAdvOffset.value,advanced_limit_offset_pct:+botAdvOffset.value,advanced_profit_lock:botAdvProfitLock.checked,advanced_profit_activation_pct:+botAdvActivation.value,advanced_profit_callback_pct:+botAdvCallback.value,smart_trailing_mode:botSmartTrailMode.value,smart_trailing_activation_pct:+botSmartTrailActivation.value,smart_trailing_atr_multiplier:+botSmartTrailATR.value,smart_trailing_timeframe:botSmartTrailTF.value,enabled:botEnabled.value==='true',min_score:+botScore.value,min_quality:botQuality.value,trade_style:botStyle.value,direction:botDirection.value,mover_universe:document.getElementById('botMoverUniverse').value,amount_usd:+botAmount.value,max_open:+botMaxOpen.value,trailing_pct:+botTrail.value,schedule_enabled:document.getElementById('botScheduleEnabled').value==='true',schedule_start:document.getElementById('botScheduleStart').value,schedule_end:document.getElementById('botScheduleEnd').value,min_rr:+botMinRR.value,cooldown_minutes:+botCooldown.value,max_symbol_trades_day:+botMaxSymbolDay.value,max_daily_loss_pct:+botDailyLoss.value,symbols:botSymbols.value,dca_enabled:botDcaEnabled.value==='true',dca_gap_pct:+botDcaGap.value,dca_max_orders:+botDcaMax.value,dca_multiplier:+botDcaMultiplier.value,dca_mode:botDcaMode.value,dca_zone_timeframe:botDcaZoneTF.value,dca_atr_multiplier:+botDcaATR.value,dca_confirmation_score:+botDcaConfirm.value,dca_fixed_fallback:botDcaFallback.checked,dca_cooldown_seconds:+botDcaCooldown.value,dca_reference_mode:botDcaReference.value,dca_smart_catchup:botDcaSmart.value==="true",scalp_full_exit:botScalpFullExit.checked,scalp_tp_pct:botScalpTP.value===''?0.5:Number(botScalpTP.value),scalp_sl_pct:botScalpSL.value===''?1:Number(botScalpSL.value),dca_range_min_pct:+botDcaMinPct.value||0,dca_range_max_pct:+botDcaMaxPct.value||0,exit_on_opposite:botOpposite.checked,hedge_opposite_enabled:botHedgeOpposite.checked};
  try{
   const r=await fetch('/api/auto-trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});
   const d=await r.json();
