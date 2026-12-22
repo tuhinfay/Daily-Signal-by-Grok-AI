@@ -8052,9 +8052,11 @@ function syncSignalMarketSelector(){
   const bot=document.getElementById('botPanel');
   const auto=document.getElementById('autoBtn');
   const analyze=document.querySelector('#tab-signals .bar button[onclick="analyzeManual()"]');
+  const manualInput=document.getElementById('symIn');
   if(bot)bot.style.display=isSpot?'none':'';
   if(auto)auto.style.display=isSpot?'none':'';
   if(analyze)analyze.style.display=isSpot?'none':'';
+  if(manualInput)manualInput.style.display=isSpot?'none':'';
 }
 function toggleSignalMarket(){
   signalMarket=signalMarket==='FUTURES'?'SPOT':'FUTURES';
@@ -8117,10 +8119,10 @@ async function loadSignals(){
       return;
     }
     const h=market+'|'+d.signals.map(s=>s.symbol+s.side+s.score).join('|');
-    if(market==='FUTURES'&&lastSig&&h!==lastSig){
+    if(lastSig&&h!==lastSig){
       beep(2);
       const neu=d.signals.filter(s=>!lastSig.includes(s.symbol+s.side));
-      if(neu.length)speak(neu.slice(0,3).map(s=>s.side+' '+s.symbol.replace('USDT','')).join(', '));
+      if(neu.length)speak(neu.slice(0,3).map(s=>(market==='SPOT'?'BUY':s.side)+' '+s.symbol.replace('USDT','')).join(', '));
     }
     lastSig=h;
     window._signalCache=window._signalCache||Object.create(null);
