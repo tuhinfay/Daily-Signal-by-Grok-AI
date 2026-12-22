@@ -31,7 +31,7 @@ except OSError:
 from scanner.binance_client import BinanceClient
 from scanner.liquidation_feed import start_liquidation_feed, get_liquidation_summary
 from scanner.multi_exchange_data import get_multi_exchange_context
-from scanner.order_flow import get_order_flow_context, run_order_flow_loop
+from scanner.order_flow import get_order_flow_context, get_cvd_snapshot, run_order_flow_loop
 from scanner.signal_engine import SignalEngine
 from scanner.v5_analysis import apply_recent_market_context, qualify_v5_signal
 from scanner.risk_sizing import calculate_position_size
@@ -46,6 +46,7 @@ from scanner import execution_manager
 from scanner import social_publishing
 from scanner import broadcast as broadcast_manager
 from scanner.us_stocks import scan_us_stocks, provider_status as us_stock_provider_status
+from scanner.spot_market import scan_spot_signals
 exchange_manager.load_local_env()  # Load local credentials before APP_USERNAME / APP_PASSWORD are read.
 import config
 
@@ -996,8 +997,7 @@ def _sync_exchange_execution_state():
                                 if activation_mark <= 0 or (str(trade.get("side") or "").upper() == "LONG" and live_mark >= activation_mark) or (str(trade.get("side") or "").upper() == "SHORT" and live_mark <= activation_mark):
                                     row["native_trailing_activation_reached"] = True
                                     row.setdefault("native_trailing_activated_at", datetime.now(timezone.utc).isoformat())
-                                    trade["trailing_active"] = True
-                                    trade["trailing_activation_price"] = activation_mark or trade.get("trailing_activation_price")
+                                    trade["trailing_active"] = True                                    trade["trailing_activation_price"] = activation_mark or trade.get("trailing_activation_price")
                             if configured_trailing >= 0.1:
                                 needs_trailing_update = _native_trailing_config_needs_update(
                                     row, exchange_id, min(configured_trailing, 5.0),
@@ -1839,6 +1839,8 @@ _cache: Dict[str, Any] = {
     "gainers": [], "losers": [], "prices": {}, "movers_updated_at": 0.0,
     "auto_scan": True,
 }
+_spot_signal_cache: Dict[str, Any] = {"signals": [], "updated_at": 0.0, "scanning": False, "error": None, "scanned_count": 0, "universe_size": 0}
+_spot_scan_lock = threading.Lock()
 _trades: Dict[str, Dict] = {}
 _account: Dict[str, float] = {}
 _monitor_running = False
@@ -1897,6 +1899,7 @@ def _order_flow_symbols():
     open_symbols = sorted({
         _market_symbol_key(t.get("symbol")) for t in list(_trades.values())
         if t.get("status") == "OPEN" and t.get("symbol")
+        and str(t.get("market_type") or "FUTURES").upper() == "FUTURES"
     })
     scan_symbols = sorted({
         _market_symbol_key(symbol) for symbol in (_cache.get("order_flow_scan_symbols") or [])
@@ -1993,8 +1996,7 @@ def _nearest_support_resistance(df, price):
             if low <= float(df["low"].iloc[i-1]) and low <= float(df["low"].iloc[i-2]) and low < float(df["low"].iloc[i+1]) and low < float(df["low"].iloc[i+2]):
                 if low < float(price):
                     lows.append(low)
-            if high >= float(df["high"].iloc[i-1]) and high >= float(df["high"].iloc[i-2]) and high > float(df["high"].iloc[i+1]) and high > float(df["high"].iloc[i+2]):
-                if high > float(price):
+            if high >= float(df["high"].iloc[i-1]) and high >= float(df["high"].iloc[i-2]) and high > float(df["high"].iloc[i+1]) and high > float(df["high"].iloc[i+2]):                if high > float(price):
                     highs.append(high)
         result["support"] = max(lows) if lows else None
         result["resistance"] = min(highs) if highs else None
@@ -2639,6 +2641,7 @@ def _pause_scans_for_rate_limit(client):
 
 class TradeCreate(BaseModel):
     symbol: str
+    market_type: str = "FUTURES"
     side: str
     entry: float
     stop_loss: float
@@ -2992,8 +2995,7 @@ def _dca_swing_zone(frame, side, mark, timeframe):
         atr = float(atr_series.iloc[-1])
         if not (atr > 0 and mark > 0):
             return None
-        start = max(2, len(data) - 55)
-        pivots = []
+        start = max(2, len(data) - 55)        pivots = []
         for i in range(start, len(data) - 2):
             lo_window = float(lows.iloc[i-2:i+3].min())
             hi_window = float(highs.iloc[i-2:i+3].max())
@@ -3992,8 +3994,7 @@ def run_scan(top_n: int = 12):
                     "footprint": flow_context.get("footprint"),
                     "style": "hybrid",
                 })
-                if not qualified:
-                    reason_key = str(reason or "unknown")[:120]
+                if not qualified:                    reason_key = str(reason or "unknown")[:120]
                     v5_rejections[reason_key] = v5_rejections.get(reason_key, 0) + 1
                     continue
             else:
@@ -4992,8 +4993,7 @@ def startup():
     _trades = db.load_trades()
     # Restore the user's saved preference; auto-scan state must not be reset on deploy.
     try:
-        _cache["auto_scan"] = db.get_meta("auto_scan", "1") == "1"
-        try:
+        _cache["auto_scan"] = db.get_meta("auto_scan", "1") == "1"        try:
             _bot_config.update(_restore_auto_trade_config(db.get_meta("auto_trade_config", "{}")))
         except Exception: pass
         try:
@@ -5112,8 +5112,12 @@ def api_signals(style: str = Query("all")):
     out = []
     for s in _cache["signals"]:
         s2 = dict(s)
+        s2["market_type"] = "FUTURES"
         s2["already_added"] = (s["symbol"], s["side"]) in open_keys
         s2["market_structure"] = dict(_market_structure_cache.get(_market_symbol_key(s2.get("symbol"))) or s2.get("market_structure") or {})
+        flow = dict(s2["market_structure"].get("order_flow") or {})
+        flow["cvd"] = get_cvd_snapshot(_market_symbol_key(s2.get("symbol")))
+        s2["market_structure"]["order_flow"] = flow
         # Keep the initial signal response local and lightweight. Market structure,
         # liquidation and cross-venue context are refreshed asynchronously by their
         # dedicated endpoints after the signal cards are already visible.
@@ -5134,6 +5138,56 @@ def api_signals(style: str = Query("all")):
         "signals": out, "gainers": _cache.get("gainers", []), "losers": _cache.get("losers", []),
         "account": _account, "stats": _stats(),
     }
+
+
+def _spot_scan_worker():
+    try:
+        result = scan_spot_signals(limit=8)
+        _spot_signal_cache.update({"signals": result.get("signals") or [],
+            "updated_at": result.get("updated_at") or time_mod.time(),
+            "scanned_count": int(result.get("scanned_count") or 0),
+            "universe_size": int(result.get("universe_size") or 0), "error": result.get("error")})
+    except Exception as exc:
+        _spot_signal_cache["error"] = str(exc)[:240]
+        print("[spot-scan] failed:", str(exc)[:240])
+    finally:
+        _spot_signal_cache["scanning"] = False
+        _spot_scan_lock.release()
+
+
+def _start_spot_scan():
+    if not _spot_scan_lock.acquire(blocking=False):
+        return False
+    _spot_signal_cache["scanning"] = True
+    try:
+        threading.Thread(target=_spot_scan_worker, name="spot-signal-scan", daemon=True).start()
+        return True
+    except Exception:
+        _spot_signal_cache["scanning"] = False
+        _spot_scan_lock.release()
+        raise
+
+
+@app.get("/api/spot/signals")
+def api_spot_signals(style: str = Query("all")):
+    updated_at = float(_spot_signal_cache.get("updated_at") or 0)
+    if not _spot_signal_cache.get("scanning") and time_mod.time() - updated_at > 180:
+        _start_spot_scan()
+    signals = [dict(item) for item in (_spot_signal_cache.get("signals") or [])
+               if style == "all" or style in (item.get("styles") or [])]
+    return {"market_type": "SPOT",
+            "last_updated": datetime.fromtimestamp(updated_at, timezone.utc).isoformat() if updated_at else None,
+            "scanning": bool(_spot_signal_cache.get("scanning")),
+            "error": _spot_signal_cache.get("error"),
+            "scanned_count": _spot_signal_cache.get("scanned_count", 0),
+            "count": len(signals), "signals": signals, "gainers": [], "losers": [],
+            "auto_scan": False, "account": _account, "stats": _stats()}
+
+
+@app.post("/api/spot/scan")
+def api_spot_scan():
+    started = _start_spot_scan()
+    return {"ok": True, "started": started, "scanning": bool(_spot_signal_cache.get("scanning"))}
 
 
 def _movers_advanced_worker(symbols):
@@ -5662,6 +5716,7 @@ def api_trades():
     _calc_equity()
     trades = [dict(trade) for trade in _trades.values()]
     for trade in trades:
+        trade["market_type"] = str(trade.get("market_type") or "FUTURES").upper()
         symbol = _market_symbol_key(trade.get("symbol"))
         trade["price_precision"] = _symbol_price_precision.get(symbol)
         trade["qty_step"] = _symbol_qty_step.get(symbol) or trade.get("qty_step")
@@ -5716,6 +5771,8 @@ def api_market_price(symbol: str):
 
 @app.post("/api/trade-preview")
 async def api_trade_preview(body: TradeCreate):
+    if str(body.market_type or "FUTURES").upper() != "FUTURES":
+        return JSONResponse({"ok": False, "error": "Spot paper trading is not enabled on the Futures order route"}, status_code=409)
     sym = body.symbol.upper().replace("/", "").split(":")[0].replace(":USDT", "")
     side = body.side.upper()
     if side not in ("LONG", "SHORT"):
@@ -5787,6 +5844,9 @@ async def api_alerts():
 
 @app.post("/api/trades")
 def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
+    market_type = str(body.market_type or "FUTURES").upper()
+    if market_type != "FUTURES":
+        return JSONResponse({"ok": False, "error": "Spot paper trading is not enabled yet; refusing to route Spot through Futures execution"}, status_code=409)
     # Canonicalize symbols exactly like scanner/cache keys (e.g. BTC/USDT:USDT -> BTCUSDT).
     sym = _market_symbol_key(body.symbol)
     if not sym:
@@ -5904,7 +5964,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
 
     tid = str(uuid.uuid4())[:8]
     trade = {
-        "id": tid, "symbol": sym, "side": side, "position_mode": "HEDGE", "order_type": order_type, "order_price": entry_price if order_type == "LIMIT" else None, "limit_price": entry_price if order_type == "LIMIT" else None,
+        "id": tid, "market_type": "FUTURES", "symbol": sym, "side": side, "position_mode": "HEDGE", "order_type": order_type, "order_price": entry_price if order_type == "LIMIT" else None, "limit_price": entry_price if order_type == "LIMIT" else None,
         "entry": entry_price, "stop_loss": body.stop_loss, "initial_stop_loss": body.stop_loss, "tp1": body.tp1, "tp2": body.tp2,
         "limit_fee_liquidity": ("maker" if ((side == "LONG" and entry_price < market_reference) or (side == "SHORT" and entry_price > market_reference)) else "taker") if order_type == "LIMIT" else None,
         "tp1_close_pct": TP1_CLOSE_PCT, "tp2_remaining_close_pct": TP2_REMAINING_CLOSE_PCT,
@@ -5932,8 +5992,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         "dca_smart_catchup": bool(body.dca_smart_catchup),
         "dca_mode": (str(body.dca_mode or "traditional").lower() if str(body.dca_mode or "traditional").lower() in ("traditional","hybrid") else "traditional"),
         "dca_zone_timeframe": "1h+4h",
-        "dca_atr_multiplier": max(0.5, min(float(body.dca_atr_multiplier or 1.0), 3.0)),
-        "dca_confirmation_score": max(1, min(int(body.dca_confirmation_score or 2), 3)),
+        "dca_atr_multiplier": max(0.5, min(float(body.dca_atr_multiplier or 1.0), 3.0)),        "dca_confirmation_score": max(1, min(int(body.dca_confirmation_score or 2), 3)),
         "dca_fixed_fallback": bool(body.dca_fixed_fallback),
         "dca_cooldown_seconds": max(0, min(int(300 if body.dca_cooldown_seconds is None else body.dca_cooldown_seconds), 3600)),
         "dca_next_step": 1,
@@ -6931,6 +6990,9 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <button class="btn dim" id="autoBtn" onclick="toggleAuto()">Auto ON</button>
     <button class="btn dim" id="soundBtn" onclick="toggleSound()">Voice ON</button>
   </div>
+  <div class="market-switch" style="display:flex;gap:5px;margin:0 12px 9px;padding:3px;border:1px solid var(--bd,#263449);border-radius:10px;width:max-content;background:var(--panel,#0d1727)">
+    <button type="button" id="signalMarketFutures" class="on" onclick="setSignalMarket('FUTURES')" style="border:0;border-radius:7px;padding:7px 15px;background:transparent;color:inherit;font-weight:700">Futures</button>    <button type="button" id="signalMarketSpot" onclick="setSignalMarket('SPOT')" style="border:0;border-radius:7px;padding:7px 15px;background:transparent;color:inherit;font-weight:700">Spot</button>
+  </div>
   <div class="filters">
     <button class="on" data-s="all" onclick="setStyle('all')">All</button>
     <button data-s="scalp" onclick="setStyle('scalp')">Scalp</button>
@@ -7895,16 +7957,16 @@ async function copyPublicSignal(s){
  }catch(e){toast('Copy failed — '+(e.message||'allow clipboard access and try again'));}
 }
 function cardHTML(s){
-  const L=s.side==='LONG';const mp=s.market_price??s.entry;const lev=s.max_leverage;const signalStyle=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();const cid='ch_'+s.symbol+'_'+signalStyle;
+  const L=s.side==='LONG';const sideLabel=s.market_type==='SPOT'?'BUY':s.side;const mp=s.market_price??s.entry;const lev=s.market_type==='SPOT'?null:s.max_leverage;const signalStyle=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();const cid='ch_'+s.symbol+'_'+signalStyle;
   // Keep signal payload out of inline HTML/JS: reasons or setup text may contain apostrophes.
   window._signalCache=window._signalCache||Object.create(null);
   window._signalCache[String(s.symbol)+'|'+String(s.side)]=s;
-  const btn=`<button class="btn good" onclick="openSignalTrade('${String(s.symbol)}','${String(s.side)}')">Add Trade</button>`;
+  const btn=s.market_type==='SPOT'?'<button class="btn dim" disabled title="Spot paper trading will be enabled in the Paper Trade phase">Spot signal</button>':`<button class="btn good" onclick="openSignalTrade('${String(s.symbol)}','${String(s.side)}')">Add Trade</button>`;
   const v5Details=s.v5_score_breakdown?'<div class="sub">V5 Score · '+Object.entries(s.v5_score_breakdown).map(([k,v])=>k.replaceAll('_',' ')+' '+v.points+'/'+v.weight).join(' · ')+'</div>':'';
   const v5Structure=s.v5_structure?`<div class="sub">Structure · ${s.v5_structure.bias||'neutral'} · BOS ${s.v5_structure.bullish_bos?'↑':s.v5_structure.bearish_bos?'↓':'—'} · Sweep ${s.v5_structure.bullish_sweep?'bullish':s.v5_structure.bearish_sweep?'bearish':'—'} · Swing ${s.v5_structure.higher_highs&&s.v5_structure.higher_lows?'HH/HL':s.v5_structure.lower_highs&&s.v5_structure.lower_lows?'LH/LL':'mixed'}</div>`:'';
   return `<article class="card ${L?'L':'S'}">
-    <div class="head"><div><span class="side ${L?'L':'S'}">${s.side}</span><span class="sym">${s.symbol}</span>
-      <span class="tag q">${s.quality||'B'}</span><span class="tag">${lev?lev+'x max':'20x max'}</span><span class="tag ${(Number(s.daily_change_pct)||0)>=0?'up':'dn'}">${s.daily_change_pct==null?'—':(Number(s.daily_change_pct)>=0?'+':'')+Number(s.daily_change_pct).toFixed(2)+'% 24H'}</span></div>
+    <div class="head"><div><span class="side ${L?'L':'S'}">${sideLabel}</span><span class="sym">${s.symbol}</span>
+      <span class="tag q">${s.quality||'B'}</span><span class="tag">${s.market_type==='SPOT'?'Spot · No leverage':lev?lev+'x max':'20x max'}</span><span class="tag ${(Number(s.daily_change_pct)||0)>=0?'up':'dn'}">${s.daily_change_pct==null?'—':(Number(s.daily_change_pct)>=0?'+':'')+Number(s.daily_change_pct).toFixed(2)+'% 24H'}</span></div>
       <div class="score" title="Confluence score capped at 100; it is not a win probability">${s.score}</div></div>
       <div class="sub">${s.setup||''} · ${(s.styles||[]).map(x=>({scalp:'Scalp',day:'Day',swing:'Swing',hybrid:'Hybrid'}[String(x).toLowerCase()]||String(x))).join('/')}</div>
       <div class="sub" id="ind_${s.symbol}_${signalStyle}">${signalIndicatorHTML(s)}</div>
@@ -7928,8 +7990,7 @@ function cardHTML(s){
     <div class="sub">${(s.reasons||[]).slice(0,4).join(' · ')}</div>
     <div class="actions">${btn}<button type="button" class="btn dim" onpointerdown="startSignalCopy(event,'${s.symbol}','${s.side}')" onpointerup="finishSignalCopy(event)" onpointercancel="cancelSignalCopy()" onpointerleave="cancelSignalCopy()" onclick="openSignalChart(event,'${s.symbol}')">Chart</button></div>
     <div class="chartbox" id="${cid}"></div></article>`;
-}
-function signalIndicatorHTML(s){
+}function signalIndicatorHTML(s){
   const adx=s.adx==null?NaN:Number(s.adx),rsi=s.rsi==null?NaN:Number(s.rsi);
   const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':adx>=20?'var(--gd)':'var(--rd)'):'var(--mut)';
   const rsiColor=Number.isFinite(rsi)?(rsi>=55&&rsi<70?'var(--gn)':((rsi<=45&&rsi>30)||rsi>=70||rsi<=30)?'var(--rd)':'var(--gd)'):'var(--mut)';
@@ -7943,6 +8004,7 @@ function signalIndicatorHTML(s){
   return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b style="color:#fff">'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr,s.price_precision))+'</b> <b style="color:#fff">'+(s.atr!=null&&Number.isFinite(Number(s.atr))&&marketPrice>0?(Number(s.atr)/marketPrice*100).toFixed(2)+'%':'—')+'</b>'+fundingInlineHTML(s.funding)+vwapHTML;
 }
 async function refreshLiveSignalIndicators(){
+  if(signalMarket==='SPOT')return;
   if(window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
   window._signalIndicatorsLoading=true;
   try{
@@ -7972,13 +8034,32 @@ function renderScanStatus(){
     status.textContent=state.error?'⚠️ '+state.error:`${state.count||0} signals · ${state.scannedCount||0} pairs · ${state.lastUpdated||''}${state.autoScan?' · auto':''}`;
   }
 }
+let signalMarket = (localStorage.getItem('dailySignalMarket')||'FUTURES').toUpperCase()==='SPOT'?'SPOT':'FUTURES';
+function setSignalMarket(market){
+  signalMarket=String(market||'FUTURES').toUpperCase()==='SPOT'?'SPOT':'FUTURES';
+  try{localStorage.setItem('dailySignalMarket',signalMarket);}catch(e){}
+  const f=document.getElementById('signalMarketFutures'),s=document.getElementById('signalMarketSpot');
+  if(f){f.classList.toggle('on',signalMarket==='FUTURES');f.style.background=signalMarket==='FUTURES'?'var(--accent,#1769aa)':'transparent';}
+  if(s){s.classList.toggle('on',signalMarket==='SPOT');s.style.background=signalMarket==='SPOT'?'var(--accent,#1769aa)':'transparent';}
+  pinManual=false;window._lastSignalRenderKey='';loadSignals();
+}
+function syncSignalMarketSelector(){
+  const f=document.getElementById('signalMarketFutures'),s=document.getElementById('signalMarketSpot');
+  if(f){f.classList.toggle('on',signalMarket==='FUTURES');f.style.background=signalMarket==='FUTURES'?'var(--accent,#1769aa)':'transparent';}
+  if(s){s.classList.toggle('on',signalMarket==='SPOT');s.style.background=signalMarket==='SPOT'?'var(--accent,#1769aa)':'transparent';}
+  const bot=document.getElementById('botPanel'),auto=document.getElementById('autoBtn');
+  if(bot)bot.style.display=signalMarket==='SPOT'?'none':'';
+  if(auto)auto.style.display=signalMarket==='SPOT'?'none':'';
+}
 async function loadSignals(){
+  syncSignalMarketSelector();
   if(window._loadingSignals)return;
   window._loadingSignals=true;
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),10000);
   try{
-    const response=await fetch('/api/signals?style='+style,{cache:'no-store',signal:controller.signal});
+    const endpoint=signalMarket==='SPOT'?'/api/spot/signals':'/api/signals';
+    const response=await fetch(endpoint+'?style='+style,{cache:'no-store',signal:controller.signal});
     if(!response.ok)throw new Error('Signal list HTTP '+response.status);
     const d=await response.json();
     setAcc(d.account); renderStats(d.stats, tradeStats); renderStats(d.stats, accStats);
@@ -8015,8 +8096,9 @@ async function loadSignals(){
   }catch(e){status.textContent=e.name==='AbortError'?'Signal request timed out':'Load failed';}
   finally{clearTimeout(timeout);window._loadingSignals=false;}
 }
-function runScan(){pinManual=false;toast('Scan started');fetch('/scan?top=26').then(()=>setTimeout(loadSignals,3000));}
+function runScan(){pinManual=false;toast(signalMarket==='SPOT'?'Spot scan started':'Scan started');const request=signalMarket==='SPOT'?fetch('/api/spot/scan',{method:'POST'}):fetch('/scan?top=26');request.then(()=>setTimeout(loadSignals,1200));}
 async function analyzeManual(){
+  if(signalMarket==='SPOT'){toast('Manual Spot analysis will be added with Spot paper trading');return;}
   let s=(symIn.value||'').trim().toUpperCase().replace('/','').replace('-','');
   if(!s){toast('Enter symbol');return;} if(!s.endsWith('USDT'))s+='USDT';
   toast('Analyzing '+s); pinManual=true;
@@ -8029,6 +8111,7 @@ async function analyzeManual(){
   speak(`${d.signal.side} ${d.signal.symbol.replace('USDT','')}`);
 }
 async function refreshSignalMarketStructures(signals){
+  if(signalMarket==='SPOT')return;
   const jobs=(signals||[]).slice(0,3).map(async s=>{
     const strategy=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();
     const cid='ch_'+s.symbol+'_'+strategy;

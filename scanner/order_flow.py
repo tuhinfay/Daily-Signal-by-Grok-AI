@@ -295,6 +295,11 @@ def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
     }
 
 
+def get_cvd_snapshot(symbol: str) -> dict:
+    """Return a fresh, lightweight CVD snapshot without recalculating footprint windows."""
+    return _cvd_snapshot(_clean(symbol))
+
+
 def _footprint_snapshot(symbol: str, window: str = "15m", now_ms: int | None = None) -> dict:
     """Summarize compact aggressor-flow buckets; absorption remains a proxy."""
     key = _clean(symbol)
