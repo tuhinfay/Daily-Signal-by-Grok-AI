@@ -96,7 +96,11 @@ def _write_persistent_leverage_cache(cache_key, cached_value):
 
 def _cached_max_tier_leverage(client, exchange_id, mode, symbol, market, notional_usd):
     token = _credential_cache_token(client)
-    key = (str(exchange_id), str(mode), token or "public", str(symbol),
+    # Do not share or persist leverage tiers for unauthenticated/test clients:
+    # their market metadata may differ and would poison another client's cache.
+    if not token:
+        return _max_tier_leverage(client, symbol, market, notional_usd)
+    key = (str(exchange_id), str(mode), token, str(symbol),
            round(float(notional_usd or 0), 2))
     now = time.monotonic()
     with _EXECUTION_CACHE_LOCK:
@@ -809,25 +813,28 @@ def update_position_stop(
         adapter = get_exchange_adapter(exchange_id)
         if adapter.native_stop_mode == "position":
             method = getattr(client, "private_post_v5_position_trading_stop", None) or getattr(client, "privatePostV5PositionTradingStop", None)
-            if not callable(method):
-                raise RuntimeError("BYBIT_POSITION_STOP_ENDPOINT_UNAVAILABLE")
-            payload = {
-                "category": "linear", "symbol": market.get("id"),
-                "tpslMode": "Full",
-                "positionIdx": 1 if wanted == "LONG" else 2,
-                "stopLoss": client.price_to_precision(market_symbol, float(stop_loss)),
-            }
-            response = method(payload) or {}
-            if int(response.get("retCode", 0) or 0) != 0:
-                raise RuntimeError("BYBIT_STOP_UPDATE_FAILED: " + str(response.get("retMsg") or response.get("retCode"))[:180])
-            return {"stop_order_id": None, "stop_loss": float(stop_loss),
-                    "native_stop": True, "native_stop_type": "BYBIT_POSITION_STOP",
-                    "stale_protection_order_ids": list(execution.get("stale_protection_order_ids") or []),
-                    "updated_at": _now()}
+            if callable(method):
+                payload = {
+                    "category": "linear", "symbol": market.get("id"),
+                    "tpslMode": "Full",
+                    "positionIdx": 1 if wanted == "LONG" else 2,
+                    "stopLoss": client.price_to_precision(market_symbol, float(stop_loss)),
+                }
+                response = method(payload) or {}
+                if int(response.get("retCode", 0) or 0) != 0:
+                    raise RuntimeError("BYBIT_STOP_UPDATE_FAILED: " + str(response.get("retMsg") or response.get("retCode"))[:180])
+                return {"stop_order_id": None, "stop_loss": float(stop_loss),
+                        "native_stop": True, "native_stop_type": "BYBIT_POSITION_STOP",
+                        "stale_protection_order_ids": list(execution.get("stale_protection_order_ids") or []),
+                        "updated_at": _now()}
+            # Some CCXT Bybit builds do not expose the V5 position endpoint.
+            # Fall through to the verified reduce-only stop-trigger order path.
         if not callable(getattr(client, "feature_value", None)) or not client.feature_value(market_symbol, "createOrder", "stopLossPrice"):
             raise RuntimeError("EXCHANGE_STOP_UPDATE_UNSUPPORTED")
         amount = float(client.amount_to_precision(market_symbol, float(position.get("contracts") or 0)))
         params = _position_params(exchange_id, wanted, "CROSS")
+        # Protective close trigger: never allow this order to add/reverse exposure.
+        params["reduceOnly"] = True
         params["stopLossPrice"] = client.price_to_precision(market_symbol, float(stop_loss))
         previous_id = execution.get("stop_order_id")
         order = client.create_order(market_symbol, "market", "sell" if wanted == "LONG" else "buy", amount, None, params)
@@ -839,7 +846,8 @@ def update_position_stop(
             stale.append(str(previous_id))
         return {"stop_order_id": order_id, "stale_protection_order_ids": stale,
                 "stop_loss": float(stop_loss), "native_stop": True,
-                "native_stop_type": "BINANCE_STOP_MARKET", "updated_at": _now()}
+                "native_stop_type": "BYBIT_STOP_MARKET" if str(exchange_id).lower() == "bybit" else "BINANCE_STOP_MARKET",
+                "updated_at": _now()}
     finally:
         try: client.close()
         except Exception: pass
@@ -1338,6 +1346,7 @@ def update_position_take_profit(
             stale.append(str(previous_id))
         ids[slot] = order_id
         return {"take_profit_order_ids": ids, "take_profit_order_id": ids.get("tp1"),
+                "take_profit": float(take_profit), "native_take_profit": True,
                 "take_profit_amounts": {**(execution.get("take_profit_amounts") or {}), slot: amount},
                 "take_profit_prices": {**(execution.get("take_profit_prices") or {}), slot: float(take_profit)},
                 "stale_protection_order_ids": list(dict.fromkeys(stale)),

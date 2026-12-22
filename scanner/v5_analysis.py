@@ -348,3 +348,33 @@ def qualify_v5_signal(signal: Dict, derivatives: Optional[Dict] = None):
         },
     })
     return result, accepted, reason
+
+
+def apply_recent_market_context(signal, snapshot, age_seconds, max_age_seconds=60.0):
+    """Fill missing V5 market fields from a recently refreshed market snapshot.
+
+    Stale or incomplete snapshots are never used to qualify a signal.
+    Returns the number of fields copied into ``signal``.
+    """
+    if not isinstance(signal, dict) or not isinstance(snapshot, dict):
+        return 0
+    try:
+        age = float(age_seconds)
+        max_age = float(max_age_seconds)
+    except (TypeError, ValueError):
+        return 0
+    if age < 0 or age > max_age:
+        return 0
+    fields = {
+        "spread_pct": "spread_pct",
+        "mark_price": "mark_price",
+        "funding_rate": "funding_rate",
+        "oi_change_1h_pct": "oi_change_1h_pct",
+        "orderbook_imbalance_pct": "book_imbalance_pct",
+    }
+    copied = 0
+    for target, source in fields.items():
+        if signal.get(target) is None and snapshot.get(source) is not None:
+            signal[target] = snapshot[source]
+            copied += 1
+    return copied

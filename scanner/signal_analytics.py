@@ -159,6 +159,23 @@ def record_scan(signals, prices, scan_id=None):
             state["milestones_migrated_v2"] = True
             migrated = True
         now = _now()
+        # Windows/VPS clock resolution or rapid back-to-back scan updates can
+        # produce identical wall-clock timestamps. Preserve strict event order
+        # so a shadow TP observed after an actual SL is not lost as a tie.
+        latest_observation = None
+        for existing in records:
+            if not isinstance(existing, dict):
+                continue
+            candidates = [existing.get("created_at"), existing.get("updated_at")]
+            for field in ("milestone_times", "shadow_milestone_times"):
+                times = existing.get(field) if isinstance(existing.get(field), dict) else {}
+                candidates.extend(times.values())
+            for value in candidates:
+                parsed = _parse(value)
+                if parsed and (latest_observation is None or parsed > latest_observation):
+                    latest_observation = parsed
+        if latest_observation and now <= latest_observation:
+            now = latest_observation + timedelta(microseconds=1)
         now_iso = now.isoformat()
         price_map = prices if isinstance(prices, dict) else {}
         signal_list = list(signals or [])

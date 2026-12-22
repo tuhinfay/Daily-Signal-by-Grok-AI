@@ -11,12 +11,29 @@ from pydantic import BaseModel, Field
 import pandas as pd
 import uvicorn, os, json, traceback, uuid, threading, time as time_mod, secrets, asyncio, re
 
+# Load .env before importing scanner modules: scanner.__init__ eagerly imports
+# SignalEngine/config, so the normal exchange_manager loader below is too late.
+_early_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+try:
+    with open(_early_env_path, "r", encoding="utf-8") as _early_env_file:
+        for _early_env_line in _early_env_file:
+            _early_env_line = _early_env_line.strip()
+            if not _early_env_line or _early_env_line.startswith("#") or "=" not in _early_env_line:
+                continue
+            _early_env_key, _early_env_value = _early_env_line.split("=", 1)
+            _early_env_key = _early_env_key.strip()
+            _early_env_value = _early_env_value.strip().strip('"').strip("'")
+            if _early_env_key and _early_env_key not in os.environ:
+                os.environ[_early_env_key] = _early_env_value
+except OSError:
+    pass
+
 from scanner.binance_client import BinanceClient
 from scanner.liquidation_feed import start_liquidation_feed, get_liquidation_summary
 from scanner.multi_exchange_data import get_multi_exchange_context
 from scanner.order_flow import get_order_flow_context, run_order_flow_loop
 from scanner.signal_engine import SignalEngine
-from scanner.v5_analysis import qualify_v5_signal
+from scanner.v5_analysis import apply_recent_market_context, qualify_v5_signal
 from scanner.risk_sizing import calculate_position_size
 from scanner.forward_validation import evaluate_forward_trades
 from scanner.indicators import add_indicators, get_latest, get_prev
@@ -28,6 +45,7 @@ from scanner import exchange_manager
 from scanner import execution_manager
 from scanner import social_publishing
 from scanner import broadcast as broadcast_manager
+from scanner.us_stocks import scan_us_stocks, provider_status as us_stock_provider_status
 exchange_manager.load_local_env()  # Load local credentials before APP_USERNAME / APP_PASSWORD are read.
 import config
 
@@ -1870,15 +1888,25 @@ MOVER_MEMBERSHIP_PER_SIDE = 20
 MOVER_DATA_MAX_AGE_SECONDS = 300
 
 def _order_flow_symbols():
-    """Prioritize open trades, then currently displayed signal symbols."""
-    symbols = []
-    for trade in list(_trades.values()):
-        if trade.get("status") == "OPEN" and trade.get("symbol"):
-            symbols.append(_market_symbol_key(trade.get("symbol")))
-    for signal in (_cache.get("signals") or []):
-        if signal.get("symbol"):
-            symbols.append(_market_symbol_key(signal.get("symbol")))
-    return list(dict.fromkeys(x for x in symbols if x))
+    """Stream scanned Binance Futures candidates before V5 qualification.
+
+    This avoids a circular dependency where V5 needs fresh CVD to qualify a
+    signal, but the CVD stream previously subscribed only to already-qualified
+    signals. Keep open positions first and the candidate list stable between scans.
+    """
+    open_symbols = sorted({
+        _market_symbol_key(t.get("symbol")) for t in list(_trades.values())
+        if t.get("status") == "OPEN" and t.get("symbol")
+    })
+    scan_symbols = sorted({
+        _market_symbol_key(symbol) for symbol in (_cache.get("order_flow_scan_symbols") or [])
+        if symbol
+    })
+    signal_symbols = sorted({
+        _market_symbol_key(signal.get("symbol")) for signal in (_cache.get("signals") or [])
+        if signal.get("symbol")
+    })
+    return list(dict.fromkeys(x for x in (open_symbols + scan_symbols + signal_symbols) if x))[:40]
 
 
 def _freeze_trade_market_context(trade: Dict[str, Any]) -> None:
@@ -2193,7 +2221,7 @@ def trade_indicator_loop():
             print(f"[trade-indicators] background refresh failed: {exc}")
             time_mod.sleep(12)
 
- 
+
 
 def _active_trade_indicator_symbols():
     return sorted({
@@ -3674,6 +3702,9 @@ def run_scan(top_n: int = 12):
         client = BinanceClient(futures=True)
         engine = SignalEngine()
         pairs = client.get_top_usdt_pairs(top_n=top_n, min_volume=config.MIN_VOLUME_USDT)
+        # Feed the order-flow worker from the scan universe, not only the final
+        # qualified signal list; V5 uses CVD as evidence during qualification.
+        _cache["order_flow_scan_symbols"] = sorted({symbol for symbol, _ in pairs if symbol})
         for pair_symbol, _ in pairs:
             precision = client.get_price_precision(pair_symbol)
             if precision is not None:
@@ -3725,10 +3756,24 @@ def run_scan(top_n: int = 12):
             if len(data) < 4:
                 continue
             try:
-                px = client.get_current_price(symbol)
-                max_leverage = client.get_max_leverage(symbol)
-                _scan_max_leverage[symbol] = max_leverage
-                if px:
+                try:
+                    px = client.get_current_price(symbol)
+                except Exception as price_error:
+                    px = None
+                    print(f"scan price enrichment {symbol}: {price_error}")
+                if px is None:
+                    try:
+                        px = float(data["5m"]["close"].iloc[-1])
+                    except Exception:
+                        px = None
+                try:
+                    max_leverage = client.get_max_leverage(symbol)
+                except Exception as leverage_error:
+                    max_leverage = None
+                    print(f"scan leverage enrichment {symbol}: {leverage_error}")
+                if max_leverage is not None:
+                    _scan_max_leverage[symbol] = max_leverage
+                if px is not None:
                     prices[symbol] = px
                 for style_name in (("hybrid",) if getattr(config, "V5_ENABLED", False) else ("scalp", "day", "swing")):
                     r = engine.analyze_pair(symbol, data, volume_24h=vol, style=style_name)
@@ -3736,7 +3781,11 @@ def run_scan(top_n: int = 12):
                     r["timeframe_trends"] = _timeframe_trend_map(data)
                     r["entry_timeframe"] = {"scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"}.get(style_name, "15m")
                     r["market_price"] = px or r["entry"]
-                    daily_change_pct = client.get_24h_change_pct(symbol)
+                    try:
+                        daily_change_pct = client.get_24h_change_pct(symbol)
+                    except Exception as change_error:
+                        daily_change_pct = None
+                        print(f"scan 24h-change enrichment {symbol}: {change_error}")
                     if daily_change_pct is not None:
                         r["daily_change_pct"] = daily_change_pct
                     r["max_leverage"] = max_leverage
@@ -3779,23 +3828,33 @@ def run_scan(top_n: int = 12):
                 item["reasons"].append(f"Aligned BTC {btc_regime} regime")
 
         checked_derivatives = set()
-        priority_symbols = list(dict.fromkeys(
+        open_symbols = list(dict.fromkeys(
             _market_symbol_key(t.get("symbol")) for t in _trades.values()
             if t.get("status") == "OPEN" and _market_symbol_key(t.get("symbol"))
         ))
-        # Rotate open positions so a large portfolio does not starve positions
-        # after the first ten; each scan refreshes a different batch.
-        if priority_symbols:
-            position_start = _open_trade_rotation % len(priority_symbols)
-            priority_symbols = priority_symbols[position_start:] + priority_symbols[:position_start]
-            _open_trade_rotation = (position_start + 10) % len(priority_symbols)
-        # Rotate the signal universe so lower-ranked coins also receive market-data refreshes.
-        signal_symbols = list(dict.fromkeys(_market_symbol_key(x.get("symbol")) for x in sorted(signals, key=lambda x: x["score"], reverse=True)))
-        if signal_symbols:
+        signal_symbols = list(dict.fromkeys(
+            _market_symbol_key(x.get("symbol")) for x in sorted(signals, key=lambda x: x["score"], reverse=True)
+            if _market_symbol_key(x.get("symbol"))
+        ))
+        open_batch = []
+        if open_symbols:
+            position_start = _open_trade_rotation % len(open_symbols)
+            rotated_open = open_symbols[position_start:] + open_symbols[:position_start]
+            open_batch = rotated_open[:5]
+            _open_trade_rotation = (position_start + max(1, len(open_batch))) % len(open_symbols)
+        signal_slots = max(0, 10 - len(open_batch))
+        signal_batch = []
+        if signal_symbols and signal_slots:
             start_at = _market_structure_rotation % len(signal_symbols)
-            signal_symbols = signal_symbols[start_at:] + signal_symbols[:start_at]
-            _market_structure_rotation = (start_at + 10) % len(signal_symbols)
-        priority_symbols += signal_symbols
+            rotated_signals = signal_symbols[start_at:] + signal_symbols[:start_at]
+            signal_batch = rotated_signals[:signal_slots]
+            _market_structure_rotation = (start_at + max(1, len(signal_batch))) % len(signal_symbols)
+        priority_symbols = []
+        for index in range(max(len(open_batch), len(signal_batch))):
+            if index < len(open_batch):
+                priority_symbols.append(open_batch[index])
+            if index < len(signal_batch):
+                priority_symbols.append(signal_batch[index])
         for sym in dict.fromkeys(priority_symbols):
             if not sym or len(checked_derivatives) >= 10 or client.rate_limited:
                 continue
@@ -3911,9 +3970,17 @@ def run_scan(top_n: int = 12):
             _cache["error"] = "Binance Futures rate limit active during derivatives checks; remaining checks paused."
             _pause_scans_for_rate_limit(client)
         # V5 uses its independent 100-point evidence model and hard execution filters.
+        raw_candidate_count = len(signals)
+        v5_rejections = {}
+        market_context_cache_reused = 0
         filtered = []
         for item in signals:
             if "hybrid" in (item.get("styles") or []):
+                cache_key = _market_symbol_key(item.get("symbol"))
+                cached_market = _market_structure_cache.get(cache_key) or {}
+                refreshed_at = _market_structure_refresh_at.get(cache_key)
+                cache_age = (time_mod.monotonic() - float(refreshed_at)) if refreshed_at is not None else None
+                market_context_cache_reused += apply_recent_market_context(item, cached_market, cache_age, max_age_seconds=60.0)
                 flow_context = get_order_flow_context(item.get("symbol"))
                 item, qualified, reason = qualify_v5_signal(item, {
                     "funding_rate": item.get("funding_rate"),
@@ -3926,6 +3993,8 @@ def run_scan(top_n: int = 12):
                     "style": "hybrid",
                 })
                 if not qualified:
+                    reason_key = str(reason or "unknown")[:120]
+                    v5_rejections[reason_key] = v5_rejections.get(reason_key, 0) + 1
                     continue
             else:
                 if int(item.get("score", 0)) < config.MIN_SCORE:
@@ -3935,6 +4004,16 @@ def run_scan(top_n: int = 12):
                 item["quality"] = "A+" if item["score"] >= 72 and aligned else ("A" if item["score"] >= 62 or aligned else "B")
             filtered.append(item)
         signals = filtered
+        scan_diagnostics = {
+            "symbols_scanned": len(pairs),
+            "raw_candidates": raw_candidate_count,
+            "qualified_signals": len(signals),
+            "v5_rejections": v5_rejections,
+            "market_context_cache_fields_reused": market_context_cache_reused,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        _cache["scan_diagnostics"] = scan_diagnostics
+        print("[scan-diagnostics]", scan_diagnostics)
         signals.sort(key=lambda x: x["score"], reverse=True)
         # Advisory-only position review from the latest completed signal analysis.
         latest_by_symbol = {str(x.get("symbol")): x for x in signals}
@@ -5105,7 +5184,7 @@ def api_movers_advanced(
     force: bool = Query(False),
     limit: int = Query(20, ge=1, le=1000),
     offset: int = Query(0, ge=0, le=1000),
-    side: str = Query("both", regex="^(both|gainers|losers)$"),
+    side: str = Query("both", pattern="^(both|gainers|losers)$"),
 ):
     """Return cached data immediately and refresh requested Movers in small batches."""
     now = time_mod.time()
@@ -6616,7 +6695,31 @@ async def trigger_scan(background_tasks: BackgroundTasks, top: int = Query(28, g
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "scanning": _cache["scanning"], "auto_scan": _cache["auto_scan"], "database": db.backend_name()}
+    return {
+        "status": "ok",
+        "scanning": _cache["scanning"],
+        "auto_scan": _cache["auto_scan"],
+        "database": db.backend_name(),
+        "scan_diagnostics": _cache.get("scan_diagnostics", {}),
+    }
+
+@app.get("/api/stocks/status")
+def api_stocks_status():
+    return us_stock_provider_status()
+
+
+@app.get("/api/stocks/opportunities")
+def api_stocks_opportunities(
+    style: str = Query("day", pattern="^(scalp|day|swing)$"),
+    limit: int = Query(20, ge=1, le=30),
+):
+    try:
+        return scan_us_stocks(limit=limit, style=style)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=str(exc)[:240])
+
 
 @app.get("/api/price-monitor")
 async def api_price_monitor():
@@ -6658,7 +6761,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 .tabs button{flex:1;border:1px solid var(--line);background:var(--card);color:var(--mut);border-radius:9px;padding:9px 4px;font-size:11px;font-weight:700}
 .tabs button.on{color:#fff;border:0;background:linear-gradient(135deg,#1d4ed8,#0891b2)}
 .bar{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 8px}
-.bar input{flex:1;min-width:100px;background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:9px 10px}
+.bar input,.bar select{flex:1;min-width:100px;background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:9px 10px}
 .btn{border:0;border-radius:9px;padding:9px 12px;font-size:11px;font-weight:700;color:#fff;background:linear-gradient(135deg,#2563eb,#0891b2);cursor:pointer}
 .btn.dim{background:var(--card);border:1px solid var(--line);color:var(--mut)}
 .btn.good{background:linear-gradient(135deg,#059669,#10b981)}
@@ -6806,9 +6909,19 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
   <button class="on" data-t="signals" onclick="showTab('signals')">Signals</button>
   <button data-t="trades" onclick="showTab('trades')">My Trades</button>
   <button data-t="movers" onclick="showTab('movers')">Movers</button>
+  <button data-t="stocks" onclick="showTab('stocks')">Stocks</button>
   <button data-t="account" onclick="showTab('account')">Account</button>
   <button data-t="exchanges" onclick="showTab('exchanges')">Exchanges</button>
 </nav>
+
+<section id="tab-stocks" class="tab-panel" style="display:none">
+  <div class="bar" style="align-items:center;gap:10px;flex-wrap:wrap">
+    <div style="flex:1;min-width:180px"><b>US Stocks Scanner</b><div class="muted">NASDAQ / NYSE ? Alpaca market data ? Research only, no auto execution</div></div>
+    <select id="stockStyle" aria-label="Stock signal style"><option value="scalp">Scalp</option><option value="day" selected>Day</option><option value="swing">Swing</option></select>
+    <button class="btn" id="stockScanBtn" onclick="runStockScan()">Scan US Stocks</button>
+  </div>
+  <div class="card" style="margin-top:10px"><div id="stockProviderStatus" class="muted">Checking Alpaca configuration?</div><div id="stockStatus" class="muted" style="margin-top:6px">Run a scan to view qualified stock setups.</div><div id="stockResults" style="margin-top:10px"></div></div>
+</section>
 
 <section id="tab-signals">
   <div class="bar">
@@ -6976,7 +7089,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="analytics-filter-primary">
         <select id="signalAnalyticsPeriod" onchange="loadSignalAnalytics()" aria-label="Period"><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="7d">7 Days</option><option value="30d">30 Days</option><option value="90d">90 Days</option><option value="all">All Time</option></select>
         <select id="signalAnalyticsStyle" onchange="loadSignalAnalytics()" aria-label="Strategy"><option value="all">All Strategies</option><option value="scalp">Scalping</option><option value="day">Day</option><option value="swing">Swing</option></select>
-        
+
       </div>
       <details class="analytics-advanced"><summary>Advanced Filters · Direction, outcome, coin, timeframe, score & drawdown</summary>
         <div class="analytics-filter-grid">
@@ -7155,7 +7268,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     </details>
     <div class="exchange-grid" id="exchangeGrid"><div class="empty">Loading exchange status…</div></div>
 
-    
+
 
   </div>
 </section>
@@ -7283,34 +7396,33 @@ function beep(n=2){if(!soundOn)return;try{const c=new(window.AudioContext||windo
 function toast(m,ms=2800){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',ms);}
 function toggleSound(){soundOn=!soundOn;voiceOn=soundOn;soundBtn.textContent=soundOn?'Voice ON':'Voice OFF';if(soundOn)speak('Voice on');}
 async function toggleAuto(){autoScan=!autoScan;await fetch('/api/auto-scan?enabled='+(autoScan?'true':'false'),{method:'POST'});autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';toast(autoScan?'Auto-scan started':'Auto-scan stopped');if(autoScan)runScan();}
-function showTab(n){['signals','trades','movers','account','exchanges'].forEach(x=>{const el=document.getElementById('tab-'+x);if(el)el.style.display=x===n?'block':'none';});document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===n));if(n==='trades')loadTrades();if(n==='movers'){loadMovers();}if(n==='account')loadAccount();if(n==='exchanges'){loadExchanges();loadSocialPublishingSettings();}}
-function setStyle(s){style=s;pinManual=false;document.querySelectorAll('.filters button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));loadSignals();}
-function collapseSocialAccountPanels(){
- const root=document.getElementById('socialPublishingPanel');if(!root||root.dataset.accountsCollapsed==='1')return;
- root.querySelectorAll('.social-platform').forEach(panel=>{
-  if(panel.tagName==='DETAILS'){panel.removeAttribute('open');return;}
-  const details=document.createElement('details');details.className=panel.className;
-  const head=panel.querySelector(':scope > .social-platform-head');
-  const summary=document.createElement('summary');summary.className='social-platform-head';
-  if(head){while(head.firstChild)summary.append(head.firstChild);}
-  else{const title=panel.querySelector(':scope > b'),hint=panel.querySelector(':scope > .hint');if(title)summary.append(title);if(hint)summary.append(hint);}
-  details.append(summary);
-  const body=document.createElement('div');body.className='social-platform-body';
-  while(panel.firstChild){const child=panel.firstChild;if(child===head||child===panel.querySelector(':scope > b')||child===panel.querySelector(':scope > .hint')){panel.removeChild(child);continue;}body.append(child);}
-  details.append(body);panel.replaceWith(details);
- });
- root.dataset.accountsCollapsed='1';
+function showTab(n){['signals','trades','movers','stocks','account','exchanges'].forEach(x=>{const el=document.getElementById('tab-'+x);if(el)el.style.display=x===n?'block':'none';});document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===n));if(n==='trades')loadTrades();if(n==='movers'){loadMovers();}if(n==='stocks'){loadStockStatus();}if(n==='account')loadAccount();if(n==='exchanges'){loadExchanges();loadSocialPublishingSettings();}}
+async function loadStockStatus(){
+  const el=document.getElementById('stockProviderStatus');
+  if(!el)return;
+  try{
+    const response=await fetch('/api/stocks/status');
+    const data=await response.json();
+    el.textContent=data.configured ? `Alpaca ${String(data.feed||'IEX').toUpperCase()} configured ? ${data.note||'US equity data ready'}` : (data.note||'Alpaca API credentials are not configured. Add ALPACA_API_KEY and ALPACA_SECRET_KEY to .env.');
+  }catch(error){el.textContent='Stock data status unavailable: '+error.message;}
 }
-function exchangeEscape(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function exchangeStatusLabel(s){return ({CONNECTED:'CONNECTED',NOT_CONFIGURED:'NOT CONFIGURED',INVALID_API:'INVALID API',PERMISSION_ERROR:'PERMISSION ERROR',IP_RESTRICTION:'IP RESTRICTION',NETWORK_ERROR:'NETWORK ERROR',RATE_LIMITED:'RATE LIMITED',CONNECTION_FAILED:'CONNECTION FAILED',UNSUPPORTED:'UNSUPPORTED'})[s]||s||'UNKNOWN';}
-function exchangeStatusClass(s){return s==='CONNECTED'?'ok':(['INVALID_API','CONNECTION_FAILED','NETWORK_ERROR','IP_RESTRICTION'].includes(s)?'bad':'warn');}
-function renderMaxLeverageLabel(){
- const host=document.getElementById('m_max_venue_badges');if(!host)return;
- const ids=window._enabledExchangeIds||[];
- const icons={binance:'<svg width="17" height="17" viewBox="0 0 24 24" aria-label="Binance"><g fill="#F0B90B"><path d="M12 2.2 15.1 5.3 12 8.4 8.9 5.3zM5.3 8.9 8.4 12l-3.1 3.1L2.2 12zM18.7 8.9 21.8 12l-3.1 3.1-3.1-3.1zM12 15.6l3.1 3.1-3.1 3.1-3.1-3.1zM12 9.5l2.5 2.5-2.5 2.5L9.5 12z"/></g></svg>',bybit:'<svg width="23" height="17" viewBox="0 0 32 20" aria-label="Bybit"><path fill="#F7A600" d="M2 2h12v5H7v3H2zM2 12h5v6H2zM14 2h5v7h-5zM14 12h5v6h-5z"/><path fill="#fff" d="M22 2h8v5h-8zM22 9h8v3h-8zM22 14h8v4h-8z"/></svg>'};
- host.innerHTML=ids.filter(id=>icons[id]).map(id=>'<span title="'+id.toUpperCase()+' enabled">'+icons[id]+'</span>').join('');
+async function runStockScan(){
+  const button=document.getElementById('stockScanBtn'), status=document.getElementById('stockStatus'), results=document.getElementById('stockResults');
+  const style=document.getElementById('stockStyle')?.value||'day';
+  if(!button||!status||!results)return;
+  button.disabled=true; status.textContent='Scanning liquid US equities?'; results.innerHTML='';
+  const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const price=value=>{const n=Number(value);return Number.isFinite(n)?n.toLocaleString(undefined,{maximumFractionDigits:4}):'?';};
+  try{
+    const response=await fetch(`/api/stocks/opportunities?limit=20&style=${encodeURIComponent(style)}`), data=await response.json();
+    if(!response.ok)throw new Error(data.detail||data.error||'US stock scan failed');
+    const rows=Array.isArray(data.opportunities)?data.opportunities:[];
+    status.textContent=`${data.scanned||0}/${data.universe_size||0} stocks scanned ? ${rows.length} qualified ? ${data.cached?'cached':'live'}${data.stale?' ? stale cache':''}`;
+    document.getElementById('stockProviderStatus').textContent=`${data.provider||'Alpaca'} ${data.feed||''} ? ${data.warning||data.data_note||'Research only; no execution.'}`;
+    results.innerHTML=rows.length?rows.map(item=>`<div class="card" style="margin:8px 0;padding:12px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>${esc(item.symbol)}</b><span>${esc(item.side||item.direction||'')} ? Score ${esc(item.score??'?')} ? RR ${esc(item.rr??'?')}</span></div><div class="muted" style="margin-top:6px">Entry ${price(item.entry)} ? SL ${price(item.stop_loss)} ? TP1 ${price(item.tp1)} ? TP2 ${price(item.tp2)}</div><div class="muted" style="margin-top:4px">${esc(item.setup||item.summary||item.trade_style||'Qualified setup')}</div></div>`).join(''):'<div class="muted">No setup passed the configured quality filters in this scan.</div>';
+  }catch(error){status.textContent='Scan failed: '+error.message;}
+  finally{button.disabled=false;}
 }
-function exchangeFoldOpen(exchangeId,section){try{const saved=localStorage.getItem('daily-signal-exchange-fold:'+exchangeId+':'+section);return saved==='1'?' open':'';}catch(e){return '';}}
 async function loadExchanges(force=false){
   if(!force&&(window._exchangeLoading||(window._exchangeLoadedAt&&Date.now()-window._exchangeLoadedAt<15000)))return;
   const grid=document.getElementById('exchangeGrid');if(!grid)return;
@@ -7581,7 +7693,7 @@ function updateOrderPreview(){
  window._liqPreviewTimer=setTimeout(async()=>{
    try{
      if(!(notional>0&&px>0&&+m_sl.value>0)){liq_preview.textContent='LIQUIDATION ESTIMATE · Enter position value and Stop Loss.';return;}
-     
+
      const pb={symbol:m_symbol.value,side:m_side.value,order_type:actualOrderType(),entry:px,limit_price:actualOrderType()==='LIMIT'?px:null,stop_loss:+m_sl.value,tp1:+m_tp1.value||0,leverage:lev,margin_mode:m_mm.value};
      if(mode==='amount')pb.amount_usd=+m_amount.value||0;
      else if(mode==='margin')pb.margin_usd=+m_margin.value||0;

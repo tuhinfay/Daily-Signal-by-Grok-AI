@@ -43,6 +43,8 @@ def test_daily_summary_publishes_once_after_2355_bangladesh(monkeypatch):
 def test_new_signal_is_transient_and_not_saved_to_outbox(monkeypatch):
     pending = queue.Queue()
     writes = []
+    settings = {"platforms": {"binance_square": {"enabled": True, "signals_enabled": True}}}
+    monkeypatch.setattr(social.db, "get_meta", lambda key, default="{}": json.dumps(settings) if key == "social_publishing_settings" else default)
     monkeypatch.setattr(social, "start_worker", lambda: None)
     monkeypatch.setattr(social, "_EVENT_QUEUE", pending)
     monkeypatch.setattr(social, "_read_outbox", lambda: [])

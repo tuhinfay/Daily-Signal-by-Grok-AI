@@ -21,12 +21,14 @@ _events: dict[str, deque] = {}
 _last_agg_id: dict[str, int] = {}
 _coverage_start: dict[str, int] = {}
 _funding_cache: dict[str, dict] = {}
-_footprint_events: dict[str, deque] = {}
+_footprint_events: dict[str, OrderedDict] = {}
 _footprint_step: dict[str, float] = {}
 _footprint_coverage_start: dict[str, int] = {}
 _footprint_dropped_before: dict[str, int] = {}
 _FOOTPRINT_WINDOW_MS = 60 * 60 * 1000
-_FOOTPRINT_MAX_EVENTS = 3000
+_FOOTPRINT_BUCKET_MS = 5_000
+# Entries are 5-second x 1bp-price aggregates, not individual trades.
+_FOOTPRINT_MAX_EVENTS = 8_000
 _FOOTPRINT_MAX_LEVELS = 80
 _funding_refresh_at: dict[str, float] = {}
 _symbol_state_lru: OrderedDict[str, None] = OrderedDict()
@@ -37,6 +39,11 @@ _FUNDING_TTL = 60.0
 _MAX_SYMBOLS = 40
 _RECONNECT_BASE_SECONDS = 3
 _RECONNECT_MAX_SECONDS = 60
+_CVD_SEED_RETRY_SECONDS = 60
+# aggTrade is event-driven; quiet symbols (especially TradFi outside session)
+# can legitimately have no trade payload for minutes. Binance ping/pong keeps
+# the socket alive, so do not reconnect after a short period without trades.
+_STREAM_IDLE_TIMEOUT_SECONDS = 420
 
 
 def _next_reconnect_delay(current: float) -> float:
@@ -119,25 +126,40 @@ def _record_agg_trade(payload: dict) -> bool:
             cutoff = stamp - _WINDOWS["24h"]
             while rows and rows[0][0] < cutoff:
                 rows.popleft()
-            # Bounded live footprint: aggregate taker buy/sell notional by
-            # approximate 1bp price bands over the latest 15 minutes.
+            # Compact footprint into 5-second time buckets x approximate 1bp
+            # price bands. This preserves 5m/15m/1h coverage for liquid symbols
+            # without retaining thousands of individual aggTrade objects.
             price = float(payload.get("p"))
             step = _footprint_step.setdefault(symbol, max(price * 0.0001, 1e-12))
-            bucket = int(round(price / step))
-            footprint = _footprint_events.setdefault(symbol, deque())
+            price_bucket = int(round(price / step))
+            time_bucket = stamp // _FOOTPRINT_BUCKET_MS
+            footprint = _footprint_events.setdefault(symbol, OrderedDict())
             _footprint_coverage_start.setdefault(symbol, stamp)
-            if len(footprint) >= _FOOTPRINT_MAX_EVENTS:
-                dropped = footprint.popleft()
-                _footprint_dropped_before[symbol] = max(_footprint_dropped_before.get(symbol, 0), dropped[0])
-            footprint.append((stamp, bucket, price,
-                              notional if delta > 0 else 0.0,
-                              notional if delta < 0 else 0.0))
+            footprint_key = (time_bucket, price_bucket)
+            buy_notional = notional if delta > 0 else 0.0
+            sell_notional = notional if delta < 0 else 0.0
+            aggregate = footprint.get(footprint_key)
+            if aggregate is None:
+                footprint[footprint_key] = [stamp, price * notional, notional,
+                                            buy_notional, sell_notional, 1]
+            else:
+                aggregate[0] = stamp
+                aggregate[1] += price * notional
+                aggregate[2] += notional
+                aggregate[3] += buy_notional
+                aggregate[4] += sell_notional
+                aggregate[5] += 1
+                footprint.move_to_end(footprint_key)
+            while len(footprint) > _FOOTPRINT_MAX_EVENTS:
+                _, dropped = footprint.popitem(last=False)
+                _footprint_dropped_before[symbol] = max(
+                    _footprint_dropped_before.get(symbol, 0), dropped[0])
             footprint_cutoff = stamp - _FOOTPRINT_WINDOW_MS
-            while footprint and footprint[0][0] < footprint_cutoff:
-                expired = footprint.popleft()
-                if _footprint_dropped_before.get(symbol, 0) <= expired[0]:
-                    _footprint_dropped_before.pop(symbol, None)
-                _footprint_coverage_start[symbol] = expired[0] + 1
+            while footprint:
+                oldest_key = next(iter(footprint))
+                if footprint[oldest_key][0] >= footprint_cutoff:
+                    break
+                footprint.popitem(last=False)
             return True
     except (TypeError, ValueError, OverflowError):
         return False
@@ -153,7 +175,7 @@ def _merge_cvd_kline_history(symbol: str, klines: list, now_ms: int | None = Non
     for candle in klines or []:
         try:
             open_ms, close_ms = int(candle[0]), int(candle[6])
-            if close_ms >= now - 1000:
+            if close_ms >= now:
                 continue
             quote_volume = float(candle[7])
             taker_buy_quote = float(candle[10])
@@ -168,11 +190,18 @@ def _merge_cvd_kline_history(symbol: str, klines: list, now_ms: int | None = Non
         return 0
     with _lock:
         _touch_symbol_state_locked(key)
-        live = [row for row in _events.get(key, ()) if row[0] > (last_closed or 0)]
-        merged = rows + live
-        merged.sort(key=lambda row: row[0])
+        existing = list(_events.get(key, ()))
+        # Replace overlapping historical minute bars instead of summing them
+        # again after a reconnect. Preserve older coverage and live ticks that
+        # arrived after the latest closed candle while the REST request ran.
+        preserved = [row for row in existing
+                     if row[0] < first_open or row[0] > (last_closed or 0)]
+        merged_by_stamp = {stamp: delta for stamp, delta in preserved}
+        for stamp, delta in rows:
+            merged_by_stamp[stamp] = delta
         cutoff = now - _WINDOWS["24h"]
-        merged = [row for row in merged if row[0] >= cutoff]
+        merged = [(stamp, delta) for stamp, delta in merged_by_stamp.items() if stamp >= cutoff]
+        merged.sort(key=lambda row: row[0])
         _events[key] = deque(merged)
         prior_start = _coverage_start.get(key)
         _coverage_start[key] = min(first_open, prior_start) if prior_start else first_open
@@ -184,14 +213,23 @@ def _seed_cvd_history(symbol: str, force: bool = False) -> None:
     key = _clean(symbol)
     with _lock:
         attempted = _cvd_seed_attempt_at.get(key, 0.0)
-        if not force and (key in _cvd_seeded or time.monotonic() - attempted < 300.0):
+        if not force and (key in _cvd_seeded or time.monotonic() - attempted < _CVD_SEED_RETRY_SECONDS):
             return
         _cvd_seed_attempt_at[key] = time.monotonic()
     try:
+        now_ms = int(time.time() * 1000)
+        with _lock:
+            existing = list(_events.get(key, ()))
+            latest_event_ms = max((stamp for stamp, _ in existing), default=None)
+        # Initial seed covers the rolling 24h window. After reconnect, only
+        # fetch the gap plus a two-minute overlap; never redownload 1,440 bars
+        # for every symbol on each socket interruption.
+        start_ms = max(now_ms - _WINDOWS["24h"], latest_event_ms - 120_000) if force and latest_event_ms else now_ms - _WINDOWS["24h"]
         with httpx.Client(timeout=8.0, headers={"User-Agent": "DailySignal/1.0"}) as client:
             response = client.get(
                 "https://fapi.binance.com/fapi/v1/klines",
-                params={"symbol": _base_symbol(key), "interval": "1m", "limit": 1440},
+                params={"symbol": _base_symbol(key), "interval": "1m",
+                        "startTime": start_ms, "endTime": now_ms - 1, "limit": 1440},
             )
             response.raise_for_status()
             count = _merge_cvd_kline_history(key, response.json())
@@ -219,7 +257,7 @@ def _queue_cvd_seed(symbol: str, force: bool = False) -> bool:
         attempted = _cvd_seed_attempt_at.get(key, 0.0)
         if (key in _cvd_seed_inflight
                 or (not force and (key in _cvd_seeded
-                    or (attempted > 0 and time.monotonic() - attempted < 300.0)))):
+                    or (attempted > 0 and time.monotonic() - attempted < _CVD_SEED_RETRY_SECONDS)))):
             return False
         _cvd_seed_inflight.add(key)
     try:
@@ -258,36 +296,38 @@ def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
 
 
 def _footprint_snapshot(symbol: str, window: str = "15m", now_ms: int | None = None) -> dict:
-    """Summarize aggressor flow by approximate price band; absorption is only a proxy."""
+    """Summarize compact aggressor-flow buckets; absorption remains a proxy."""
     key = _clean(symbol)
     now = int(now_ms or time.time() * 1000)
     window_ms = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000}.get(window, 900_000)
     with _lock:
-        rows = list(_footprint_events.get(key, ()))
+        items = list((_footprint_events.get(key) or {}).items())
         step = _footprint_step.get(key)
         coverage = _footprint_coverage_start.get(key)
         dropped_before = _footprint_dropped_before.get(key, 0)
     cutoff = now - window_ms
-    rows = [row for row in rows if row[0] >= cutoff]
+    rows = [(key_pair[1], row) for key_pair, row in items if row[0] >= cutoff]
+    rows.sort(key=lambda item: item[1][0])
+    trade_count = sum(int(row[5]) for _, row in rows)
     if not rows or not step:
         return {"status": "warming_up", "window": window, "levels": [],
-                "trade_count": len(rows), "updated_at_ms": rows[-1][0] if rows else None}
+                "trade_count": trade_count, "updated_at_ms": rows[-1][1][0] if rows else None}
     levels = {}
-    for stamp, bucket, price, buy, sell in rows:
+    for bucket, aggregate in rows:
+        stamp, price_value, notional, buy, sell, trades = aggregate
         level = levels.setdefault(bucket, {"price_value": 0.0, "notional": 0.0,
                                            "buy_usdt": 0.0, "sell_usdt": 0.0, "trades": 0})
-        total = buy + sell
-        level["price_value"] += price * total
-        level["notional"] += total
+        level["price_value"] += price_value
+        level["notional"] += notional
         level["buy_usdt"] += buy
         level["sell_usdt"] += sell
-        level["trades"] += 1
+        level["trades"] += trades
     ordered = sorted(levels.items())
     ranked = sorted(ordered, key=lambda item: item[1]["notional"], reverse=True)
     total_volume = sum(row["notional"] for _, row in ordered)
     if total_volume <= 0:
         return {"status": "warming_up", "window": window, "levels": [],
-                "trade_count": len(rows), "updated_at_ms": rows[-1][0]}
+                "trade_count": trade_count, "updated_at_ms": rows[-1][1][0]}
     poc_bucket = ranked[0][0]
     covered = levels[poc_bucket]["notional"]
     low_idx = high_idx = next(i for i, item in enumerate(ordered) if item[0] == poc_bucket)
@@ -319,7 +359,9 @@ def _footprint_snapshot(symbol: str, window: str = "15m", now_ms: int | None = N
             best = max(best, run)
             prev = value
         return best
-    first_price, last_price = rows[0][2], rows[-1][2]
+    first_aggregate, last_aggregate = rows[0][1], rows[-1][1]
+    first_price = first_aggregate[1] / first_aggregate[2] if first_aggregate[2] else 0.0
+    last_price = last_aggregate[1] / last_aggregate[2] if last_aggregate[2] else 0.0
     price_change_pct = ((last_price / first_price) - 1.0) * 100 if first_price else 0.0
     delta = buy_total - sell_total
     total = buy_total + sell_total
@@ -328,14 +370,15 @@ def _footprint_snapshot(symbol: str, window: str = "15m", now_ms: int | None = N
                   else "bullish" if price_change_pct <= -0.05 and delta_share >= 0.15 else None)
     absorption = total >= 10_000 and abs(delta_share) >= 0.25 and abs(price_change_pct) <= 0.05
     complete = coverage is not None and coverage <= cutoff and (not dropped_before or dropped_before <= cutoff)
-    ready = len(rows) >= 20 and complete
+    ready = trade_count >= 20 and complete
     top_levels = []
     for bucket, row in ranked[:_FOOTPRINT_MAX_LEVELS]:
         top_levels.append({"price": level_price(bucket, row), "buy_usdt": round(row["buy_usdt"], 2),
             "sell_usdt": round(row["sell_usdt"], 2), "delta_usdt": round(row["buy_usdt"]-row["sell_usdt"], 2),
             "imbalance_ratio": round(max(row["buy_usdt"],row["sell_usdt"])/max(min(row["buy_usdt"],row["sell_usdt"]),1.0),2),
             "trades": row["trades"]})
-    return {"status":"ready" if ready else "warming_up","window":window,"trade_count":len(rows),
+    latest_ms = rows[-1][1][0]
+    return {"status":"ready" if ready else "warming_up","window":window,"trade_count":trade_count,
         "buy_usdt":round(buy_total,2),"sell_usdt":round(sell_total,2),"delta_usdt":round(delta,2),
         "delta_share_pct":round(delta_share*100,2),"poc":level_price(poc_bucket,levels[poc_bucket]),
         "vah":level_price(ordered[high_idx][0],ordered[high_idx][1]),
@@ -343,9 +386,9 @@ def _footprint_snapshot(symbol: str, window: str = "15m", now_ms: int | None = N
         "value_area_coverage_pct":round(covered/total_volume*100,1),
         "stacked_buy_imbalance_levels":max_stack(buy_bands),"stacked_sell_imbalance_levels":max_stack(sell_bands),
         "delta_divergence":divergence,"absorption_candidate":bool(absorption),
-        "price_change_pct":round(price_change_pct,4),"levels":top_levels,"updated_at_ms":rows[-1][0],
-        "age_seconds":max(0,int((now-rows[-1][0])/1000)),"source":"binance_usdm_aggTrade_price_bands",
-        "price_band_method":"approx_1bp_from_first_live_price","coverage_complete":bool(complete)}
+        "price_change_pct":round(price_change_pct,4),"levels":top_levels,"updated_at_ms":latest_ms,
+        "age_seconds":max(0,int((now-latest_ms)/1000)),"source":"binance_usdm_aggTrade_price_bands",
+        "price_band_method":"5s_time_bucket_x_approx_1bp_price_band","coverage_complete":bool(complete)}
 
 
 def _sign(value: Any) -> str | None:
@@ -475,8 +518,8 @@ def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
                 try:
                     raw = connection.recv()
                 except websocket.WebSocketTimeoutException:
-                    if time.monotonic() - last_message > 25:
-                        raise RuntimeError("aggTrade stream idle for 25 seconds")
+                    if time.monotonic() - last_message > _STREAM_IDLE_TIMEOUT_SECONDS:
+                        raise RuntimeError(f"aggTrade stream idle for {_STREAM_IDLE_TIMEOUT_SECONDS} seconds")
                     continue
                 if not raw:
                     raise RuntimeError("aggTrade stream closed")

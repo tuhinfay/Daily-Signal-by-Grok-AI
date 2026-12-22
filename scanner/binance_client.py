@@ -3,6 +3,7 @@
 import ccxt
 import os
 import re
+import threading
 import time
 import pandas as pd
 from typing import List, Optional, Tuple, Dict, Any
@@ -10,10 +11,34 @@ from typing import List, Optional, Tuple, Dict, Any
 from .data_validator import closed_candles
 
 
+_GLOBAL_DERIVATIVES_CLIENTS: Dict[str, Any] = {}
+_GLOBAL_DERIVATIVES_CLIENTS_LOCK = threading.RLock()
+
+
+def _shared_derivatives_client(exchange_id: str):
+    """Reuse public Bybit/OKX clients so each scanned symbol does not reload venue markets."""
+    key = str(exchange_id or "").lower()
+    with _GLOBAL_DERIVATIVES_CLIENTS_LOCK:
+        cached = _GLOBAL_DERIVATIVES_CLIENTS.get(key)
+        if cached is not None:
+            return cached
+        exchange_class = getattr(ccxt, key, None)
+        if exchange_class is None:
+            return None
+        client = exchange_class({
+            "enableRateLimit": True,
+            "timeout": 5000,
+            "options": {"defaultType": "swap"},
+        })
+        _GLOBAL_DERIVATIVES_CLIENTS[key] = client
+        return client
+
+
 class BinanceClient:
     def __init__(self, futures: bool = True):
         api_key = os.environ.get("BINANCE_API_KEY", "")
-        api_secret = os.environ.get("BINANCE_API_SECRET", "")
+        # Support the credential name already used by exchange_manager/.env.
+        api_secret = os.environ.get("BINANCE_API_SECRET") or os.environ.get("BINANCE_SECRET_KEY", "")
         exchange_config = {
             "enableRateLimit": True,
             "rateLimit": 250,
@@ -131,10 +156,32 @@ class BinanceClient:
         try:
             tickers = self.exchange.fetch_tickers()
             self._tickers_cache = tickers or {}
+            # Keep active USD-M perpetual contracts, including Binance
+            # TRADIFI_PERPETUAL (tokenized/TradFi instruments). Do not admit
+            # quarterly contracts or halted/settling markets into signal scans.
+            eligible_futures = None
+            if self.futures:
+                eligible_futures = set()
+                for market in (getattr(self.exchange, "markets", None) or {}).values():
+                    info = market.get("info") or {}
+                    if (
+                        market.get("swap") is True
+                        and market.get("linear") is True
+                        and market.get("active") is not False
+                        and str(market.get("quote") or info.get("quoteAsset") or "").upper() == "USDT"
+                        and str(market.get("settle") or info.get("marginAsset") or "").upper() == "USDT"
+                        and str(info.get("contractType") or "").upper() in ("PERPETUAL", "TRADIFI_PERPETUAL")
+                        and str(info.get("status") or "").upper() == "TRADING"
+                    ):
+                        market_id = market.get("id") or market.get("symbol")
+                        if market_id:
+                            eligible_futures.add(self._clean_symbol(market_id))
             usdt_pairs = []
             for symbol, data in tickers.items():
                 clean = self._clean_symbol(symbol)
                 if not clean.endswith("USDT"):
+                    continue
+                if self.futures and clean not in eligible_futures:
                     continue
                 base = clean[:-4]
                 if any(x in base for x in ("UP", "DOWN", "BULL", "BEAR", "2L", "2S", "3L", "3S")):
@@ -217,7 +264,7 @@ class BinanceClient:
                 if (
                     quote_asset not in ("USDT", "USDC")
                     or margin_asset not in ("USDT", "USDC")
-                    or contract.get("contractType") != "PERPETUAL"
+                    or str(contract.get("contractType") or "").upper() not in ("PERPETUAL", "TRADIFI_PERPETUAL")
                     or contract.get("status") != "TRADING"
                 ):
                     continue
@@ -420,11 +467,9 @@ class BinanceClient:
             }
         for exchange_id in ("bybit", "okx"):
             try:
-                exchange_class = getattr(ccxt, exchange_id, None)
-                if exchange_class is None:
+                venue = _shared_derivatives_client(exchange_id)
+                if venue is None:
                     continue
-                venue = exchange_class({"enableRateLimit": True, "timeout": 5000,
-                                        "options": {"defaultType": "swap"}})
                 market_symbol = self._ccxt_symbol(clean)
                 if venue.has.get("fetchOpenInterestHistory"):
                     history = venue.fetch_open_interest_history(market_symbol, timeframe="1h", limit=25) or []

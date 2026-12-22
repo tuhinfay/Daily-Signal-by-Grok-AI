@@ -26,3 +26,11 @@ signals.json
 # OS
 .DS_Store
 Thumbs.db
+
+# Local runtime data; never commit live databases or logs
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+logs/

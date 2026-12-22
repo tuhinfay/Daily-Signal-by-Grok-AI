@@ -732,6 +732,30 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
     # Result Recap is reserved for verified closed-trade events, never fresh signals.
     template_id = template_id if template_id in _SIGNAL_ONLY_TEMPLATE_IDS else "classic"
     meta = next(row for row in SIGNAL_POST_TEMPLATES if row["id"] == template_id)
+    # Curated non-default templates preserve useful exchange price precision;
+    # the approved classic layout remains unchanged.
+    if template_id != "classic":
+        entry_raw = payload.get("entry")
+        if entry_raw is None:
+            entry_raw = payload.get("entry_zone_low")
+        if entry_raw is None and isinstance(payload.get("entry_zone"), dict):
+            entry_raw = payload["entry_zone"].get("low")
+        raw_prices = {"entry": entry_raw, "sl": payload.get("stop_loss"), "tp1": payload.get("tp1"), "tp2": payload.get("tp2")}
+        try:
+            precision_hint = max(0, min(12, int(payload.get("price_precision") or 0)))
+        except (TypeError, ValueError):
+            precision_hint = 0
+        for field, raw in raw_prices.items():
+            try:
+                value = float(raw)
+                if value >= 10_000 and value.is_integer():
+                    ctx[field] = str(int(value))
+                elif value >= 1:
+                    raw_text = str(raw)
+                    raw_decimals = len(raw_text.partition(".")[2]) if "." in raw_text else 0
+                    ctx[field] = format(value, f".{max(2, min(12, max(raw_decimals, precision_hint)))}f")
+            except (TypeError, ValueError):
+                pass
     b, d, tf = ctx["base"], ctx["direction"], ctx["tf"]
     lines_by_template = {
         "classic": [
@@ -814,7 +838,7 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
             f'⚖️ {ctx["rr"]}',
         ],
         "premium_thesis": [
-            f'💎 {ctx["base"]}: {ctx["side"]} thesis · {ctx["style"]}',
+            f'💎 {ctx["symbol"]}: {ctx["side"]} thesis · {ctx["style"]}',
             f'Bias: {ctx["summary"]}',
             f'Execution zone: {ctx["entry"]} · {tf} candle confirmation',
             f'Risk control: SL {ctx["sl"]} ({ctx["sl_pct"] or "—"})',
@@ -856,14 +880,14 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
             'What would make you skip this setup?',
         ],
         "long_short_poll": [
-            f'🗳️ \u0024{ctx["base"]} right now: Long or Short?',
+            f'🗳️ {ctx["symbol"]} (${ctx["base"]}) right now: Long or Short?',
             f'Current signal bias: {ctx["side"]} · {ctx["style"].title()} · {tf}',
             f'Analysis: {ctx["summary"]}',
             f'Plan: {ctx["side"]} at {ctx["entry"]} · SL {ctx["sl"]} · TP1 {ctx["tp1"]}',
             'Vote in the comments: 🟢 Long, 🔴 Short, or sitting out?',
         ],
         "if_then": [
-            f'🔀 \u0024{ctx["base"]}: two checkpoints on the {tf}',
+            f'🔀 {ctx["symbol"]} (${ctx["base"]}): two checkpoints on the {tf}',
             (f'✅ If the {tf} candle confirms LONG above the entry area {ctx["entry"]} → follow the signal plan.'
              if ctx["side"] == "LONG" else
              f'✅ If the {tf} candle confirms SHORT below the entry area {ctx["entry"]} → follow the signal plan.'),
@@ -879,7 +903,7 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
             'Never risk more than your own trading plan allows.',
         ],
         "pretrade_checklist": [
-            f'📝 Pre-trade checklist · \u0024{ctx["base"]} {ctx["side"]}',
+            f'📝 Pre-trade checklist · {ctx["symbol"]} (${ctx["base"]}) {ctx["side"]}',
             f'☑️ Strategy: {ctx["style"]}',
             f'☑️ Wait for {tf} candle confirmation',
             f'☑️ Entry level defined: {ctx["entry"]}',
@@ -890,17 +914,20 @@ def render_signal_post(payload: Dict[str, Any], template_id: str = "classic",
     }
     lines = list(lines_by_template[template_id])
     # Keep a coin-specific ticker hashtag on every format; add at most two relevant tags.
+    side_tag = b + ("Long" if ctx["side"] == "LONG" else "Short")
+    style_tag = b + ctx["style"].title().replace(" ", "")
     tags = {
+        # No global/trending tags; only coin-specific tags are emitted.
         "none": [f"#{b}"],
         "light": [f"#{b}"],
-        "standard": [f"#{b}", "#CryptoTrading"],
-        "extended": [f"#{b}", "#CryptoTrading", f"#{ctx['style'].title().replace(' ', '')}"],
+        "standard": [f"#{b}", f"#{ctx['symbol']}", f"#{side_tag}"],
+        "extended": [f"#{b}", f"#{ctx['symbol']}", f"#{side_tag}", f"#{style_tag}", f"#{b}Setup"],
     }
     selected_hashtags = hashtag_mode if hashtag_mode in tags else meta["hashtags"]
     tag_lines = tags[selected_hashtags]
     include_follow = meta["follow"] if follow_mode == "template" else follow_mode == "always"
     if include_follow:
-        lines.append("Follow for daily trade setups, live position updates and honest closed-trade results.")
+        lines.append("📣 Follow me for daily market analysis, crypto insights and trading signals.")
     if template_id == "classic":
         # Keep the previously approved default layout and its CTA placement unchanged.
         lines.extend([""] if tag_lines else [])

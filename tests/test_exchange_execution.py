@@ -120,7 +120,7 @@ def test_broadcast_keeps_success_when_one_exchange_has_insufficient_balance():
 def test_market_entry_uses_exchange_live_price_not_scanner_reference():
     client = FakeExchange()
     client.ticker_price = 200.0
-    result = _run({"binance": client}, price=100.0)
+    result = _run({"binance": client}, price=100.0, stop_loss=190.0, take_profit=220.0)
     row = result["results"]["binance"]
     assert row["status"] == "OPEN"
     assert row["exchange_reference_price"] == 200.0
@@ -536,6 +536,9 @@ def test_bybit_profit_lock_updates_native_position_stop():
             super().__init__()
             self.stop_payload = None
 
+        def fetch_positions(self, symbols=None):
+            return [{"symbol": "BTC/USDT:USDT", "side": "short", "contracts": 1}]
+
         def private_post_v5_position_trading_stop(self, params):
             self.stop_payload = params
             return {"retCode": 0, "retMsg": "OK", "result": {}}
@@ -837,21 +840,13 @@ def test_close_history_returns_protective_fill_order_ids_and_fee_adjusted_net_pn
 
 
 
-def test_leverage_tier_cache_survives_memory_cache_reset(monkeypatch):
-    import json
+def test_leverage_tier_cache_is_not_persisted_for_unauthenticated_clients(monkeypatch):
     import scanner.execution_manager as manager
 
     store = {}
     calls = {"count": 0}
-
-    def get_meta(key, default=""):
-        return store.get(key, default)
-
-    def set_meta(key, value):
-        store[key] = value
-
-    monkeypatch.setattr("scanner.db.get_meta", get_meta)
-    monkeypatch.setattr("scanner.db.set_meta", set_meta)
+    monkeypatch.setattr("scanner.db.get_meta", lambda key, default="": store.get(key, default))
+    monkeypatch.setattr("scanner.db.set_meta", lambda key, value: store.__setitem__(key, value))
     manager._LEVERAGE_CACHE.clear()
 
     class TierClient(FakeExchange):
@@ -862,16 +857,41 @@ def test_leverage_tier_cache_survives_memory_cache_reset(monkeypatch):
     client = TierClient()
     client.load_markets()
     market = client.market("BTC/USDT:USDT")
-    first = manager._cached_max_tier_leverage(
-        client, "binance", "demo", "BTC/USDT:USDT", market, 250
-    )
+    first = manager._cached_max_tier_leverage(client, "binance", "demo", "BTC/USDT:USDT", market, 250)
     manager._LEVERAGE_CACHE.clear()
-    second = manager._cached_max_tier_leverage(
-        client, "binance", "demo", "BTC/USDT:USDT", market, 250
-    )
+    second = manager._cached_max_tier_leverage(client, "binance", "demo", "BTC/USDT:USDT", market, 250)
+
+    assert first == second == 40
+    assert calls["count"] == 2
+    assert store == {}
+
+
+def test_leverage_tier_cache_persists_for_authenticated_clients(monkeypatch):
+    import json
+    import scanner.execution_manager as manager
+
+    store = {}
+    calls = {"count": 0}
+    monkeypatch.setattr("scanner.db.get_meta", lambda key, default="": store.get(key, default))
+    monkeypatch.setattr("scanner.db.set_meta", lambda key, value: store.__setitem__(key, value))
+    monkeypatch.setattr(manager, "_credential_cache_token", lambda client: "test-credential-scope")
+    manager._LEVERAGE_CACHE.clear()
+
+    class TierClient(FakeExchange):
+        def fetch_leverage_tiers(self, symbols):
+            calls["count"] += 1
+            return {symbols[0]: [{"minNotional": 0, "maxNotional": 10000, "maxLeverage": 40}]}
+
+    client = TierClient()
+    client.load_markets()
+    market = client.market("BTC/USDT:USDT")
+    first = manager._cached_max_tier_leverage(client, "binance", "demo", "BTC/USDT:USDT", market, 250)
+    manager._LEVERAGE_CACHE.clear()
+    second = manager._cached_max_tier_leverage(client, "binance", "demo", "BTC/USDT:USDT", market, 250)
 
     assert first == second == 40
     assert calls["count"] == 1
+    assert store
     saved = json.loads(store["execution_leverage_cache_v1"])
     assert saved
 
