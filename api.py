@@ -1289,6 +1289,23 @@ def _sync_exchange_execution_state():
                 trade["close_reason"] = reason
                 if not trade.get("hit") or trade.get("hit") == "EXCHANGE_POSITION_CLOSED":
                     trade["hit"] = reason
+                tp1_reached = reason in ("TP1", "TP2", "TP3", "TP1_TRAILING", "TP2_TRAILING", "TP3_TRAILING") or bool(trade.get("tp1_filled"))
+                if tp1_reached:
+                    trade["tp1_filled"] = True
+                    trade.setdefault("tp1_filled_at", trade.get("closed_at") or datetime.now(timezone.utc).isoformat())
+                    if not trade.get("tp1_social_event_enqueued_at"):
+                        try:
+                            social_settings = json.loads(db.get_meta("social_publishing_settings", "{}") or "{}")
+                            social_platforms = social_settings.get("platforms") if isinstance(social_settings, dict) else {}
+                            has_win_destination = any(
+                                isinstance(cfg, dict) and cfg.get("enabled") and cfg.get("win_enabled")
+                                for cfg in (social_platforms or {}).values()
+                            )
+                            if has_win_destination:
+                                social_publishing.enqueue_auto_event("win", trade)
+                                trade["tp1_social_event_enqueued_at"] = datetime.now(timezone.utc).isoformat()
+                        except Exception as social_exc:
+                            trade["tp1_social_event_error"] = str(social_exc)[:180]
                 trade["unrealized_pnl"] = 0.0
         known_net_rows = [
             float(row.get("net_realized_pnl"))
