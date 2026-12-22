@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Daily Signal by Tuhinfay ΓÇö auto-scan, SQLite, live trades"""
 
 from fastapi import FastAPI, Query, BackgroundTasks, Request, UploadFile, File, Form
@@ -47,6 +47,7 @@ from scanner import social_publishing
 from scanner import broadcast as broadcast_manager
 from scanner.us_stocks import scan_us_stocks, provider_status as us_stock_provider_status
 from scanner.spot_market import scan_spot_signals
+from scanner.spot_trading import create_paper_position, mark_paper_positions, normalize_spot_symbol, close_paper_position
 exchange_manager.load_local_env()  # Load local credentials before APP_USERNAME / APP_PASSWORD are read.
 import config
 
@@ -1842,6 +1843,14 @@ _cache: Dict[str, Any] = {
 }
 _spot_signal_cache: Dict[str, Any] = {"signals": [], "updated_at": 0.0, "scanning": False, "error": None, "scanned_count": 0, "universe_size": 0}
 _spot_scan_lock = threading.Lock()
+_SPOT_START_BALANCE = 1000.0
+_spot_book: Dict[str, Any] = {"cash_usdt": _SPOT_START_BALANCE, "equity_usdt": _SPOT_START_BALANCE,
+    "start_balance_usdt": _SPOT_START_BALANCE, "realized_pnl_usdt": 0.0, "positions": []}
+_spot_book_lock = threading.RLock()
+_spot_price_cache: Dict[str, float] = {}
+_spot_auto_config: Dict[str, Any] = {"enabled": False, "amount_usd": 25.0, "max_open": 2,
+    "min_score": 75, "max_daily_loss_pct": 2.0, "trade_style": "all"}
+_spot_execution_config: Dict[str, Any] = {"enabled": False, "exchange": "binance", "mode": "demo"}
 _trades: Dict[str, Dict] = {}
 _account: Dict[str, float] = {}
 _monitor_running = False
@@ -2721,6 +2730,22 @@ class TradeUpdate(BaseModel):
     smart_trailing_activation_pct: Optional[float] = None
     smart_trailing_atr_multiplier: Optional[float] = None
     smart_trailing_timeframe: Optional[str] = None
+
+
+class SpotPaperCreate(BaseModel):
+    symbol: str
+    entry: float
+    stop_loss: float
+    tp1: float
+    tp2: Optional[float] = None
+    notional: float = Field(default=50.0, gt=0, le=1000000)
+    order_type: str = "MARKET"
+    limit_price: Optional[float] = None
+
+
+class SpotFundsAdjustment(BaseModel):
+    action: str
+    amount: float = Field(gt=0, le=10000000)
 
 
 class DcaBody(BaseModel):
@@ -5000,6 +5025,17 @@ def startup():
     social_publishing.start_worker()  # Resume any durable publishing outbox items after DB initialization.
     _account = db.load_account()
     _trades = db.load_trades()
+    global _spot_book
+    try:
+        saved_spot = json.loads(db.get_meta("spot_paper_book_v1", "{}") or "{}")
+        if isinstance(saved_spot, dict) and isinstance(saved_spot.get("positions"), list):
+            _spot_book.update(saved_spot)
+        saved_spot_auto = json.loads(db.get_meta("spot_auto_trade_config_v1", "{}") or "{}")
+        if isinstance(saved_spot_auto, dict): _spot_auto_config.update(saved_spot_auto)
+        saved_spot_exec = json.loads(db.get_meta("spot_execution_config_v1", "{}") or "{}")
+        if isinstance(saved_spot_exec, dict): _spot_execution_config.update(saved_spot_exec)
+    except Exception as exc:
+        print(f"[startup] Spot settings restore failed: {str(exc)[:160]}")
     # Restore the user's saved preference; auto-scan state must not be reset on deploy.
     try:
         _cache["auto_scan"] = db.get_meta("auto_scan", "1") == "1"
@@ -5024,6 +5060,7 @@ def startup():
     start_liquidation_feed()
     threading.Thread(target=auto_scan_loop, daemon=True).start()
     threading.Thread(target=price_monitor_loop, daemon=True).start()
+    threading.Thread(target=spot_paper_monitor_loop, name="spot-paper-monitor", daemon=True).start()
     threading.Thread(target=daily_open_cache_loop, daemon=True).start()
     threading.Thread(target=trade_indicator_loop, daemon=True).start()
     threading.Thread(target=trade_indicator_websocket_loop, daemon=True).start()
@@ -5241,6 +5278,227 @@ def _movers_advanced_worker(symbols):
     finally:
         _movers_advanced_lock.release()
 
+
+
+def _spot_book_snapshot():
+    with _spot_book_lock:
+        open_positions = [p for p in _spot_book.get("positions", []) if p.get("status") == "OPEN"]
+        equity = float(_spot_book.get("cash_usdt") or 0) + sum(float(p.get("remaining_qty") or 0) * float(p.get("current_price") or p.get("entry") or 0) for p in open_positions)
+        _spot_book["equity_usdt"] = round(equity, 8)
+        return json.loads(json.dumps(_spot_book))
+
+
+def _persist_spot_book():
+    with _spot_book_lock:
+        db.set_meta("spot_paper_book_v1", json.dumps(_spot_book, separators=(",", ":"), default=str))
+
+
+def _spot_trade_stats(book=None):
+    book = book or _spot_book_snapshot()
+    rows = book.get("positions") or []
+    closed = [p for p in rows if p.get("status") == "CLOSED"]
+    wins = sum(1 for p in closed if float(p.get("realized_pnl") or 0) > 0)
+    losses = sum(1 for p in closed if float(p.get("realized_pnl") or 0) < 0)
+    return {"total_trades": len(closed), "wins": wins, "losses": losses,
+            "breakeven": len(closed)-wins-losses,
+            "win_rate": round(wins/max(1,wins+losses)*100,1),
+            "total_pnl": round(float(book.get("realized_pnl_usdt") or 0),2),
+            "unrealized_pnl": round(sum(float(p.get("unrealized_pnl") or 0) for p in rows if p.get("status")=="OPEN"),2),
+            "open": sum(1 for p in rows if p.get("status")=="OPEN")}
+
+
+@app.get("/api/spot/paper")
+def api_spot_paper():
+    book = _spot_book_snapshot()
+    return {"ok": True, "market_type": "SPOT", "account": book,
+            "auto_trade": dict(_spot_auto_config), "execution": dict(_spot_execution_config),
+            "stats": _spot_trade_stats(book)}
+
+
+@app.post("/api/spot/paper/trades")
+def api_create_spot_paper_trade(body: SpotPaperCreate):
+    try:
+        symbol = normalize_spot_symbol(body.symbol).replace("/", "")
+        price = float(body.entry or _spot_price_cache.get(symbol) or 0)
+        entry = float(body.limit_price if str(body.order_type).upper()=="LIMIT" and body.limit_price else price)
+        if entry <= 0:
+            return JSONResponse({"ok":False,"error":"Spot market price is not available"},status_code=503)
+        with _spot_book_lock:
+            trade = create_paper_position(_spot_book, symbol=symbol, entry=entry,
+                stop_loss=body.stop_loss, tp1=body.tp1, tp2=body.tp2,
+                notional=body.notional, order_type=body.order_type,
+                limit_price=body.limit_price, trade_id=str(uuid.uuid4())[:8])
+            trade["current_price"] = price if trade.get("status")=="OPEN" else None
+            trade["created_at"] = datetime.now(timezone.utc).isoformat()
+            _spot_book["positions"] = (_spot_book.get("positions") or [])[-499:]
+            _spot_book["equity_usdt"] = round(float(_spot_book.get("cash_usdt") or 0) + sum(float(x.get("remaining_qty") or 0)*float(x.get("current_price") or x.get("entry") or 0) for x in _spot_book["positions"] if x.get("status")=="OPEN"),8)
+            db.set_meta("spot_paper_book_v1",json.dumps(_spot_book,separators=(",",":"),default=str))
+        return {"ok":True,"trade":trade,"account":_spot_book_snapshot()}
+    except (ValueError,TypeError,OverflowError) as exc:
+        return JSONResponse({"ok":False,"error":str(exc)},status_code=400)
+
+
+@app.post("/api/spot/paper/trades/{tid}/close")
+def api_close_spot_paper_trade(tid: str):
+    try:
+        with _spot_book_lock:
+            pos=next((p for p in _spot_book.get("positions",[]) if str(p.get("id"))==str(tid)),None)
+            if not pos: return JSONResponse({"ok":False,"error":"Spot trade not found"},status_code=404)
+            symbol=str(pos.get("symbol") or "").upper()
+            price=float(_spot_price_cache.get(symbol) or pos.get("current_price") or pos.get("entry") or 0)
+            if price<=0: return JSONResponse({"ok":False,"error":"Current Spot price unavailable"},status_code=503)
+            closed=close_paper_position(_spot_book,tid,price)
+            db.set_meta("spot_paper_book_v1",json.dumps(_spot_book,separators=(",",":"),default=str))
+        return {"ok":True,"trade":closed,"account":_spot_book_snapshot()}
+    except ValueError as exc:
+        return JSONResponse({"ok":False,"error":str(exc)},status_code=400)
+
+
+@app.delete("/api/spot/paper/trades/{tid}")
+def api_cancel_spot_paper_trade(tid: str):
+    with _spot_book_lock:
+        pos=next((p for p in _spot_book.get("positions",[]) if str(p.get("id"))==str(tid)),None)
+        if not pos: return JSONResponse({"ok":False,"error":"Spot trade not found"},status_code=404)
+        if pos.get("status")!="PENDING": return JSONResponse({"ok":False,"error":"Only pending Spot limit orders can be canceled"},status_code=409)
+        pos.update({"status":"CANCELED","close_reason":"Canceled before fill"})
+        db.set_meta("spot_paper_book_v1",json.dumps(_spot_book,separators=(",",":"),default=str))
+    return {"ok":True,"trade":pos}
+
+
+@app.patch("/api/spot/paper/trades/{tid}")
+def api_update_spot_paper_trade(tid: str, body: Dict[str,Any]):
+    try:
+        with _spot_book_lock:
+            pos=next((p for p in _spot_book.get("positions",[]) if str(p.get("id"))==str(tid)),None)
+            if not pos or pos.get("status")!="OPEN": return JSONResponse({"ok":False,"error":"Open Spot position not found"},status_code=404)
+            sl=float(body.get("stop_loss",pos.get("stop_loss")) or 0)
+            tp1=float(body.get("tp1",pos.get("tp1")) or 0)
+            tp2=float(body.get("tp2",pos.get("tp2") or 0)) or None
+            from scanner.spot_trading import validate_levels
+            validate_levels(float(pos.get("average_entry") or pos.get("entry")),sl,tp1,tp2)
+            pos.update({"stop_loss":sl,"tp1":tp1,"tp2":tp2})
+            db.set_meta("spot_paper_book_v1",json.dumps(_spot_book,separators=(",",":"),default=str))
+        return {"ok":True,"trade":pos}
+    except (TypeError,ValueError) as exc:
+        return JSONResponse({"ok":False,"error":str(exc)},status_code=400)
+
+
+@app.post("/api/spot/paper/funds")
+def api_spot_paper_funds(body: SpotFundsAdjustment):
+    action = str(body.action or "").lower(); amount=float(body.amount)
+    if action not in ("add","remove"):
+        return JSONResponse({"ok":False,"error":"Action must be add or remove"},status_code=400)
+    with _spot_book_lock:
+        cash=float(_spot_book.get("cash_usdt") or 0)
+        if action=="remove" and amount>cash:
+            return JSONResponse({"ok":False,"error":"Cannot remove more than available Spot cash"},status_code=400)
+        _spot_book["cash_usdt"]=round(cash+(amount if action=="add" else -amount),8)
+        if action=="add": _spot_book["start_balance_usdt"] = round(float(_spot_book.get("start_balance_usdt") or 0)+amount,8)
+        _spot_book["equity_usdt"]=_spot_book["cash_usdt"]+sum(float(p.get("remaining_qty") or 0)*float(p.get("current_price") or p.get("entry") or 0) for p in _spot_book.get("positions",[]) if p.get("status")=="OPEN")
+        db.set_meta("spot_paper_book_v1",json.dumps(_spot_book,separators=(",",":"),default=str))
+    return {"ok":True,"account":_spot_book_snapshot()}
+
+
+@app.get("/api/spot/auto-trade")
+def api_get_spot_auto_trade():
+    return {"ok":True,"config":dict(_spot_auto_config),"runtime":{"execution_mode":"SPOT_PAPER_ONLY","live_enabled":False}}
+
+
+@app.post("/api/spot/auto-trade")
+def api_set_spot_auto_trade(body: Dict[str,Any]):
+    try:
+        _spot_auto_config.update({"enabled":bool(body.get("enabled",False)),
+            "amount_usd":max(5.0,min(float(body.get("amount_usd",25)),100000.0)),
+            "max_open":max(1,min(int(body.get("max_open",2)),20)),
+            "min_score":max(60,min(int(body.get("min_score",75)),100)),
+            "max_daily_loss_pct":max(0.0,min(float(body.get("max_daily_loss_pct",2)),20.0)),
+            "trade_style":str(body.get("trade_style") or "all").lower()})
+        if _spot_auto_config["trade_style"] not in ("all","scalp","day","swing"):
+            _spot_auto_config["trade_style"]="all"
+    except (TypeError,ValueError):
+        return JSONResponse({"ok":False,"error":"Invalid Spot Auto Trade settings"},status_code=400)
+    db.set_meta("spot_auto_trade_config_v1",json.dumps(_spot_auto_config))
+    return {"ok":True,"config":dict(_spot_auto_config),"runtime":{"execution_mode":"SPOT_PAPER_ONLY","live_enabled":False}}
+
+
+@app.get("/api/spot/execution/settings")
+def api_get_spot_execution_settings():
+    return {"ok":True,"config":dict(_spot_execution_config),"supported_exchanges":["binance","bybit"],
+            "protection_policy":"Live/demo order submission is blocked unless CCXT confirms native Spot SL and TP support."}
+
+
+@app.post("/api/spot/execution/settings")
+def api_set_spot_execution_settings(body: Dict[str,Any]):
+    exchange=str(body.get("exchange") or "binance").lower(); mode=str(body.get("mode") or "demo").lower()
+    if exchange not in ("binance","bybit") or mode not in ("demo","live"):
+        return JSONResponse({"ok":False,"error":"Choose Binance or Bybit and Demo or Live"},status_code=400)
+    # Keep the exchange adapter selectable for preflight, but never allow order
+    # submission until exchange-specific OCO/TP-SL lifecycle reconciliation exists.
+    _spot_execution_config.update({"exchange":exchange,"mode":mode,"enabled":False})
+    db.set_meta("spot_execution_config_v1",json.dumps(_spot_execution_config))
+    return {"ok":True,"config":dict(_spot_execution_config),"note":"Spot exchange order routing is LOCKED. Paper trading is active; live/demo order placement will be enabled only after native protection and order lifecycle reconciliation are verified."}
+
+
+@app.post("/api/spot/execution/entry")
+def api_spot_live_entry(body: Dict[str,Any]):
+    return JSONResponse({"ok":False,"error":"SPOT_EXECUTION_LOCKED: exchange-specific TP/SL order placement, fill reconciliation and emergency-close handling are not yet verified. No order was submitted."},status_code=409)
+
+
+def spot_paper_monitor_loop():
+    """Independent Spot ticker, paper SL/TP and Spot-only auto-entry worker."""
+    import ccxt
+    client=ccxt.binance({"enableRateLimit":True,"timeout":8000,"options":{"defaultType":"spot"}})
+    while _monitor_running:
+        try:
+            with _spot_book_lock:
+                symbols=sorted({str(p.get("symbol") or "").upper() for p in _spot_book.get("positions",[]) if p.get("status") in ("OPEN","PENDING")})
+            for symbol in symbols:
+                try:
+                    ticker=client.fetch_ticker(normalize_spot_symbol(symbol))
+                    price=float(ticker.get("last") or 0)
+                    if price>0: _spot_price_cache[symbol]=price
+                except Exception as exc:
+                    print(f"[spot-price] {symbol}: {str(exc)[:120]}")
+            if symbols:
+                with _spot_book_lock:
+                    events=mark_paper_positions(_spot_book,_spot_price_cache)
+                    if events:
+                        _spot_book["positions"]=_spot_book.get("positions",[])[-500:]
+                        db.set_meta("spot_paper_book_v1",json.dumps(_spot_book,separators=(",",":"),default=str))
+            # Spot Auto Trade is intentionally paper-only and consumes Spot BUY signals only.
+            cfg=_spot_auto_config
+            if cfg.get("enabled"):
+                if time_mod.time()-float(_spot_signal_cache.get("updated_at") or 0)>180:
+                    _start_spot_scan()
+                with _spot_book_lock:
+                    open_rows=[p for p in _spot_book.get("positions",[]) if p.get("status") in ("OPEN","PENDING")]
+                    day_rows=[p for p in _spot_book.get("positions",[]) if p.get("status")=="CLOSED" and str(p.get("closed_at") or "")[:10]==datetime.now(timezone.utc).date().isoformat()]
+                    day_loss=sum(min(0.0,float(p.get("realized_pnl") or 0)) for p in day_rows)
+                    loss_limit=float(_spot_book.get("start_balance_usdt") or 1000)*float(cfg.get("max_daily_loss_pct") or 2)/100
+                    if len(open_rows)<int(cfg.get("max_open") or 2) and abs(day_loss)<loss_limit:
+                        for sig in list(_spot_signal_cache.get("signals") or []):
+                            if len(open_rows)>=int(cfg.get("max_open") or 2): break
+                            symbol=str(sig.get("symbol") or "").upper()
+                            if not symbol or any(p.get("symbol")==symbol and p.get("status") in ("OPEN","PENDING") for p in _spot_book.get("positions",[])): continue
+                            if str(sig.get("side") or "").upper()!="LONG" or int(sig.get("score") or 0)<int(cfg.get("min_score") or 75): continue
+                            style=str(sig.get("trade_style") or (sig.get("styles") or ["day"])[0]).lower()
+                            if cfg.get("trade_style") not in ("all",style): continue
+                            price=float(_spot_price_cache.get(symbol) or sig.get("market_price") or sig.get("entry") or 0)
+                            sl=float(sig.get("stop_loss") or 0); tp=float(sig.get("tp1") or 0)
+                            if price<=0 or not (sl<price<tp): continue
+                            try:
+                                pos=create_paper_position(_spot_book,symbol=symbol,entry=price,stop_loss=sl,tp1=tp,
+                                    tp2=sig.get("tp2"),notional=float(cfg.get("amount_usd") or 25),trade_id=str(uuid.uuid4())[:8])
+                                pos["auto_trade"]=True; pos["signal_score"]=sig.get("score"); pos["trade_style"]=style
+                                pos["current_price"]=price; open_rows.append(pos)
+                            except ValueError:
+                                continue
+                    db.set_meta("spot_paper_book_v1",json.dumps(_spot_book,separators=(",",":"),default=str))
+        except Exception as exc:
+            print(f"[spot-monitor] cycle failed: {str(exc)[:180]}")
+        time_mod.sleep(5)
+    try: client.close()
+    except Exception: pass
 
 
 @app.get("/api/movers/advanced")
@@ -5715,7 +5973,17 @@ async def clear_all_account_data(body: ResetDataBody):
     start = float(getattr(config, "DEMO_BALANCE", 10000.0))
     _account.update({"balance": start, "equity": start, "realized_pnl": 0.0, "start_balance": start})
     db.save_account(_account)
-    return {"ok": True, "deleted": True, "account": _account}
+    # The explicit Clear All action resets the separate Spot paper wallet too.
+    with _spot_book_lock:
+        _spot_book.clear()
+        _spot_book.update({"cash_usdt": _SPOT_START_BALANCE, "equity_usdt": _SPOT_START_BALANCE,
+            "start_balance_usdt": _SPOT_START_BALANCE, "realized_pnl_usdt": 0.0, "positions": []})
+        _spot_auto_config["enabled"] = False
+        _spot_execution_config["enabled"] = False
+        db.set_meta("spot_paper_book_v1", json.dumps(_spot_book, separators=(",", ":")))
+        db.set_meta("spot_auto_trade_config_v1", json.dumps(_spot_auto_config))
+        db.set_meta("spot_execution_config_v1", json.dumps(_spot_execution_config))
+    return {"ok": True, "deleted": True, "account": _account, "spot_account": _spot_book_snapshot()}
 
 
 @app.get("/api/trades")
@@ -5723,6 +5991,15 @@ def api_trades(market_type: str = Query("FUTURES")):
     market_type = str(market_type or "FUTURES").upper()
     if market_type not in ("FUTURES", "SPOT"):
         return JSONResponse({"ok": False, "error": "market_type must be FUTURES or SPOT"}, status_code=400)
+    if market_type == "SPOT":
+        book = _spot_book_snapshot()
+        trades = [dict(t) for t in book.get("positions", [])]
+        for trade in trades:
+            trade["market_type"] = "SPOT"
+            trade["price_precision"] = _symbol_price_precision.get(str(trade.get("symbol") or "").upper())
+            trade["opened_at"] = trade.get("filled_at") or trade.get("created_at")
+        return JSONResponse({"trades": trades, "account": book, "market_type": "SPOT", "stats": _spot_trade_stats(book)},
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
     # This endpoint must remain local/fast: never make Binance network calls while
     # rendering the trade list. Daily-open context is best-effort from background
     # cache only; live mark prices are maintained by price_monitor_loop().
@@ -7981,7 +8258,7 @@ function cardHTML(s){
   // Keep signal payload out of inline HTML/JS: reasons or setup text may contain apostrophes.
   window._signalCache=window._signalCache||Object.create(null);
   window._signalCache[String(s.symbol)+'|'+String(s.side)]=s;
-  const btn=s.market_type==='SPOT'?'<button class="btn dim" disabled title="Spot paper trading will be enabled in the Paper Trade phase">Spot Paper Trade · Next Phase</button>':`<button class="btn good" onclick="openSignalTrade('${String(s.symbol)}','${String(s.side)}')">Add Trade</button>`;
+  const btn=s.market_type==='SPOT'?`<button class="btn good" onclick="openSpotPaperFromSignal('${String(s.symbol)}')">Spot Paper BUY</button>`:`<button class="btn good" onclick="openSignalTrade('${String(s.symbol)}','${String(s.side)}')">Add Trade</button>`;
   const v5Details=s.v5_score_breakdown?'<div class="sub">V5 Score ┬╖ '+Object.entries(s.v5_score_breakdown).map(([k,v])=>k.replaceAll('_',' ')+' '+v.points+'/'+v.weight).join(' ┬╖ ')+'</div>':'';
   const v5Structure=s.v5_structure?`<div class="sub">Structure ┬╖ ${s.v5_structure.bias||'neutral'} ┬╖ BOS ${s.v5_structure.bullish_bos?'Γåæ':s.v5_structure.bearish_bos?'Γåô':'ΓÇö'} ┬╖ Sweep ${s.v5_structure.bullish_sweep?'bullish':s.v5_structure.bearish_sweep?'bearish':'ΓÇö'} ┬╖ Swing ${s.v5_structure.higher_highs&&s.v5_structure.higher_lows?'HH/HL':s.v5_structure.lower_highs&&s.v5_structure.lower_lows?'LH/LL':'mixed'}</div>`:'';
   return `<article class="card ${L?'L':'S'}">
@@ -8163,6 +8440,17 @@ async function refreshSignalMarketStructures(signals){
   });
   await Promise.all(jobs);
 }
+function openSpotPaperFromSignal(symbol){
+  const signal=window._signalCache&&window._signalCache[String(symbol)+'|LONG'];
+  if(!signal){toast('Spot signal expired. Refresh Spot signals and try again.',5000);return;}
+  setTradeMarket('SPOT');showTab('trades');
+  document.getElementById('spotSymbol').value=signal.symbol||symbol;
+  document.getElementById('spotEntry').value=signal.market_price||signal.entry||'';
+  document.getElementById('spotSL').value=signal.stop_loss||'';
+  document.getElementById('spotTP1').value=signal.tp1||'';
+  document.getElementById('spotTP2').value=signal.tp2||'';
+  document.getElementById('spotPaperStatus').textContent='Signal loaded. Review Position Value and levels before opening.';
+}
 function openSignalTrade(symbol,side){
   const signal=window._signalCache&&window._signalCache[String(symbol)+'|'+String(side)];
   if(!signal){toast('Signal details expired. Refresh signals and try again.',5000);return;}
@@ -8311,6 +8599,7 @@ async function loadTrades(){
     if(!response.ok)throw new Error('Trade list HTTP '+response.status);
     const d=await response.json();
     if(tradeMarket==='FUTURES'&&d.account)setAcc(d.account);
+    if(tradeMarket==='SPOT'&&d.account){const a=d.account;[['spotCash',a.cash_usdt],['spotEquity',a.equity_usdt],['spotRealized',a.realized_pnl_usdt],['spotStart',a.start_balance_usdt]].forEach(([id,v])=>{const el=document.getElementById(id);if(el)el.textContent=fmt(v||0);});}
     renderStats(d.stats,tradeStats);
     sOpen.textContent=(d.stats&&d.stats.open)||0;
     window._tradeCache=Object.fromEntries((d.trades||[]).map(t=>[String(t.id),t]));
@@ -8330,7 +8619,7 @@ async function loadTrades(){
   const rejectedExpanded=foldState('rejectedTradesDetails',false);
   const closedExpanded=foldState('closedTradesDetails',false);
   let h='';
-  if(pending.length){h+='<details id="pendingOrdersDetails" class="trade-section" '+(pendingExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Pending Orders ('+pending.length+')</summary><div class="section-actions"><button class="btn bad" onclick="cancelAllPending(event)">Cancel All</button></div>';h+=pending.map(t=>`<div class="list-row"><div><span><b class="side ${t.side==='LONG'?'L':'S'}">${t.side}</b> ${t.symbol} ┬╖ ${t.exchange_placing?'EXCHANGE SUBMITTING':String(t.order_type||'LIMIT')} ┬╖ ${t.order_type==='LIMIT'?fmtSymbolPrice(t.symbol,t.limit_price,t.price_precision):'Market'} ┬╖ Value $ ${fmt(t.notional)} ┬╖ Qty ${t.qty} ┬╖ ${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span>${exchangeExecutionHTML(t)}</div>${t.exchange_placing?'<button class="btn dim" disabled>PlacingΓÇª</button>':'<button class="btn dim" onclick="cancelPending(\''+t.id+'\')">Cancel</button>'}</div>`).join('');h+='</details>';}
+  if(pending.length){h+='<details id="pendingOrdersDetails" class="trade-section" '+(pendingExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Pending Orders ('+pending.length+')</summary><div class="section-actions">'+(tradeMarket==='FUTURES'?'<button class="btn bad" onclick="cancelAllPending(event)">Cancel All</button>':'')+'</div>';h+=pending.map(t=>`<div class="list-row"><div><span><b class="side ${t.side==='LONG'?'L':'S'}">${t.side}</b> ${t.symbol} ┬╖ ${t.exchange_placing?'EXCHANGE SUBMITTING':String(t.order_type||'LIMIT')} ┬╖ ${t.order_type==='LIMIT'?fmtSymbolPrice(t.symbol,t.limit_price,t.price_precision):'Market'} ┬╖ Value $ ${fmt(t.notional)} ┬╖ Qty ${t.qty} ┬╖ ${t.market_type==='SPOT'?'SPOT · NO LEVERAGE':(t.exchange_executions&&t.use_max_leverage?'MAX / venue':(t.leverage||'—')+'x')}</span>${exchangeExecutionHTML(t)}</div>${t.exchange_placing?'<button class="btn dim" disabled>PlacingΓÇª</button>':pendingCancelButton(t)}</div>`).join('');h+='</details>';}
   if(rejected.length){h+='<details id="rejectedTradesDetails" class="trade-section" '+(rejectedExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Exchange Rejected ('+rejected.length+')</summary><div class="section-actions"><button class="btn bad" onclick="clearRejectedTrades(event)">Clear Rejected</button></div>';h+=rejected.map(t=>'<div class="list-row"><div><b class="side '+(t.side==='LONG'?'L':'S')+'">'+t.side+'</b> '+t.symbol+' ┬╖ REJECTED ┬╖ '+String(t.exchange_execution_error||'Exchange did not accept the order').slice(0,160)+exchangeExecutionHTML(t)+'</div></div>').join('');h+='</details>';}
   window._tradeCache=Object.fromEntries((d.trades||[]).map(t=>[String(t.id),t]));
   if(open.length){h+='<details id="openTradesDetails" class="trade-section" '+(openExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Running Trades ('+open.length+')</summary>';h+=open.map(t=>{
@@ -8338,7 +8627,7 @@ async function loadTrades(){
     const trail=t.callback_rate?(t.callback_rate+'%'):((t.trailing_pct||0)?(t.trailing_pct+'%'):'ΓÇö');
     return `<article data-trade-id="${t.id}" class="card ${L?'L':'S'}${t.hit?' hit':''}">
       <div class="head"><div><span class="side ${L?'L':'S'}">${t.side}</span><span class="sym">${t.symbol}</span>
-        <span class="tag">${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span><span class="tag">${t.margin_mode||'CROSS'}</span><span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span>
+        ${t.market_type==='SPOT'?'<span class="tag">SPOT · NO LEVERAGE</span>':`<span class="tag">${t.exchange_executions&&t.use_max_leverage?'MAX / venue':t.leverage+'x'}</span><span class="tag">${t.margin_mode||'CROSS'}</span>`}<span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span>
         ${tradePriceChangeTags(t,false)}
         <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'ΓÇö':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'% 24H'}</span>
         ${t.auto_trade?'<span class="tag" style="background:#164e3b;color:#6ee7b7">BOT</span>':''}
@@ -8357,14 +8646,14 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
         <div><em>Average Entry</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div>
         <div><em>Mark Price</em><strong>${t.current_price==null?'ΓÇö':fmtSymbolPrice(t.symbol,t.current_price,t.price_precision)}</strong></div>
         <div><em>Position Value</em><strong>${fmt((Number(t.current_price||t.entry)||0)*Math.abs(Number(t.qty)||0))}</strong></div>
-        <div><em>${t.exchange_executions?'Venue Liq.':'Liquidation Price'}</em><strong>${tradeLiquidationValue(t)?fmtSymbolPrice(t.symbol,tradeLiquidationValue(t),t.price_precision):"ΓÇö"}</strong></div>
+        ${t.market_type==='SPOT'?'':`<div><em>${t.exchange_executions?'Venue Liq.':'Liquidation Price'}</em><strong>${tradeLiquidationValue(t)?fmtSymbolPrice(t.symbol,tradeLiquidationValue(t),t.price_precision):"ΓÇö"}</strong></div>`}
         <div class="trade-levels">
           <div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} ┬╖ ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'ΓÇö'}%</strong></div>
           <div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} ┬╖ ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'ΓÇö'}%</strong></div>
           <div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' ┬╖ '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'ΓÇö')+'%':'ΓÇö'}</strong></div>
           ${t.tp3?'<div><em>TP3 %</em><strong>'+fmtSymbolPrice(t.symbol,t.tp3,t.price_precision)+' ┬╖ '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp3)-Number(t.entry)):(Number(t.entry)-Number(t.tp3)))/Number(t.entry)*100).toFixed(2):'ΓÇö')+'%</strong></div>':''}
         </div>
-        <div><em>${t.exchange_executions?'Reference Margin':'Margin'}</em><strong>${fmt(t.margin)}</strong></div>
+        ${t.market_type==='SPOT'?'':`<div><em>${t.exchange_executions?'Reference Margin':'Margin'}</em><strong>${fmt(t.margin)}</strong></div>`}
         <div><em>${t.exchange_executions?'Reference Qty':'Qty'}</em><strong>${fmtQty(t.qty,t.qty_step)}</strong></div>
         <div><em>Trade Amount</em><strong>${fmt(t.notional||((Number(t.entry)||0)*Math.abs(Number(t.qty)||0)))}</strong></div>${t.exchange_executions?'<div><em>Reference Risk</em><strong>'+fmt(t.risk_usd)+'</strong></div>':''}
         <div><em>${t.exchange_executions?'Reference PnL%':'PnL%'}</em><strong class="${up?'up':'dn'}">${(Number(t.margin)>0?((Number(t.unrealized_pnl)||0)/Number(t.margin))*100:(Number(t.pnl_pct)||0)).toFixed(2)}%</strong></div>
@@ -8373,33 +8662,29 @@ ${t.analysis_alert?'<div class="hint" style="border:1px solid #d9a441;padding:8p
         <div><em>Net PnL</em><strong class="${(Number(t.unrealized_pnl||0)+Number(t.realized_pnl||0))>=0?'up':'dn'}">${(Number(t.unrealized_pnl||0)+Number(t.realized_pnl||0)>=0?'+':'-')}${fmt(Math.abs(Number(t.unrealized_pnl||0)+Number(t.realized_pnl||0)))}</strong></div>
         <div><em>Liq. Distance</em><strong>${t.liquidation_distance_pct==null?"ΓÇö":fmt(t.liquidation_distance_pct)+"%"}</strong></div>
         <div><em>Max Drawdown</em><strong class="dn">${t.max_drawdown_pct==null?'ΓÇö':fmt(t.max_drawdown_pct)+'%'}</strong></div>
-        <div><em>Trail</em><strong>${trail}${t.trailing_active?" ┬╖ ACTIVE":""}</strong></div>
+        ${t.market_type==='SPOT'?'':`<div><em>Trail</em><strong>${trail}${t.trailing_active?" ┬╖ ACTIVE":""}</strong></div>`}
         <div class="trade-time"><em>Opened</em><strong>${(t.opened_at||t.filled_at||t.created_at)?new Date(t.opened_at||t.filled_at||t.created_at).toLocaleString():'ΓÇö'}</strong></div>
         <div class="trade-time"><em>Time</em><strong>${durationShort(t.opened_at||t.filled_at||t.created_at,new Date().toISOString(),null)}</strong></div>
       </div>
       ${marketStructureHTML(t.market_structure,t.price_precision)}
       ${dcaReferenceHTML(t)}
       <div class="actions">
-        <button class="btn good" ${t.exchange_action_in_progress==='DCA'?'disabled':''} onclick="addDcaTrade('${t.id}')">${t.exchange_action_in_progress==='DCA'?'AddingΓÇª':'Add Trade / DCA'}</button>
-        <button class="btn bad" ${t.exchange_action_in_progress==='CLOSE'?'disabled':''} onclick="closeTrade('${t.id}')">${t.exchange_action_in_progress==='CLOSE'?'ClosingΓÇª':'Close'}</button>
-        ${exchangeHasPendingOrders(t)?`<button class="btn dim" onclick="cancelPending('${t.id}')">Cancel Pending Remainder</button>`:''}
-        ${'<button class="btn dim" onclick="trailPrompt(\''+t.id+'\','+(t.callback_rate||t.trailing_pct||0)+','+(t.trailing_activation_price||0)+')">Trailing Stop</button>'}
-        <button class="btn dim" onclick="editLevels('${t.id}',${t.stop_loss},${t.tp1},${t.tp2||0})">SL/TP</button>
+        ${t.market_type==='SPOT'?`<button class="btn bad" onclick="closeSpotPaperTrade('${t.id}')">Close Spot</button><button class="btn dim" onclick="editSpotPaperLevels('${t.id}')">SL/TP</button>`:`<button class="btn good" ${t.exchange_action_in_progress==='DCA'?'disabled':''} onclick="addDcaTrade('${t.id}')">${t.exchange_action_in_progress==='DCA'?'Adding':'Add Trade / DCA'}</button><button class="btn bad" ${t.exchange_action_in_progress==='CLOSE'?'disabled':''} onclick="closeTrade('${t.id}')">${t.exchange_action_in_progress==='CLOSE'?'Closing':'Close'}</button>${exchangeHasPendingOrders(t)?`<button class="btn dim" onclick="cancelPending('${t.id}')">Cancel Pending Remainder</button>`:''}<button class="btn dim" onclick="trailPrompt('${t.id}',${t.callback_rate||t.trailing_pct||0},${t.trailing_activation_price||0})">Trailing Stop</button><button class="btn dim" onclick="editLevels('${t.id}',${t.stop_loss},${t.tp1},${t.tp2||0})">SL/TP</button>`}
         <button class="btn dim" onclick="shareTrade('${t.id}')">Share</button>
-        <button class="btn dim" onclick="toggleChart('ct_${t.id}','${t.symbol}')">Chart</button>
+        ${t.market_type==='SPOT'?'':`<button class="btn dim" onclick="toggleChart('ct_${t.id}','${t.symbol}')">Chart</button>`}
       </div>
       <div class="chartbox" id="ct_${t.id}"></div></article>`;}).join('');h+='</details>';}
   if(closed.length){h+='<details id="closedTradesDetails" class="trade-section" '+(closedExpanded?'open':'')+'><summary class="sec" style="cursor:pointer">Closed Trade History ('+closed.length+')</summary>';h+=closed.slice().sort((a,b)=>String(b.closed_at||'').localeCompare(String(a.closed_at||''))).slice(0,50).map(t=>{
     const pnlValue=t.realized_pnl!=null?t.realized_pnl:(t.estimated_exchange_realized_pnl!=null?t.estimated_exchange_realized_pnl:((String(t.side).toUpperCase()==="LONG"?1:-1)*((Number(t.close_price)||Number(t.current_price)||0)-(Number(t.entry)||0))*(Number(t.qty)||0)));
     const pnl=Number(pnlValue)||0,exit=Number(t.average_close_price)||Number(t.close_price)||Number(t.actual_close_price)||0;
     const feeSummary=tradeFeeSummary(t),marginValue=Number(t.margin)||0;
-    const roiNetPnl=(t.pnl_source||'')==='exchange_fills_fees_funding'?pnl:(pnl-feeSummary.fee);
+    const roiNetPnl=['exchange_fills_fees_funding','spot_paper_net_fees'].includes(t.pnl_source||'')?pnl:(pnl-feeSummary.fee);
     const roiPct=t.pnl_sync_pending||!(marginValue>0)?null:(roiNetPnl/marginValue*100);
     const pnlLabel=t.exchange_executions&&t.pnl_sync_pending?'Sync Pending':((pnl>=0?'+':'')+fmt(pnl));
     const openedStamp=t.opened_at||t.filled_at||t.created_at;const openedAt=openedStamp?new Date(openedStamp).toLocaleString():'ΓÇö';
     const closedAt=t.closed_at?new Date(t.closed_at).toLocaleString():'ΓÇö';
     const tradeAmount=Array.isArray(t.dca_history)&&t.dca_history.length?t.dca_history.reduce((sum,x)=>sum+(Number(x.notional)||0),0):(Number(t.notional)||((Number(t.entry)||0)*(Number(t.qty)||0)));
-    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> <span class="tag">${t.leverage||'ΓÇö'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span> <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'ΓÇö':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} ${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} ┬╖ ${(()=>{const hit=String(t.hit||'').toUpperCase();const r=String(hit&&hit!=='EXCHANGE_POSITION_CLOSED'?hit:(t.close_reason||hit||'')).toUpperCase();const label=({SL_TRAILING:'Trailing SL',TP_TRAILING:'Profit-lock ┬╖ Trail SL',TP1_TRAILING:'TP1 hit ┬╖ Trail SL',TP2_TRAILING:'TP2 hit ┬╖ Trail SL',TP3_TRAILING:'TP3 hit ┬╖ Trail SL',SCALP_TP_TRAILING:'Scalp ┬╖ Trail SL',STOP_LOSS:'SL ┬╖ Direct',SL:'SL ┬╖ Direct',TP1:'TP1 hit',TP2:'TP2 hit',TP3:'TP3 hit',TAKE_PROFIT:'TP hit',AUTO_SIGNAL_EXIT:'Opposite signal exit',OPPOSITE_SIGNAL_EXIT:'Opposite signal exit',MANUAL_EXIT:'Manual exit',LIQUIDATION:'Liquidation'}[r]||(r==='EXCHANGE_POSITION_CLOSED'?(Object.values(t.exchange_executions||{}).some(x=>x.close_history_pending)?'Exchange close ┬╖ syncing':'Exchange close ┬╖ source unknown'):(r||'Closed').replace(/_/g,' ')));return r==='OPPOSITE_SIGNAL_EXIT'&&t.exit_reason_detail?label+' ┬╖ '+t.exit_reason_detail:label;})()}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Average Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'ΓÇö'}</strong></div><div><em>Quantity</em><strong>${fmtQty(t.qty,t.qty_step)}</strong></div><div><em>Position Value</em><strong>${fmt(exit*Math.abs(Number(t.qty)||0))} USDT</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-performance"><div><em>PNL %</em><strong class="${marginValue>0?(pnl/marginValue>=0?'up':'dn'):(pnl>=0?'up':'dn')}">${marginValue>0?(pnl/marginValue*100).toFixed(2)+'%':'ΓÇö'}</strong></div><div><em>Fee</em><strong class="dn">-${feeSummary.fee.toFixed(2)} ${feeSummary.pct.toFixed(2)}%</strong></div><div><em>ROI %</em><strong class="${roiPct===null?'':(roiPct>=0?'up':'dn')}">${roiPct===null?'ΓÇö':roiPct.toFixed(2)+'%'}</strong></div><div><em>Max Drawdown</em><strong class="dn">${t.max_drawdown_pct==null?'ΓÇö':fmt(t.max_drawdown_pct)+'%'}</strong></div></div><div class="trade-levels"><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} ┬╖ ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'ΓÇö'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} ┬╖ ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'ΓÇö'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' ┬╖ '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'ΓÇö')+'%':'ΓÇö'}</strong></div>${t.tp3?'<div><em>TP3 %</em><strong>'+fmtSymbolPrice(t.symbol,t.tp3,t.price_precision)+' ┬╖ '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp3)-Number(t.entry)):(Number(t.entry)-Number(t.tp3)))/Number(t.entry)*100).toFixed(2):'ΓÇö')+'%</strong></div>':''}</div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}${dcaReferenceHTML(t)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
+    return `<div class="history-trade" data-trade-id="${t.id}"><div class="head"><span><b class="side ${t.side==="LONG"?"L":"S"}">${t.side}</b> <b>${t.symbol}</b> ${t.market_type==='SPOT'?'<span class="tag">SPOT · NO LEVERAGE</span>':`<span class="tag">${t.leverage||'—'}x</span> <span class="tag">${t.margin_mode||'CROSS'}</span>`} <span class="tag ${t.daily_change_pct==null?'':(Number(t.daily_change_pct)>=0?'up':'dn')}">${t.daily_change_pct==null?'ΓÇö':(Number(t.daily_change_pct)>=0?'+':'')+Number(t.daily_change_pct).toFixed(2)+'%'} 24H</span> <span class="tag">${({scalp:'Scalp',day:'Day',swing:'Swing'}[String(t.trade_style||'day').toLowerCase()]||'Day')}</span> ${tradePriceChangeTags(t,true)} ${t.auto_trade?'<span class="tag">BOT</span>':''} ${Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)>0?'<span class="tag">DCA '+Math.max(Number(t.dca_count||0),Array.isArray(t.dca_history)?Math.max(0,t.dca_history.length-1):0)+'</span>':''} ┬╖ ${(()=>{const hit=String(t.hit||'').toUpperCase();const r=String(hit&&hit!=='EXCHANGE_POSITION_CLOSED'?hit:(t.close_reason||hit||'')).toUpperCase();const label=({SL_TRAILING:'Trailing SL',TP_TRAILING:'Profit-lock ┬╖ Trail SL',TP1_TRAILING:'TP1 hit ┬╖ Trail SL',TP2_TRAILING:'TP2 hit ┬╖ Trail SL',TP3_TRAILING:'TP3 hit ┬╖ Trail SL',SCALP_TP_TRAILING:'Scalp ┬╖ Trail SL',STOP_LOSS:'SL ┬╖ Direct',SL:'SL ┬╖ Direct',TP1:'TP1 hit',TP2:'TP2 hit',TP3:'TP3 hit',TAKE_PROFIT:'TP hit',AUTO_SIGNAL_EXIT:'Opposite signal exit',OPPOSITE_SIGNAL_EXIT:'Opposite signal exit',MANUAL_EXIT:'Manual exit',LIQUIDATION:'Liquidation'}[r]||(r==='EXCHANGE_POSITION_CLOSED'?(Object.values(t.exchange_executions||{}).some(x=>x.close_history_pending)?'Exchange close ┬╖ syncing':'Exchange close ┬╖ source unknown'):(r||'Closed').replace(/_/g,' ')));return r==='OPPOSITE_SIGNAL_EXIT'&&t.exit_reason_detail?label+' ┬╖ '+t.exit_reason_detail:label;})()}</span><b style="color:${pnl>=0?'var(--gn)':'var(--rd)'}">${pnlLabel}</b></div>${tradeIndicatorHTML(t)}${exchangeExecutionHTML(t)}<div class="vals"><div><em>Entry Price</em><strong>${fmtSymbolPrice(t.symbol,t.entry,t.price_precision)}</strong></div><div><em>Average Close Price</em><strong>${exit?fmtSymbolPrice(t.symbol,exit,t.price_precision):'ΓÇö'}</strong></div><div><em>Quantity</em><strong>${fmtQty(t.qty,t.qty_step)}</strong></div><div><em>Position Value</em><strong>${fmt(exit*Math.abs(Number(t.qty)||0))} USDT</strong></div><div><em>Trade Amount</em><strong>${fmt(tradeAmount)} USDT</strong></div><div class="trade-performance"><div><em>PNL %</em><strong class="${marginValue>0?(pnl/marginValue>=0?'up':'dn'):(pnl>=0?'up':'dn')}">${marginValue>0?(pnl/marginValue*100).toFixed(2)+'%':'ΓÇö'}</strong></div><div><em>Fee</em><strong class="dn">-${feeSummary.fee.toFixed(2)} ${feeSummary.pct.toFixed(2)}%</strong></div><div><em>ROI %</em><strong class="${roiPct===null?'':(roiPct>=0?'up':'dn')}">${roiPct===null?'ΓÇö':roiPct.toFixed(2)+'%'}</strong></div><div><em>Max Drawdown</em><strong class="dn">${t.max_drawdown_pct==null?'ΓÇö':fmt(t.max_drawdown_pct)+'%'}</strong></div></div><div class="trade-levels"><div><em>SL %</em><strong>${fmtSymbolPrice(t.symbol,t.stop_loss,t.price_precision)} ┬╖ ${Number(t.entry)>0?Math.abs((Number(t.stop_loss)-Number(t.entry))/Number(t.entry)*100).toFixed(2):'ΓÇö'}%</strong></div><div><em>TP1 %</em><strong>${fmtSymbolPrice(t.symbol,t.tp1,t.price_precision)} ┬╖ ${Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp1)-Number(t.entry)):(Number(t.entry)-Number(t.tp1)))/Number(t.entry)*100).toFixed(2):'ΓÇö'}%</strong></div><div><em>TP2 %</em><strong>${t.tp2?fmtSymbolPrice(t.symbol,t.tp2,t.price_precision)+' ┬╖ '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp2)-Number(t.entry)):(Number(t.entry)-Number(t.tp2)))/Number(t.entry)*100).toFixed(2):'ΓÇö')+'%':'ΓÇö'}</strong></div>${t.tp3?'<div><em>TP3 %</em><strong>'+fmtSymbolPrice(t.symbol,t.tp3,t.price_precision)+' ┬╖ '+(Number(t.entry)>0?((t.side==='LONG'?(Number(t.tp3)-Number(t.entry)):(Number(t.entry)-Number(t.tp3)))/Number(t.entry)*100).toFixed(2):'ΓÇö')+'%</strong></div>':''}</div><div class="trade-time"><em>Opened</em><strong>${openedAt}</strong></div><div class="trade-time"><em>Closed</em><strong>${closedAt}</strong></div><div class="trade-time"><em>Time</em><strong>${durationShort(openedStamp,t.closed_at,t.duration_seconds)}</strong></div></div>${marketSummaryHTML(t)}${marketStructureHTML(t.market_structure,t.price_precision)}${dcaReferenceHTML(t)}<div class="actions"><button class="btn dim" onclick="shareTrade('${t.id}')">Share</button></div></div>`;
   }).join('');h+='</details>';}
   patchTradeList(h||'<div class="empty">No trades</div>');
   for(const oldNode of openCharts){const fresh=document.getElementById(oldNode.id);if(fresh)fresh.replaceWith(oldNode);}
@@ -8606,6 +8891,10 @@ function shareCardBlob(){return new Promise(resolve=>shareCanvas.toBlob(resolve,
 async function saveShareCard(){await (window._shareCardReady||Promise.resolve());const blob=await shareCardBlob();if(!blob){toast('Could not create image');return;}const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=shareFileName();a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
 
 
+function pendingCancelButton(t){const fn=t.market_type==='SPOT'?'cancelSpotPending':'cancelPending';return `<button class="btn dim" onclick="${fn}('${String(t.id)}')">Cancel</button>`;}
+async function closeSpotPaperTrade(id){if(!confirm('Close this Spot paper position at the latest Spot price?'))return;try{const r=await fetch('/api/spot/paper/trades/'+encodeURIComponent(id)+'/close',{method:'POST'});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Close failed');toast('Spot paper position closed');loadTrades();}catch(e){toast(e.message,6000);}}
+async function cancelSpotPending(id){if(!confirm('Cancel this pending Spot paper limit order?'))return;try{const r=await fetch('/api/spot/paper/trades/'+encodeURIComponent(id),{method:'DELETE'});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Cancel failed');toast('Spot pending order canceled');loadTrades();}catch(e){toast(e.message,5000);}}
+async function editSpotPaperLevels(id){const t=(window._tradeCache||{})[String(id)];if(!t)return;const sl=prompt('New Spot Stop Loss price',t.stop_loss);if(sl===null)return;const tp1=prompt('New Spot TP1 price',t.tp1);if(tp1===null)return;const tp2=prompt('New Spot TP2 price (optional)',t.tp2||'');if(tp2===null)return;try{const r=await fetch('/api/spot/paper/trades/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({stop_loss:+sl,tp1:+tp1,tp2:+tp2||null})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Update failed');toast('Spot SL/TP updated');loadTrades();}catch(e){toast(e.message,5000);}}
 async function cancelPending(id){if(!confirm('Cancel pending limit order?'))return;const d=await(await fetch('/api/trades/'+id,{method:'DELETE'})).json();if(d.ok){toast('Limit order canceled');loadTrades();}else toast(d.error||'Cancel failed');}
 async function reconcileProtection(id){if(!confirm('Reconcile/cancel tracked protection orders on the closed exchange position?'))return;const r=await fetch('/api/trades/'+id+'/reconcile-protection',{method:'POST'});const d=await r.json();toast(d.ok?'Protection orders reconciled':(d.error||'Reconciliation failed'));loadTrades();}
 async function cancelAllPending(event){if(event){event.preventDefault();event.stopPropagation();}if(!confirm('Cancel ALL pending orders? Running positions will not be affected.'))return;try{const r=await fetch('/api/trades/pending',{method:'DELETE'}),d=await r.json();if(r.ok&&d.ok){toast(d.canceled+' pending orders canceled');loadTrades();}else toast(d.error||'Bulk cancel failed');}catch(e){toast('Bulk cancel failed: '+(e.message||'network error'));}}

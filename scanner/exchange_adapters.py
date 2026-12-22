@@ -49,7 +49,7 @@ class ExchangeAdapterSpec:
 _ADAPTERS: Dict[str, ExchangeAdapterSpec] = {
     "binance": ExchangeAdapterSpec(
         exchange_id="binance", label="Binance", ccxt_id="binanceusdm",
-        products=("USDT-M Futures",), demo_mode="sandbox",
+        products=("Spot", "USDT-M Futures"), demo_mode="sandbox",
         position_mode="binance_hedge", reduce_only_required=False,
         native_stop_mode="trigger_order", native_trailing_mode="binance_order",
     ),

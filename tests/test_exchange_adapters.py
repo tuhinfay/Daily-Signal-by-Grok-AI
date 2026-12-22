@@ -34,3 +34,10 @@ class ExchangeAdapterRegistryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_binance_spot_product_is_available_without_changing_futures_adapter():
+    spec = get_exchange_adapter("binance")
+    assert "Spot" in spec.products
+    assert "USDT-M Futures" in spec.products
+    assert spec.ccxt_id == "binanceusdm"
