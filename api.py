@@ -7207,7 +7207,7 @@ PAGE = r"""<!DOCTYPE html>
 <style>
 :root{--bg:#060a12;--card:#0c1322;--line:#1a2336;--text:#eef3ff;--mut:#7f8eaa;--cyan:#22d3ee;--blue:#3b82f6;--gn:#10b981;--rd:#f43f5e;--gd:#fbbf24}
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--text);font-size:13px}
+html,body,button,input,select,textarea{font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif}body{background:var(--bg);color:var(--text);font-size:13px}
 .top{position:sticky;top:0;z-index:40;background:#060a12f2;backdrop-filter:blur(12px);border-bottom:1px solid var(--line);padding:12px}
 .top h1{font-size:16px;font-weight:800;background:linear-gradient(90deg,var(--cyan),var(--blue));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
 .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
@@ -7651,7 +7651,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <summary><span class="social-summary-mark">✦</span><span class="social-summary-copy"><b>Social &amp; Public Publishing</b><span class="hint">Your publishing studio · Signals, live updates &amp; trade results</span></span><span class="social-summary-chip">PUBLISHING STUDIO</span></summary>
       <div class="social-publishing-body">
         <div class="exchange-warning">Set a separate profit/loss filter for each platform. Automatic posts run only after a platform is enabled and its credentials are connected.</div>
-        <div class="social-credential-note"><span>≡ƒöÉ</span><div><b>Secure API Connections</b><small>Credentials are encrypted before being saved to the app database. Secret values are never returned to the browser. Keep the local .social_credentials.key file with your database backup; do not commit it to GitHub.</small></div></div>
+        <div class="social-credential-note"><span>🔐</span><div><b>Secure API Connections</b><small>Credentials are encrypted before being saved to the app database. Secret values are never returned to the browser. Keep the local .social_credentials.key file with your database backup; do not commit it to GitHub.</small></div></div>
         <details class="social-platform" id="socialAdvancedSignalSettings">
           <summary style="cursor:pointer;font-weight:800;color:#eaf4ff;padding:5px">⚙️ Advanced · Smart Signal Posting</summary>
           <div class="hint">Live-only posting. Signals found outside your selected hours are skipped, never queued.</div>
