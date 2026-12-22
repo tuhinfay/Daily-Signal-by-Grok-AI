@@ -8,6 +8,8 @@ class OrderFlowTests(unittest.TestCase):
     def setUp(self):
         with order_flow._lock:
             order_flow._events.clear()
+            order_flow._footprint_events.clear()
+            order_flow._footprint_step.clear()
             order_flow._last_agg_id.clear()
             order_flow._coverage_start.clear()
             order_flow._funding_cache.clear()

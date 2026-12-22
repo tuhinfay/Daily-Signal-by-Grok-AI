@@ -25,6 +25,30 @@ class V5AnalysisTests(unittest.TestCase):
         )
         self.assertGreater(result["volume_futures"], evidence["volume_futures"])
 
+    def test_fresh_cvd_and_footprint_are_blended_as_confirmation(self):
+        base = {"volume_futures": 0.5, "price_change_1h_pct": 0.2}
+        aligned = apply_futures_evidence(base, "LONG", {
+            "cvd": {"values_usdt": {"15m": 500.0}, "stale": False, "age_seconds": 2},
+            "footprint": {"status": "ready", "delta_usdt": 400.0,
+                          "trade_count": 50, "age_seconds": 2},
+        })
+        opposed = apply_futures_evidence(base, "LONG", {
+            "cvd": {"values_usdt": {"15m": -500.0}, "stale": False, "age_seconds": 2},
+            "footprint": {"status": "ready", "delta_usdt": -400.0,
+                          "trade_count": 50, "age_seconds": 2},
+        })
+        self.assertGreater(aligned["volume_futures"], base["volume_futures"])
+        self.assertLess(opposed["volume_futures"], base["volume_futures"])
+
+    def test_stale_or_warming_flow_does_not_change_futures_evidence(self):
+        base = {"volume_futures": 0.5}
+        result = apply_futures_evidence(base, "LONG", {
+            "cvd": {"values_usdt": {"15m": 500.0}, "stale": True, "age_seconds": 90},
+            "footprint": {"status": "warming_up", "delta_usdt": 500.0,
+                          "trade_count": 5, "age_seconds": 2},
+        })
+        self.assertEqual(result["volume_futures"], base["volume_futures"])
+
     def test_funding_neutral_is_neutral_and_crowding_is_not_full_credit(self):
         base = {"volume_futures": 0.5}
         neutral = apply_futures_evidence(base, "LONG", {"funding_rate": 0.0001})
