@@ -8529,6 +8529,10 @@ async function loadSignalAnalytics(){
     ['Net PNL',money(d.net_pnl_usdt)],['LONG W / L',Number(side.LONG?.wins||0)+' / '+Number(side.LONG?.losses||0)],
     ['SHORT W / L',Number(side.SHORT?.wins||0)+' / '+Number(side.SHORT?.losses||0)],
     ['Avg / Max DD',Number(d.avg_drawdown||0).toFixed(3)+'% / '+Number(d.max_drawdown||0).toFixed(3)+'%'],
+    ['Signal Profit Factor',d.profit_factor==null?'—':Number(d.profit_factor).toFixed(3)],
+    ['Expectancy / Signal',money(d.expectancy_usdt)],
+    ['LONG PF',side.LONG?.profit_factor==null?'—':Number(side.LONG.profit_factor).toFixed(3)],
+    ['SHORT PF',side.SHORT?.profit_factor==null?'—':Number(side.SHORT.profit_factor).toFixed(3)],
     ['Unique Coins',d.unique_coins],['Running',d.running],['Expired',d.expired]];
   const root=document.getElementById('signalAnalyticsStats');
   if(root)root.innerHTML=cells.map(([label,value])=>'<div class="metric"><label>'+label+'</label><b>'+analyticsEsc(value??0)+'</b></div>').join('');
@@ -8544,10 +8548,11 @@ async function loadSignalAnalytics(){
     '<div class="metric"><label>TP3 PNL</label><b class="'+(Number(targetPnl.tp3?.pnl_usdt||0)>=0?'up':'dn')+'">'+money(targetPnl.tp3?.pnl_usdt)+'</b></div>'+
     '<div class="metric"><label>TP1 Wins / Rate</label><b>'+ns.tp1_wins+' / '+ns.win_rate+'%</b></div>'+
     '<div class="metric"><label>TP2 / TP3 Hits</label><b>'+ns.tp2_hits+' / '+ns.tp3_hits+'</b></div>'+
-    '<div class="metric"><label>Observed PNL</label><b class="'+(Number(ns.pnl_usdt||0)>=0?'up':'dn')+'">'+money(ns.pnl_usdt)+'</b></div>'+
-    '<div class="metric"><label>ROI</label><b>'+Number(ns.roi_pct||0).toFixed(3)+'%</b></div>'+
+    '<div class="metric"><label>MFE Potential PNL</label><b class="'+(Number(ns.pnl_usdt||0)>=0?'up':'dn')+'">'+money(ns.pnl_usdt)+'</b></div>'+
+    '<div class="metric"><label>MFE Potential ROI</label><b>'+Number(ns.roi_pct||0).toFixed(3)+'%</b></div>'+
     '<div class="metric"><label>Avg / Max DD</label><b>'+Number(ns.average_drawdown||0).toFixed(3)+'% / '+Number(ns.maximum_drawdown||0).toFixed(3)+'%</b></div>'+
-    '<div class="metric"><label>Avg / Max Favorable Move</label><b>'+Number(ns.average_favorable_move||0).toFixed(3)+'% / '+Number(ns.maximum_favorable_move||0).toFixed(3)+'%</b></div></div>';
+    '<div class="metric"><label>Avg / Max Favorable Move</label><b>'+Number(ns.average_favorable_move||0).toFixed(3)+'% / '+Number(ns.maximum_favorable_move||0).toFixed(3)+'%</b></div></div>'+
+    '<div class="hint">'+analyticsEsc(ns.warning||'MFE-based shadow estimate from scan snapshots; not an executable no-SL strategy result.')+'</div>';
   const diag=document.getElementById('signalAnalyticsDiag'),last=d.last_scan;
   if(diag)diag.textContent=last?('Last scan: '+Number(last.received||0)+' received · '+Number(last.added||0)+' recorded · '+Number(last.duplicates||0)+' duplicate · '+Number(last.rejected||0)+' invalid'):'Waiting for a completed scan';
   const recent=document.getElementById('signalAnalyticsRecent');
