@@ -1,3 +1,5 @@
+import json
+
 from fastapi.responses import JSONResponse
 
 import api
@@ -47,3 +49,30 @@ def test_spot_positions_are_not_added_to_futures_cvd_subscription():
             api._cache.pop("signals", None)
         else:
             api._cache["signals"] = original_signals
+
+
+def test_my_trades_endpoint_filters_spot_and_futures_independently():
+    original_trades = api._trades
+    original_account = dict(api._account)
+    try:
+        api._trades = {
+            "spot": {"id": "spot", "symbol": "SOLUSDT", "side": "LONG", "status": "CLOSED",
+                     "market_type": "SPOT", "hit": "TP1", "realized_pnl": 5.0},
+            "futures": {"id": "futures", "symbol": "BTCUSDT", "side": "SHORT", "status": "CLOSED",
+                        "hit": "SL", "realized_pnl": -2.0},
+            "legacy": {"id": "legacy", "symbol": "ETHUSDT", "side": "LONG", "status": "CLOSED",
+                       "hit": "TP1", "realized_pnl": 3.0},
+        }
+        spot_response = api.api_trades("SPOT")
+        futures_response = api.api_trades("FUTURES")
+        spot = json.loads(spot_response.body)
+        futures = json.loads(futures_response.body)
+        assert [row["id"] for row in spot["trades"]] == ["spot"]
+        assert spot["account"] is None
+        assert spot["stats"]["total_trades"] == 1
+        assert [row["id"] for row in futures["trades"]] == ["futures", "legacy"]
+        assert futures["stats"]["total_trades"] == 2
+    finally:
+        api._trades = original_trades
+        api._account.clear()
+        api._account.update(original_account)

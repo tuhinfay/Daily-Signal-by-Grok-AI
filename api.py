@@ -2776,13 +2776,18 @@ def _closed_trade_pnl(trade: Dict[str, Any]) -> float:
     return gross if str(trade.get("side") or "").upper() == "LONG" else -gross
 
 
-def _stats() -> Dict[str, Any]:
-    closed = [t for t in _trades.values() if t.get("status") == "CLOSED" and t.get("hit") != "RESET"]
+def _stats(market_type: Optional[str] = None) -> Dict[str, Any]:
+    scoped_trades = list(_trades.values())
+    if market_type:
+        requested_market = str(market_type).upper()
+        scoped_trades = [t for t in scoped_trades
+                         if str(t.get("market_type") or "FUTURES").upper() == requested_market]
+    closed = [t for t in scoped_trades if t.get("status") == "CLOSED" and t.get("hit") != "RESET"]
     pnl_values = [_closed_trade_pnl(t) for t in closed]
     wins = sum(1 for pnl in pnl_values if pnl > 0)
     losses = sum(1 for pnl in pnl_values if pnl < 0)
     breakeven = len(closed) - wins - losses
-    open_trades = [t for t in _trades.values() if t.get("status") == "OPEN"]
+    open_trades = [t for t in scoped_trades if t.get("status") == "OPEN"]
     realized_open_pnl = sum(
         sum(float(row.get("net_realized_pnl")) for row in (t.get("exchange_executions") or {}).values()
             if row.get("net_realized_pnl") is not None)
@@ -2990,12 +2995,12 @@ def _dca_swing_zone(frame, side, mark, timeframe):
         volumes = pd.to_numeric(data["volume"], errors="coerce") if "volume" in data else pd.Series(0.0, index=data.index)
         previous_close = closes.shift(1)
         true_range = pd.concat([(highs - lows), (highs - previous_close).abs(),
-                                (lows - previous_close).abs()], axis=1).max(axis=1)
-        atr_series = true_range.rolling(14).mean()
+                                (lows - previous_close).abs()], axis=1).max(axis=1)        atr_series = true_range.rolling(14).mean()
         atr = float(atr_series.iloc[-1])
         if not (atr > 0 and mark > 0):
             return None
-        start = max(2, len(data) - 55)        pivots = []
+        start = max(2, len(data) - 55)
+        pivots = []
         for i in range(start, len(data) - 2):
             lo_window = float(lows.iloc[i-2:i+3].min())
             hi_window = float(highs.iloc[i-2:i+3].max())
@@ -3989,12 +3994,12 @@ def run_scan(top_n: int = 12):
                     "oi_change_pct": item.get("oi_change_1h_pct"),
                     "book_imbalance_pct": item.get("orderbook_imbalance_pct"),
                     "spread_pct": item.get("spread_pct"),
-                    "mark_price": item.get("mark_price"),
-                    "cvd": flow_context.get("cvd"),
+                    "mark_price": item.get("mark_price"),                    "cvd": flow_context.get("cvd"),
                     "footprint": flow_context.get("footprint"),
                     "style": "hybrid",
                 })
-                if not qualified:                    reason_key = str(reason or "unknown")[:120]
+                if not qualified:
+                    reason_key = str(reason or "unknown")[:120]
                     v5_rejections[reason_key] = v5_rejections.get(reason_key, 0) + 1
                     continue
             else:
@@ -4988,12 +4993,12 @@ def daily_open_cache_loop():
 def startup():
     global _monitor_running, _account, _trades
     db.init_db(getattr(config, "DEMO_BALANCE", 10000))
-    social_publishing.start_worker()  # Resume any durable publishing outbox items after DB initialization.
-    _account = db.load_account()
+    social_publishing.start_worker()  # Resume any durable publishing outbox items after DB initialization.    _account = db.load_account()
     _trades = db.load_trades()
     # Restore the user's saved preference; auto-scan state must not be reset on deploy.
     try:
-        _cache["auto_scan"] = db.get_meta("auto_scan", "1") == "1"        try:
+        _cache["auto_scan"] = db.get_meta("auto_scan", "1") == "1"
+        try:
             _bot_config.update(_restore_auto_trade_config(db.get_meta("auto_trade_config", "{}")))
         except Exception: pass
         try:
@@ -5709,12 +5714,16 @@ async def clear_all_account_data(body: ResetDataBody):
 
 
 @app.get("/api/trades")
-def api_trades():
+def api_trades(market_type: str = Query("FUTURES")):
+    market_type = str(market_type or "FUTURES").upper()
+    if market_type not in ("FUTURES", "SPOT"):
+        return JSONResponse({"ok": False, "error": "market_type must be FUTURES or SPOT"}, status_code=400)
     # This endpoint must remain local/fast: never make Binance network calls while
     # rendering the trade list. Daily-open context is best-effort from background
     # cache only; live mark prices are maintained by price_monitor_loop().
     _calc_equity()
-    trades = [dict(trade) for trade in _trades.values()]
+    trades = [dict(trade) for trade in _trades.values()
+              if str(trade.get("market_type") or "FUTURES").upper() == market_type]
     for trade in trades:
         trade["market_type"] = str(trade.get("market_type") or "FUTURES").upper()
         symbol = _market_symbol_key(trade.get("symbol"))
@@ -5742,7 +5751,8 @@ def api_trades():
         trade["opened_at"] = _trade_opened_at(trade)
         trade["duration_seconds"] = _trade_duration_seconds(trade)
     return JSONResponse(
-        {"trades": trades, "account": _account, "stats": _stats()},
+        {"trades": trades, "account": (_account if market_type == "FUTURES" else None),
+         "market_type": market_type, "stats": _stats(market_type)},
         headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
     )
 
@@ -5982,8 +5992,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         "risk_usd": round(risk_usd, 2), "liquidity": liq,
         "trailing_pct": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled else None), "callback_rate": (max(0.1, min(float(body.profit_callback_pct or 0.5), 5.0)) if body.advanced_enabled and body.profit_lock_enabled else None), "trailing_activation_price": None,
         "trailing_active": False, "peak_price": entry_price, "trough_price": entry_price,
-        "advanced_enabled": bool(body.advanced_enabled),
-        "dca_reference_entry": entry_price,
+        "advanced_enabled": bool(body.advanced_enabled),        "dca_reference_entry": entry_price,
         "advanced_dca_enabled": bool(body.dca_enabled),
         "dca_gap_pct": max(0.1, min(float(body.dca_gap_pct or 1.5), 20.0)),
         "dca_max_orders": max(1, min(int(body.dca_max_orders or 2), 100)),
@@ -5992,7 +6001,8 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         "dca_smart_catchup": bool(body.dca_smart_catchup),
         "dca_mode": (str(body.dca_mode or "traditional").lower() if str(body.dca_mode or "traditional").lower() in ("traditional","hybrid") else "traditional"),
         "dca_zone_timeframe": "1h+4h",
-        "dca_atr_multiplier": max(0.5, min(float(body.dca_atr_multiplier or 1.0), 3.0)),        "dca_confirmation_score": max(1, min(int(body.dca_confirmation_score or 2), 3)),
+        "dca_atr_multiplier": max(0.5, min(float(body.dca_atr_multiplier or 1.0), 3.0)),
+        "dca_confirmation_score": max(1, min(int(body.dca_confirmation_score or 2), 3)),
         "dca_fixed_fallback": bool(body.dca_fixed_fallback),
         "dca_cooldown_seconds": max(0, min(int(300 if body.dca_cooldown_seconds is None else body.dca_cooldown_seconds), 3600)),
         "dca_next_step": 1,
@@ -6981,7 +6991,6 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
   </div>
   <div class="card" style="margin-top:10px"><div id="stockProviderStatus" class="muted">Checking Alpaca configuration?</div><div id="stockStatus" class="muted" style="margin-top:6px">Run a scan to view qualified stock setups.</div><div id="stockResults" style="margin-top:10px"></div></div>
 </section>
-
 <section id="tab-signals">
   <div class="bar">
     <input id="symIn" placeholder="BTC / ETHUSDT" />
@@ -6991,7 +7000,8 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <button class="btn dim" id="soundBtn" onclick="toggleSound()">Voice ON</button>
   </div>
   <div class="market-switch" style="display:flex;gap:5px;margin:0 12px 9px;padding:3px;border:1px solid var(--bd,#263449);border-radius:10px;width:max-content;background:var(--panel,#0d1727)">
-    <button type="button" id="signalMarketFutures" class="on" onclick="setSignalMarket('FUTURES')" style="border:0;border-radius:7px;padding:7px 15px;background:transparent;color:inherit;font-weight:700">Futures</button>    <button type="button" id="signalMarketSpot" onclick="setSignalMarket('SPOT')" style="border:0;border-radius:7px;padding:7px 15px;background:transparent;color:inherit;font-weight:700">Spot</button>
+    <button type="button" id="signalMarketFutures" class="on" onclick="setSignalMarket('FUTURES')" style="border:0;border-radius:7px;padding:7px 15px;background:transparent;color:inherit;font-weight:700">Futures</button>
+    <button type="button" id="signalMarketSpot" onclick="setSignalMarket('SPOT')" style="border:0;border-radius:7px;padding:7px 15px;background:transparent;color:inherit;font-weight:700">Spot</button>
   </div>
   <div class="filters">
     <button class="on" data-s="all" onclick="setStyle('all')">All</button>
@@ -7090,6 +7100,10 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 </section>
 
 <section id="tab-trades" style="display:none">
+  <div class="market-switch" style="display:flex;gap:5px;margin:0 12px 9px;padding:3px;border:1px solid var(--bd,#263449);border-radius:10px;width:max-content;background:var(--panel,#0d1727)">
+    <button type="button" id="tradeMarketFutures" class="on" onclick="setTradeMarket('FUTURES')" style="border:0;border-radius:7px;padding:7px 15px;background:transparent;color:inherit;font-weight:700">Futures</button>
+    <button type="button" id="tradeMarketSpot" onclick="setTradeMarket('SPOT')" style="border:0;border-radius:7px;padding:7px 15px;background:transparent;color:inherit;font-weight:700">Spot</button>
+  </div>
   <div class="stats" id="tradeStats"></div>
   <div id="tradeList"></div>
 </section>
@@ -7976,8 +7990,7 @@ function cardHTML(s){
       <div><em>Entry</em><strong>${fmtSymbolPrice(s.symbol,s.entry,s.price_precision)}</strong></div>
       <div><em>Market</em><strong>${fmtSymbolPrice(s.symbol,mp,s.price_precision)}</strong></div>
       <div><em>SL</em><strong>${fmtSymbolPrice(s.symbol,s.stop_loss,s.price_precision)}</strong></div>
-      <div><em>TP1</em><strong>${fmtSymbolPrice(s.symbol,s.tp1,s.price_precision)}</strong></div>
-      <div><em>TP2</em><strong>${fmtSymbolPrice(s.symbol,s.tp2,s.price_precision)}</strong></div>
+      <div><em>TP1</em><strong>${fmtSymbolPrice(s.symbol,s.tp1,s.price_precision)}</strong></div>      <div><em>TP2</em><strong>${fmtSymbolPrice(s.symbol,s.tp2,s.price_precision)}</strong></div>
       <div><em>TP1 RR</em><strong>1:${s.rr}</strong></div>
       <div><em>TP2 RR</em><strong>1:${(s.rr_tp2??'—')}</strong></div>
       <div><em>SL</em><strong>${s.risk_pct==null?'—':fmt(s.risk_pct)+'%'}</strong></div>
@@ -7990,7 +8003,8 @@ function cardHTML(s){
     <div class="sub">${(s.reasons||[]).slice(0,4).join(' · ')}</div>
     <div class="actions">${btn}<button type="button" class="btn dim" onpointerdown="startSignalCopy(event,'${s.symbol}','${s.side}')" onpointerup="finishSignalCopy(event)" onpointercancel="cancelSignalCopy()" onpointerleave="cancelSignalCopy()" onclick="openSignalChart(event,'${s.symbol}')">Chart</button></div>
     <div class="chartbox" id="${cid}"></div></article>`;
-}function signalIndicatorHTML(s){
+}
+function signalIndicatorHTML(s){
   const adx=s.adx==null?NaN:Number(s.adx),rsi=s.rsi==null?NaN:Number(s.rsi);
   const adxColor=Number.isFinite(adx)?(adx>=25?'var(--gn)':adx>=20?'var(--gd)':'var(--rd)'):'var(--mut)';
   const rsiColor=Number.isFinite(rsi)?(rsi>=55&&rsi<70?'var(--gn)':((rsi<=45&&rsi>30)||rsi>=70||rsi<=30)?'var(--rd)':'var(--gd)'):'var(--mut)';
@@ -8249,7 +8263,19 @@ function rememberTradeSectionFolds(){
   },true);
   window._tradeFoldListener=true;
 }
+let tradeMarket = (localStorage.getItem('dailySignalTradeMarket')||'FUTURES').toUpperCase()==='SPOT'?'SPOT':'FUTURES';
+function setTradeMarket(market){
+  tradeMarket=String(market||'FUTURES').toUpperCase()==='SPOT'?'SPOT':'FUTURES';
+  try{localStorage.setItem('dailySignalTradeMarket',tradeMarket);}catch(e){}
+  syncTradeMarketSelector();loadTrades();
+}
+function syncTradeMarketSelector(){
+  const f=document.getElementById('tradeMarketFutures'),s=document.getElementById('tradeMarketSpot');
+  if(f){f.classList.toggle('on',tradeMarket==='FUTURES');f.style.background=tradeMarket==='FUTURES'?'var(--accent,#1769aa)':'transparent';}
+  if(s){s.classList.toggle('on',tradeMarket==='SPOT');s.style.background=tradeMarket==='SPOT'?'var(--accent,#1769aa)':'transparent';}
+}
 async function loadTrades(){
+  syncTradeMarketSelector();
   if(window._loadingTrades)return;
   window._loadingTrades=true;
   const controller=new AbortController();
@@ -8258,10 +8284,10 @@ async function loadTrades(){
     const scrollY=window.scrollY;
     const openCharts=[...document.querySelectorAll('#tradeList .chartbox[style*="display: block"]')];
     rememberTradeSectionFolds();
-    const response=await fetch('/api/trades',{cache:'no-store',signal:controller.signal});
+    const response=await fetch('/api/trades?market_type='+tradeMarket,{cache:'no-store',signal:controller.signal});
     if(!response.ok)throw new Error('Trade list HTTP '+response.status);
     const d=await response.json();
-    setAcc(d.account);
+    if(tradeMarket==='FUTURES'&&d.account)setAcc(d.account);
     renderStats(d.stats,tradeStats);
     sOpen.textContent=(d.stats&&d.stats.open)||0;
     window._tradeCache=Object.fromEntries((d.trades||[]).map(t=>[String(t.id),t]));
