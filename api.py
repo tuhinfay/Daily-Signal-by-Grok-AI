@@ -7475,6 +7475,40 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="bot-footer"><button class="btn good" onclick="saveBotSettings()">Save bot settings</button></div>
     </div>
   </details>
+  <details class="bot-panel" id="spotBotPanel" style="display:none">
+    <summary class="bot-summary">
+      <span class="bot-mark">✦</span>
+      <span class="bot-summary-copy"><b>Spot Auto Trade</b><small>Spot signal automation · Paper only</small></span>
+      <span id="spotBotState" class="bot-status">OFF</span>
+      <span class="bot-chevron">⌄</span>
+    </summary>
+    <div class="bot-content">
+      <div class="bot-enable-row"><div><b>Spot bot engine</b><small>Automatically enter qualified Spot BUY signals · OFF by default</small></div><label><input type="checkbox" id="spotAutoEnabled"> Enable</label></div>
+      <div class="hint" style="margin:8px 0 12px">Spot Paper Only · independent Spot wallet · no Futures or exchange orders</div>
+      <div class="bot-section">
+        <div class="bot-section-title"><span>01</span> Spot Strategy</div>
+        <div class="bot-style-grid">
+          <label class="bot-style"><input type="radio" name="spotAutoStyleChoice" value="scalp" onchange="setSpotAutoStyle(this.value)"><span><b>Scalping</b><small>Short moves · 5m–15m</small></span></label>
+          <label class="bot-style"><input type="radio" name="spotAutoStyleChoice" value="day" onchange="setSpotAutoStyle(this.value)"><span><b>Day trade</b><small>Intraday · 15m–4h</small></span></label>
+          <label class="bot-style"><input type="radio" name="spotAutoStyleChoice" value="swing" onchange="setSpotAutoStyle(this.value)"><span><b>Swing</b><small>Multi-session · 4h–1d</small></span></label>
+        </div>
+        <input type="hidden" id="spotAutoStyle" value="all">
+      </div>
+      <div class="bot-section">
+        <div class="bot-section-title"><span>02</span> Signal Filters & Risk</div>
+        <div class="row2"><div><label>Minimum signal score</label><input id="spotAutoMinScore" type="number" min="60" max="100" value="75"></div><div><label>Maximum open Spot trades</label><input id="spotAutoMaxOpen" type="number" min="1" max="20" value="2"></div></div>
+        <div class="row2"><div><label>Position value (USDT)</label><input id="spotAutoAmount" type="number" min="5" step="any" value="25"></div><div><label>Daily loss limit (%)</label><input id="spotAutoDailyLoss" type="number" min="0" max="20" step="0.1" value="2"></div></div>
+      </div>
+      <div class="bot-section">
+        <div class="bot-section-title"><span>03</span> Spot DCA</div>
+        <label><input type="checkbox" id="spotAutoDcaEnabled"> Enable Auto DCA for Spot positions</label>
+        <div class="row2"><div><label>DCA mode</label><select id="spotAutoDcaMode"><option value="hybrid">Hybrid Smart · 1H + 4H</option><option value="traditional">Traditional Gap</option></select></div><div><label>Entry gap (%)</label><input id="spotAutoDcaGap" type="number" min="0.1" max="20" step="0.1" value="1.5"></div></div>
+        <div class="row2"><div><label>Maximum add orders</label><input id="spotAutoDcaMax" type="number" min="1" max="100" value="100"></div><div><label>Add-size multiplier</label><input id="spotAutoDcaMult" type="number" min="1" max="5" step="0.1" value="1"></div><div><label>Cooldown (seconds)</label><input id="spotAutoDcaCooldown" type="number" min="0" max="86400" value="300"></div></div>
+        <label><input type="checkbox" id="spotAutoDcaFallback" checked> Fixed-gap fallback when Smart Zone data is unavailable</label>
+      </div>
+      <div class="bot-footer"><button class="btn good" type="button" onclick="saveSpotAutoTrade()">Save Spot Auto Trade</button><span class="hint" id="spotAutoStatus">Paper-only · no exchange orders</span></div>
+    </div>
+  </details>
   <div class="note" id="status">Loading signals…</div>
   <div id="signalList"></div>
 </section>
@@ -7494,7 +7528,6 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
         <div><em>Starting Balance</em><strong id="spotStart">1,000.00</strong></div>
         <div><em>Realized PnL</em><strong id="spotRealized">0.00</strong></div>
       </div>
-      <div class="row2" style="margin-top:8px"><input id="spotFundsAmount" type="number" min="0.00000001" step="any" placeholder="USDT amount"><button class="btn good" type="button" onclick="adjustSpotFunds('add')">Add Funds</button><button class="btn bad" type="button" onclick="adjustSpotFunds('remove')">Remove Funds</button></div>
     </div>
     <div class="card" style="margin:0 0 10px">
       <div class="sec">Spot Paper Order</div>
@@ -7505,18 +7538,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <details style="margin-top:8px"><summary>Smart DCA Settings</summary><div style="padding-top:8px"><label><input type="checkbox" id="spotDcaEnabled"> Enable DCA for this position</label><div class="row2"><div><label>Mode</label><select id="spotDcaMode"><option value="hybrid">Hybrid Smart · 1H + 4H</option><option value="traditional">Traditional Gap</option></select></div><div><label>Gap %</label><input id="spotDcaGap" type="number" min="0.1" max="20" step="0.1" value="1.5"></div></div><div class="row2"><div><label>Max Add Orders</label><input id="spotDcaMax" type="number" min="1" max="100" value="100"></div><div><label>Next Add Multiplier</label><input id="spotDcaMult" type="number" min="1" max="5" step="0.1" value="1"></div><div><label>Cooldown (sec)</label><input id="spotDcaCooldown" type="number" min="0" max="86400" value="300"></div></div><label><input type="checkbox" id="spotDcaFallback" checked> Allow fixed-gap fallback if 1H/4H data unavailable</label></div></details>
       <div class="actions"><button class="btn good" type="button" onclick="createSpotPaperOrder()">Place Spot Paper BUY</button></div><div class="hint" id="spotPaperStatus"></div>
     </div>
-    <details class="card" id="spotAutoTradePanel" style="margin:0 0 10px">
-      <summary>Spot Auto Trade · Paper Only</summary>
-      <div style="padding-top:9px">
-        <label><input type="checkbox" id="spotAutoEnabled"> Enable Spot Auto Trade</label>
-        <div class="row2"><div><label>Position Value (USDT)</label><input id="spotAutoAmount" type="number" min="5" step="any" value="25"></div><div><label>Maximum Open Trades</label><input id="spotAutoMaxOpen" type="number" min="1" max="20" value="2"></div><div><label>Minimum Signal Score</label><input id="spotAutoMinScore" type="number" min="60" max="100" value="75"></div></div>
-        <div class="row2"><div><label>Daily Loss Limit %</label><input id="spotAutoDailyLoss" type="number" min="0" max="20" step="0.1" value="2"></div><div><label>Strategy</label><select id="spotAutoStyle"><option value="all">All</option><option value="scalp">Scalp</option><option value="day">Day</option><option value="swing">Swing</option></select></div></div>
-        <label><input type="checkbox" id="spotAutoDcaEnabled"> Enable Auto DCA for Spot Auto Trades</label>
-        <div class="row2"><div><label>DCA Mode</label><select id="spotAutoDcaMode"><option value="hybrid">Hybrid Smart · 1H + 4H</option><option value="traditional">Traditional Gap</option></select></div><div><label>Gap %</label><input id="spotAutoDcaGap" type="number" min="0.1" max="20" step="0.1" value="1.5"></div><div><label>Max Add Orders</label><input id="spotAutoDcaMax" type="number" min="1" max="100" value="100"></div></div>
-        <div class="row2"><div><label>Add Multiplier</label><input id="spotAutoDcaMult" type="number" min="1" max="5" step="0.1" value="1"></div><div><label>Cooldown (sec)</label><input id="spotAutoDcaCooldown" type="number" min="0" max="86400" value="300"></div><label><input type="checkbox" id="spotAutoDcaFallback" checked> Fixed-gap fallback</label></div>
-        <div class="actions"><button class="btn good" type="button" onclick="saveSpotAutoTrade()">Save Spot Auto Trade</button></div><div class="hint" id="spotAutoStatus">Paper-only · no exchange orders</div>
-      </div>
-    </details>
+
   </div>
   <div id="tradeList"></div>
 </section>
@@ -7541,10 +7563,22 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <details class="account-tools">
       <summary>Account Management</summary>
       <div class="fund-tools">
-        <details class="account-subtools"><summary>Balance & History</summary><div style="padding:10px 2px"><em>Starting Balance</em><strong id="aStart" style="margin-left:10px">—</strong></div></details>
-        <details class="account-subtools"><summary>Manage Funds</summary>
-          <input id="fundAmount" type="number" min="0.01" step="any" placeholder="Enter USDT amount">
-          <div class="actions"><button class="btn good" onclick="adjustFunds('add')">＋ Add Funds</button><button class="btn bad" onclick="adjustFunds('remove')">− Remove Funds</button></div>
+        <details class="account-subtools"><summary>Balance & History</summary>
+          <div style="padding:10px 2px"><div class="vals">
+            <div><em>Futures Starting Balance</em><strong id="aStart">—</strong></div>
+            <div><em>Spot Available USDT</em><strong id="accountSpotCash">—</strong></div>
+            <div><em>Spot Equity</em><strong id="accountSpotEquity">—</strong></div>
+            <div><em>Spot Starting Balance</em><strong id="accountSpotStart">—</strong></div>
+            <div><em>Spot Realized PnL</em><strong id="accountSpotRealized">—</strong></div>
+          </div></div>
+        </details>
+        <details class="account-subtools"><summary>Manage Funds · Add / Remove Balance</summary>
+          <label for="accountFundsMarket">Wallet</label>
+          <select id="accountFundsMarket" onchange="syncAccountFundsMarket()"><option value="FUTURES">Futures Paper Wallet</option><option value="SPOT">Spot Paper Wallet</option></select>
+          <div id="accountFuturesFunds"><input id="fundAmount" type="number" min="0.00000001" step="any" placeholder="USDT amount"></div>
+          <div id="accountSpotFunds" style="display:none"><input id="accountSpotFundsAmount" type="number" min="0.00000001" step="any" placeholder="USDT amount"></div>
+          <div class="actions"><button class="btn good" onclick="adjustAccountFunds('add')">＋ Add Balance</button><button class="btn bad" onclick="adjustAccountFunds('remove')">− Remove Balance</button></div>
+          <div class="hint">Futures and Spot balances are managed separately.</div>
         </details>
         <button class="btn bad" style="margin-top:9px" onclick="clearAllAccountData()">Clear All Trade & Account Data</button>
       </div>
@@ -8449,9 +8483,11 @@ function syncSignalMarketSelector(){
   const f=document.getElementById('signalMarketFutures'),s=document.getElementById('signalMarketSpot');
   if(f){f.classList.toggle('on',signalMarket==='FUTURES');f.style.background=signalMarket==='FUTURES'?'var(--accent,#1769aa)':'transparent';}
   if(s){s.classList.toggle('on',signalMarket==='SPOT');s.style.background=signalMarket==='SPOT'?'var(--accent,#1769aa)':'transparent';}
-  const bot=document.getElementById('botPanel'),auto=document.getElementById('autoBtn');
+  const bot=document.getElementById('botPanel'),spotBot=document.getElementById('spotBotPanel'),auto=document.getElementById('autoBtn');
   if(bot)bot.style.display=signalMarket==='SPOT'?'none':'';
+  if(spotBot)spotBot.style.display=signalMarket==='SPOT'?'':'none';
   if(auto)auto.style.display=signalMarket==='SPOT'?'none':'';
+  if(signalMarket==='SPOT'&&!window._spotAutoLoaded){window._spotAutoLoaded=true;loadSpotAutoTrade();}
 }
 function refreshSignalCvdFromPayload(signals){
   if(signalMarket==='SPOT')return;
@@ -8681,27 +8717,67 @@ function rememberTradeSectionFolds(){
 let tradeMarket = (localStorage.getItem('dailySignalTradeMarket')||'FUTURES').toUpperCase()==='SPOT'?'SPOT':'FUTURES';
 
 
+function setSpotAutoStyle(style){
+ const value=['scalp','day','swing'].includes(String(style||'').toLowerCase())?String(style).toLowerCase():'all';
+ const hidden=document.getElementById('spotAutoStyle');if(hidden)hidden.value=value;
+ document.querySelectorAll('input[name="spotAutoStyleChoice"]').forEach(el=>{el.checked=el.value===value;});
+}
 async function loadSpotAutoTrade(){
- try{const r=await fetch('/api/spot/auto-trade',{cache:'no-store'}),d=await r.json();if(!r.ok||!d.ok)return;const c=d.config||{};const set=(id,v)=>{const e=document.getElementById(id);if(e&&v!==undefined)e.type==='checkbox'?e.checked=!!v:e.value=v;};
- set('spotAutoEnabled',c.enabled);set('spotAutoAmount',c.amount_usd);set('spotAutoMaxOpen',c.max_open);set('spotAutoMinScore',c.min_score);set('spotAutoDailyLoss',c.max_daily_loss_pct);set('spotAutoStyle',c.trade_style);
- set('spotAutoDcaEnabled',c.dca_enabled);set('spotAutoDcaMode',c.dca_mode);set('spotAutoDcaGap',c.dca_gap_pct);set('spotAutoDcaMax',c.dca_max_orders);set('spotAutoDcaMult',c.dca_multiplier);set('spotAutoDcaCooldown',c.dca_cooldown_seconds);set('spotAutoDcaFallback',c.dca_fixed_fallback);
+ try{
+  const r=await fetch('/api/spot/auto-trade',{cache:'no-store'}),d=await r.json();if(!r.ok||!d.ok)return;
+  const c=d.config||{},set=(id,v)=>{const e=document.getElementById(id);if(e&&v!==undefined)e.type==='checkbox'?e.checked=!!v:e.value=v;};
+  set('spotAutoEnabled',c.enabled);set('spotAutoAmount',c.amount_usd);set('spotAutoMaxOpen',c.max_open);set('spotAutoMinScore',c.min_score);set('spotAutoDailyLoss',c.max_daily_loss_pct);
+  set('spotAutoDcaEnabled',c.dca_enabled);set('spotAutoDcaMode',c.dca_mode);set('spotAutoDcaGap',c.dca_gap_pct);set('spotAutoDcaMax',c.dca_max_orders);set('spotAutoDcaMult',c.dca_multiplier);set('spotAutoDcaCooldown',c.dca_cooldown_seconds);set('spotAutoDcaFallback',c.dca_fixed_fallback);
+  setSpotAutoStyle(c.trade_style||'all');
+  const state=document.getElementById('spotBotState');if(state){state.textContent=c.enabled?'ON':'OFF';state.style.color=c.enabled?'#53d5aa':'';}
+  const status=document.getElementById('spotAutoStatus');if(status)status.textContent='Paper-only · '+(c.enabled?'Enabled':'Disabled')+' · no exchange orders';
  }catch(e){}
 }
 async function saveSpotAutoTrade(){
- const v=id=>document.getElementById(id).value, c=id=>document.getElementById(id).checked;
+ const v=id=>document.getElementById(id).value,c=id=>document.getElementById(id).checked;
  const body={enabled:c('spotAutoEnabled'),amount_usd:Number(v('spotAutoAmount')),max_open:Number(v('spotAutoMaxOpen')),min_score:Number(v('spotAutoMinScore')),max_daily_loss_pct:Number(v('spotAutoDailyLoss')),trade_style:v('spotAutoStyle'),
  dca_enabled:c('spotAutoDcaEnabled'),dca_mode:v('spotAutoDcaMode'),dca_gap_pct:Number(v('spotAutoDcaGap')),dca_max_orders:Number(v('spotAutoDcaMax')),dca_multiplier:Number(v('spotAutoDcaMult')),dca_cooldown_seconds:Number(v('spotAutoDcaCooldown')),dca_fixed_fallback:c('spotAutoDcaFallback')};
- try{const r=await fetch('/api/spot/auto-trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Settings save failed');document.getElementById('spotAutoStatus').textContent='Saved · Paper-only · '+(d.config.enabled?'Enabled':'Disabled');toast('Spot Auto Trade settings saved');}catch(e){toast(e.message,5000);}
+ const button=document.querySelector('#spotBotPanel .bot-footer button');if(button)button.disabled=true;
+ try{
+  const r=await fetch('/api/spot/auto-trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();
+  if(!r.ok||!d.ok)throw new Error(d.error||'Settings save failed');
+  const state=document.getElementById('spotBotState');if(state){state.textContent=d.config.enabled?'ON':'OFF';state.style.color=d.config.enabled?'#53d5aa':'';}
+  const status=document.getElementById('spotAutoStatus');if(status)status.textContent='Saved · Paper-only · '+(d.config.enabled?'Enabled':'Disabled');
+  toast('Spot Auto Trade settings saved');
+ }catch(e){toast(e.message,5000);}
+ finally{if(button)button.disabled=false;}
 }
 
 async function loadSpotPaperWallet(){
- try{const r=await fetch('/api/spot/paper',{cache:'no-store'}),d=await r.json();if(!r.ok||!d.ok)return;const a=d.account||{};[['spotCash',a.cash_usdt],['spotEquity',a.equity_usdt],['spotRealized',a.realized_pnl_usdt],['spotStart',a.start_balance_usdt]].forEach(([id,v])=>{const e=document.getElementById(id);if(e)e.textContent=fmt(v||0);});}catch(e){}
+ try{
+  const r=await fetch('/api/spot/paper',{cache:'no-store'}),d=await r.json();if(!r.ok||!d.ok)return;
+  const a=d.account||{},pairs=[['spotCash',a.cash_usdt],['spotEquity',a.equity_usdt],['spotRealized',a.realized_pnl_usdt],['spotStart',a.start_balance_usdt],['accountSpotCash',a.cash_usdt],['accountSpotEquity',a.equity_usdt],['accountSpotRealized',a.realized_pnl_usdt],['accountSpotStart',a.start_balance_usdt]];
+  pairs.forEach(([id,v])=>{const e=document.getElementById(id);if(e)e.textContent=fmt(v||0);});
+ }catch(e){}
 }
-async function adjustSpotFunds(action){
- const input=document.getElementById('spotFundsAmount'),amount=Number(input&&input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}
- if(action==='remove'&&!confirm('Remove '+fmt(amount)+' USDT from Spot paper wallet?'))return;
- try{const r=await fetch('/api/spot/paper/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Wallet adjustment failed');const a=d.account||{};[['spotCash',a.cash_usdt],['spotEquity',a.equity_usdt],['spotRealized',a.realized_pnl_usdt],['spotStart',a.start_balance_usdt]].forEach(([id,v])=>{const e=document.getElementById(id);if(e)e.textContent=fmt(v||0);});input.value='';toast(action==='add'?'Spot funds added':'Spot funds removed');}catch(e){toast(e.message,5000);}
+function syncAccountFundsMarket(){
+ const market=document.getElementById('accountFundsMarket')?.value||'FUTURES';
+ const futures=document.getElementById('accountFuturesFunds'),spot=document.getElementById('accountSpotFunds');
+ if(futures)futures.style.display=market==='FUTURES'?'':'none';
+ if(spot)spot.style.display=market==='SPOT'?'':'none';
+ if(market==='SPOT')loadSpotPaperWallet();
 }
+async function adjustAccountFunds(action){
+ const market=document.getElementById('accountFundsMarket')?.value||'FUTURES';
+ const input=document.getElementById(market==='SPOT'?'accountSpotFundsAmount':'fundAmount'),amount=Number(input&&input.value);
+ if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}
+ const label=action==='add'?'Add':'Remove',wallet=market==='SPOT'?'Spot':'Futures';
+ if(!confirm(label+' '+fmt(amount)+' USDT '+(action==='add'?'to':'from')+' '+wallet+' paper wallet?'))return;
+ try{
+  const endpoint=market==='SPOT'?'/api/spot/paper/funds':'/api/account/funds';
+  const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();
+  if(!r.ok||!d.ok)throw new Error(d.error||'Balance adjustment failed');
+  if(market==='SPOT')await loadSpotPaperWallet();
+  else{setAcc(d.account);const account=await(await fetch('/api/account')).json();renderStats(account.stats,accStats);}
+  input.value='';toast(wallet+' balance '+(action==='add'?'added':'removed'));loadTrades();
+ }catch(e){toast('Balance adjustment failed: '+(e.message||'network error'));}
+}
+
 function toggleSpotOrderType(){const v=document.getElementById('spotOrderType').value,scaled=v.startsWith('SCALED_'),limit=v==='LIMIT';document.getElementById('spotScaledFields').style.display=scaled?'block':'none';document.getElementById('spotEntryLabel').textContent=limit?'Limit Price':'Market Price';document.getElementById('spotEntry').disabled=!limit;}
 async function createSpotPaperOrder(){
  const val=id=>document.getElementById(id).value,type=val('spotOrderType');
@@ -9292,10 +9368,10 @@ async function rotateBroadcastProfile(id){
  try{const r=await fetch('/api/broadcast/profiles/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({rotate:true})}),d=await r.json();if(!r.ok||!d.token)throw new Error(d.error||'Token rotation failed');window._broadcastToken=d.token;const wrap=document.getElementById('broadcastTokenWrap'),field=document.getElementById('broadcastTokenValue');if(wrap)wrap.style.display='block';if(field)field.value=d.token;const url=broadcastUrl(),urlField=document.getElementById('broadcastUrlValue');if(urlField)urlField.value=url;const copied=await copyTextCompat(url,'broadcastUrlValue');toast(copied?'New destination URL copied':'New token generated. Copy it below.');await loadBroadcastProfiles();}catch(e){toast(e.message||'Rotation failed');}
 }
 async function revokeBroadcastProfile(id){if(!confirm('Remove this broadcast destination? Its token will stop working immediately.'))return;try{const r=await fetch('/api/broadcast/profiles/'+encodeURIComponent(id),{method:'DELETE'});if(!r.ok)throw new Error('Could not remove destination');await loadBroadcastProfiles();toast('Destination removed');}catch(e){toast(e.message||'Remove failed');}}
-async function loadAccount(){const a=await(await fetch('/api/account')).json();setAcc(a);renderStats(a.stats,accStats);sOpen.textContent=a.open_trades||0;const panel=document.getElementById('signalAnalyticsPanel');if(panel&&panel.open)loadSignalAnalytics();}
-async function adjustFunds(action){const input=document.getElementById('fundAmount'),amount=Number(input.value);if(!(Number.isFinite(amount)&&amount>0)){toast('Enter a valid USDT amount');return;}const label=action==='add'?'Add':'Remove';if(!confirm(label+' $'+fmt(amount)+' USDT '+(action==='add'?'to':'from')+' paper account?'))return;try{const r=await fetch('/api/account/funds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,amount})}),d=await r.json();if(!r.ok||!d.ok){toast(d.error||'Balance adjustment failed');return;}setAcc(d.account);const account=await(await fetch('/api/account')).json();renderStats(account.stats,accStats);input.value='';toast(label+'ed $'+fmt(amount)+' USDT');loadTrades();}catch(e){toast('Balance adjustment failed: '+(e.message||'network error'));}}
+async function loadAccount(){const a=await(await fetch('/api/account')).json();setAcc(a);renderStats(a.stats,accStats);sOpen.textContent=a.open_trades||0;syncAccountFundsMarket();loadSpotPaperWallet();const panel=document.getElementById('signalAnalyticsPanel');if(panel&&panel.open)loadSignalAnalytics();}
 async function checkAlerts(){try{const d=await(await fetch('/api/alerts')).json();if(d.count>0){const msg=d.alerts.map(t=>`${t.hit} ${t.symbol} ${t.pnl_pct||0}%`).join(' · ');alertBar.textContent='ALERT · '+msg;alertBar.style.display='block';d.alerts.forEach(t=>{const key=t.id+t.hit;if(!spokenAlerts.has(key)){spokenAlerts.add(key);speak(`${t.symbol.replace('USDT','')} ${t.hit} hit. PnL ${t.pnl_pct} percent`);beep(4);}});}else alertBar.style.display='none';}catch(e){}}
 loadBotSettings();
+syncAccountFundsMarket();
 loadBroadcastSettings();
 collapseSocialAccountPanels();
 setTimeout(()=>{loadExchanges();loadSocialPublishingSettings();},250);
