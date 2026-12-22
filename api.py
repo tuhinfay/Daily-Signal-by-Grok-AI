@@ -3431,7 +3431,7 @@ def _run_paper_auto_bot(signals):
                 if scalp_tp_value == 0: tp = float(sig.get("tp1") or tp)
                 if scalp_sl_value == 0: sl = float(sig.get("stop_loss") or sl)
             req = TradeCreate(
-                symbol=sym, side=side, entry=order_entry, stop_loss=sl, tp1=tp, tp2=tp2,
+                symbol=sym, side=side, trade_style=strategy, entry=order_entry, stop_loss=sl, tp1=tp, tp2=tp2,
                 order_type="LIMIT" if limit_px else "MARKET", limit_price=limit_px,
                 leverage=min(_symbol_leverage_cap(sym), int(sig.get("max_leverage") or 20)),
                 use_max_leverage=True,
