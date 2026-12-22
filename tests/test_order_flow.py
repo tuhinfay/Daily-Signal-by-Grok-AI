@@ -39,6 +39,17 @@ class OrderFlowTests(unittest.TestCase):
         self.assertEqual(snapshot["age_seconds"], 60)
         self.assertTrue(snapshot["stale"])
 
+    def test_public_cvd_snapshot_is_fresh_and_does_not_require_footprint(self):
+        now = int(time.time() * 1000)
+        event = {"s": "SOLUSDT", "T": now - 10_000, "a": 1,
+                 "p": "100", "q": "2", "m": False}
+        self.assertTrue(order_flow._record_agg_trade(event))
+        snapshot = order_flow.get_cvd_snapshot("SOLUSDT")
+        self.assertIsNone(snapshot["values_usdt"]["5m"])
+        self.assertEqual(snapshot["updated_at_ms"], now - 10_000)
+        self.assertEqual(snapshot["source"], "binance_usdm_aggTrade")
+        self.assertEqual(snapshot["age_seconds"], 10)
+
     def test_duplicate_or_out_of_order_aggregate_trade_ids_are_ignored(self):
         now = int(time.time() * 1000)
         event = {"s": "ETHUSDT", "T": now - 10_000, "a": 7,
