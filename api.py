@@ -6901,7 +6901,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
       <div class="bot-section">
         <div class="bot-section-title"><span>07</span> Special & Advanced</div>
         <label><input id="botScalpFullExit" type="checkbox"> Scalping only · close 100% at one TP</label>
-        <div class="row2"><div><label>Scalp TP (%) override · 0 = signal</label><input id="botScalpTP" type="number" min="0" max="20" step="0.05" value="0.5"></div><div><label>Scalp SL (%)</label><input id="botScalpSL" type="number" min="0" max="20" step="0.05" value="1"></div></div>
+        <div class="row2"><div><label>Scalp TP (%) override · 0 = signal</label><input id="botScalpTP" type="number" min="0" max="20" step="0.05" value="0.5"></div><div><label>Scalp SL (%) override · 0 = signal</label><input id="botScalpSL" type="number" min="0" max="20" step="0.05" value="1"></div></div>
         <small class="bot-help">Set 0 to use the Main Signal TP/SL. This one-TP 100% exit applies only when Trade Style is Scalp.</small>
         <label><input id="botHedgeOpposite" type="checkbox"> <b>Allow opposite-side hedge entries</b></label>
         <small class="bot-help">Requires exchange Hedge Mode. Keep OFF unless you intentionally use independent LONG and SHORT positions.</small>
