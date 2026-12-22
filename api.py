@@ -3291,11 +3291,15 @@ def _run_paper_auto_bot(signals):
                     position["fee_rates_verified"] = bool(rates.get("verified"))
                 position["current_price"] = mark
                 if position.get("scalp_full_exit"):
-                    tp_pct = float(position.get("scalp_tp_pct") or cfg.get("scalp_tp_pct") or 0.5) / 100.0
-                    sl_pct = float(position.get("scalp_sl_pct") or cfg.get("scalp_sl_pct") or 1.0) / 100.0
+                    tp_raw = position.get("scalp_tp_pct")
+                    sl_raw = position.get("scalp_sl_pct")
+                    tp_pct = float(cfg.get("scalp_tp_pct", 0.5) if tp_raw is None else tp_raw) / 100.0
+                    sl_pct = float(cfg.get("scalp_sl_pct", 1.0) if sl_raw is None else sl_raw) / 100.0
                     avg = float(position.get("entry") or entry0)
-                    position["tp1"] = round(avg * (1 + tp_pct if side0 == "LONG" else 1 - tp_pct), 8)
-                    position["stop_loss"] = round(avg * (1 - sl_pct if side0 == "LONG" else 1 + sl_pct), 8)
+                    if tp_pct > 0:
+                        position["tp1"] = round(avg * (1 + tp_pct if side0 == "LONG" else 1 - tp_pct), 8)
+                    if sl_pct > 0:
+                        position["stop_loss"] = round(avg * (1 - sl_pct if side0 == "LONG" else 1 + sl_pct), 8)
                     position["tp2"] = None
                 if position.get("exchange_executions") and float(position.get("stop_loss") or 0) > 0:
                     for exchange_id, execution in (position.get("exchange_executions") or {}).items():
@@ -4226,10 +4230,12 @@ def _apply_trade_price(symbol: str, price: float) -> bool:
                     if t.get("dca_smart_catchup") and ref_mode != "original":
                         t["dca_wait_rearm"] = True
                     if t.get("scalp_full_exit"):
-                        tp_pct = float(t.get("scalp_tp_pct") or 0.5) / 100.0
-                        sl_pct = float(t.get("scalp_sl_pct") or 1.0) / 100.0
-                        t["tp1"] = round(entry * (1 + tp_pct if side == "LONG" else 1 - tp_pct), 8)
-                        t["stop_loss"] = round(entry * (1 - sl_pct if side == "LONG" else 1 + sl_pct), 8)
+                        tp_pct = float(0.5 if t.get("scalp_tp_pct") is None else t.get("scalp_tp_pct")) / 100.0
+                        sl_pct = float(1.0 if t.get("scalp_sl_pct") is None else t.get("scalp_sl_pct")) / 100.0
+                        if tp_pct > 0:
+                            t["tp1"] = round(entry * (1 + tp_pct if side == "LONG" else 1 - tp_pct), 8)
+                        if sl_pct > 0:
+                            t["stop_loss"] = round(entry * (1 - sl_pct if side == "LONG" else 1 + sl_pct), 8)
                         t["tp2"] = None
                     if float(t.get("sl_pct_setting") or 0)>0 and not t.get("exchange_executions") and not t.get("scalp_full_exit"):
                         p=float(t["sl_pct_setting"])/100; t["stop_loss"]=entry*(1-p if side=="LONG" else 1+p)
@@ -5933,7 +5939,7 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
         existing_trade["dca_zone_rearmed"] = True
         existing_trade.setdefault("dca_history", []).append({"price": round(float(entry_price), 12), "qty": round(qty, 8), "notional": round(notional, 2), "margin": round(margin, 2), "created_at": datetime.now(timezone.utc).isoformat(), "manual": True})
         if body.advanced_enabled:
-            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 2),100)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.5),5.0)), "dca_reference_mode": (str(body.dca_reference_mode or "original").lower() if str(body.dca_reference_mode or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.dca_smart_catchup), "dca_mode": (str(body.dca_mode or "traditional").lower() if str(body.dca_mode or "traditional").lower() in ("traditional","hybrid") else "traditional"), "dca_zone_timeframe": "1h+4h", "dca_atr_multiplier": max(0.5,min(float(body.dca_atr_multiplier or 1.0),3.0)), "dca_confirmation_score": max(1,min(int(body.dca_confirmation_score or 2),3)), "dca_fixed_fallback": bool(body.dca_fixed_fallback), "dca_cooldown_seconds": max(0,min(int(300 if body.dca_cooldown_seconds is None else body.dca_cooldown_seconds),3600)), "scalp_full_exit": bool(body.scalp_full_exit), "scalp_tp_pct": max(0.05,min(float(body.scalp_tp_pct or 0.5),20.0)), "scalp_sl_pct": max(0.05,min(float(body.scalp_sl_pct or 1.0),20.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(50.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5), "smart_trailing_mode": (str(body.smart_trailing_mode or "off").lower() if str(body.smart_trailing_mode or "off").lower() in ("off","atr","supertrend","combined") else "off"), "smart_trailing_activation_pct": max(0.1,min(float(body.smart_trailing_activation_pct or 0.8),20.0)), "smart_trailing_atr_multiplier": max(0.5,min(float(body.smart_trailing_atr_multiplier or 2.0),6.0))})
+            existing_trade.update({"advanced_enabled": True, "advanced_dca_enabled": bool(body.dca_enabled), "dca_gap_pct": max(0.1,min(float(body.dca_gap_pct or 1.5),20.0)), "dca_max_orders": max(1,min(int(body.dca_max_orders or 2),100)), "dca_multiplier": max(1.0,min(float(body.dca_multiplier or 1.5),5.0)), "dca_reference_mode": (str(body.dca_reference_mode or "original").lower() if str(body.dca_reference_mode or "original").lower() in ("original","average","last") else "original"), "dca_smart_catchup": bool(body.dca_smart_catchup), "dca_mode": (str(body.dca_mode or "traditional").lower() if str(body.dca_mode or "traditional").lower() in ("traditional","hybrid") else "traditional"), "dca_zone_timeframe": "1h+4h", "dca_atr_multiplier": max(0.5,min(float(body.dca_atr_multiplier or 1.0),3.0)), "dca_confirmation_score": max(1,min(int(body.dca_confirmation_score or 2),3)), "dca_fixed_fallback": bool(body.dca_fixed_fallback), "dca_cooldown_seconds": max(0,min(int(300 if body.dca_cooldown_seconds is None else body.dca_cooldown_seconds),3600)), "scalp_full_exit": bool(body.scalp_full_exit and str(existing_trade.get("trade_style") or body.trade_style or "day").lower() == "scalp"), "scalp_tp_pct": max(0.0,min(float(0.5 if body.scalp_tp_pct is None else body.scalp_tp_pct),20.0)), "scalp_sl_pct": max(0.0,min(float(1.0 if body.scalp_sl_pct is None else body.scalp_sl_pct),20.0)), "dca_lower_price": float(body.dca_lower_price or 0) or None, "dca_upper_price": float(body.dca_upper_price or 0) or None, "auto_dca_base_usd": round(notional,2), "sl_pct_setting": min(99.99 if side == "LONG" else 100.0,float(body.sl_pct or 0)), "tp1_pct_setting": min(99.0 if side == "SHORT" else 100.0,float(body.tp1_pct or 0)), "tp2_pct_setting": min(99.0 if side == "SHORT" else 200.0,float(body.tp2_pct or 0)), "profit_lock_enabled": bool(body.profit_lock_enabled), "profit_activation_pct": float(body.profit_activation_pct or 0.8), "profit_callback_pct": float(body.profit_callback_pct or 0.5), "smart_trailing_mode": (str(body.smart_trailing_mode or "off").lower() if str(body.smart_trailing_mode or "off").lower() in ("off","atr","supertrend","combined") else "off"), "smart_trailing_activation_pct": max(0.1,min(float(body.smart_trailing_activation_pct or 0.8),20.0)), "smart_trailing_atr_multiplier": max(0.5,min(float(body.smart_trailing_atr_multiplier or 2.0),6.0))})
             if existing_trade["profit_lock_enabled"]:
                 existing_trade["callback_rate"] = existing_trade["profit_callback_pct"]
                 existing_trade["trailing_pct"] = existing_trade["profit_callback_pct"]
@@ -5942,10 +5948,12 @@ def create_trade(body: TradeCreate, background_tasks: BackgroundTasks = None):
                 existing_trade["trough_price"] = existing_trade["peak_price"]
             avg = float(existing_trade["entry"]); side_avg = str(existing_trade.get("side") or side).upper()
             if existing_trade.get("scalp_full_exit"):
-                tp_p = float(existing_trade.get("scalp_tp_pct") or 0.5) / 100.0
-                sl_p = float(existing_trade.get("scalp_sl_pct") or 1.0) / 100.0
-                existing_trade["tp1"] = round(avg * (1 + tp_p if side_avg == "LONG" else 1 - tp_p), 8)
-                existing_trade["stop_loss"] = round(avg * (1 - sl_p if side_avg == "LONG" else 1 + sl_p), 8)
+                tp_p = float(existing_trade.get("scalp_tp_pct") or 0) / 100.0
+                sl_p = float(existing_trade.get("scalp_sl_pct") or 0) / 100.0
+                if tp_p > 0:
+                    existing_trade["tp1"] = round(avg * (1 + tp_p if side_avg == "LONG" else 1 - tp_p), 8)
+                if sl_p > 0:
+                    existing_trade["stop_loss"] = round(avg * (1 - sl_p if side_avg == "LONG" else 1 + sl_p), 8)
                 existing_trade["tp2"] = None
                 existing_trade["tp1_close_pct"] = 100.0
             elif existing_trade["sl_pct_setting"] > 0:
