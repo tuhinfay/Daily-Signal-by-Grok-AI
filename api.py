@@ -8771,7 +8771,9 @@ async function addSpotDca(id){
 function setTradeMarket(market){
   tradeMarket=String(market||'FUTURES').toUpperCase()==='SPOT'?'SPOT':'FUTURES';
   try{localStorage.setItem('dailySignalTradeMarket',tradeMarket);}catch(e){}
-  syncTradeMarketSelector();loadTrades();
+  syncTradeMarketSelector();
+  if(tradeMarket==='SPOT'){window._spotAutoLoaded=true;loadSpotPaperWallet();loadSpotAutoTrade();}
+  loadTrades();
 }
 function syncTradeMarketSelector(){
   const f=document.getElementById('tradeMarketFutures'),s=document.getElementById('tradeMarketSpot');
@@ -8781,6 +8783,7 @@ function syncTradeMarketSelector(){
 async function loadTrades(){
   syncTradeMarketSelector();
   const spotWorkspace=document.getElementById('spotPaperWorkspace');if(spotWorkspace)spotWorkspace.style.display=tradeMarket==='SPOT'?'block':'none';
+  if(tradeMarket==='SPOT'&&!window._spotAutoLoaded){window._spotAutoLoaded=true;loadSpotPaperWallet();loadSpotAutoTrade();}
   if(window._loadingTrades)return;
   window._loadingTrades=true;
   const controller=new AbortController();
