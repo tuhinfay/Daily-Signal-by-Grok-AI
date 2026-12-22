@@ -974,7 +974,7 @@ def _sync_exchange_execution_state():
                             actual_contracts = float(pos.get("contracts") or 0)
                             if row.get("native_trailing"):
                                 activation_mark = float(row.get("native_trailing_requested_activation_price") or row.get("native_trailing_activation_price") or configured_activation or 0)
-                                live_mark = float(pos.get("mark_price") or 0)
+                                live_mark = float(pos.get("mark_price") or pos.get("markPrice") or row.get("actual_mark_price") or 0)
                                 if activation_mark <= 0 or (str(trade.get("side") or "").upper() == "LONG" and live_mark >= activation_mark) or (str(trade.get("side") or "").upper() == "SHORT" and live_mark <= activation_mark):
                                     row["native_trailing_activation_reached"] = True
                                     row.setdefault("native_trailing_activated_at", datetime.now(timezone.utc).isoformat())
