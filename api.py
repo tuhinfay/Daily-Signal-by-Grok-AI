@@ -31,7 +31,7 @@ except OSError:
 from scanner.binance_client import BinanceClient
 from scanner.liquidation_feed import start_liquidation_feed, get_liquidation_summary
 from scanner.multi_exchange_data import get_multi_exchange_context
-from scanner.order_flow import get_order_flow_context, run_order_flow_loop
+from scanner.order_flow import get_order_flow_context, get_cvd_snapshot, run_order_flow_loop
 from scanner.signal_engine import SignalEngine
 from scanner.v5_analysis import apply_recent_market_context, qualify_v5_signal
 from scanner.risk_sizing import calculate_position_size
@@ -5117,6 +5117,10 @@ def api_signals(style: str = Query("all")):
         s2 = dict(s)
         s2["already_added"] = (s["symbol"], s["side"]) in open_keys
         s2["market_structure"] = dict(_market_structure_cache.get(_market_symbol_key(s2.get("symbol"))) or s2.get("market_structure") or {})
+        s2["market_type"] = "FUTURES"
+        flow = dict(s2["market_structure"].get("order_flow") or {})
+        flow["cvd"] = get_cvd_snapshot(_market_symbol_key(s2.get("symbol")))
+        s2["market_structure"]["order_flow"] = flow
         # Keep the initial signal response local and lightweight. Market structure,
         # liquidation and cross-venue context are refreshed asynchronously by their
         # dedicated endpoints after the signal cards are already visible.
