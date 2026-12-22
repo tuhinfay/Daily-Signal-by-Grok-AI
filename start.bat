@@ -19,7 +19,7 @@ if not exist "%PYTHON%" (
 )
 
 echo [1/3] Checking required Python packages...
-"%PYTHON%" -c "import fastapi, uvicorn, ccxt, websocket, pandas, numpy"
+"%PYTHON%" -c "import fastapi, uvicorn, ccxt, websocket, pandas, numpy, PIL"
 if errorlevel 1 (
   echo ERROR: One or more dependencies are missing or broken.
   echo Installing requirements now...
