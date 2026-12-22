@@ -994,21 +994,42 @@ def fetch_position_state(*, execution: dict, exchange_id: str, mode: str, side: 
 
 def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str, side: str,
                                  entry_price: float | None = None, client_factory=None) -> dict:
-    """Read exchange fills/fees after a position disappears; never invent a close price."""
+    """Reconcile only fills belonging to this position's lifetime; refuse cross-trade totals."""
     if client_factory is None:
         from scanner.exchange_manager import create_exchange
         client_factory = create_exchange
     client = client_factory(exchange_id, mode)
+
+    def _to_ms(value):
+        if value in (None, ""):
+            return None
+        if isinstance(value, (int, float)):
+            raw = float(value)
+            return int(raw if raw > 10**12 else raw * 1000)
+        try:
+            return int(datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp() * 1000)
+        except Exception:
+            return None
+
+    def _fill_ms(fill):
+        info = fill.get("info") or {}
+        for value in (fill.get("timestamp"), info.get("execTime"), info.get("tradeTime"), info.get("time")):
+            stamp = _to_ms(value)
+            if stamp is not None:
+                return stamp
+        return None
+
+    def _order_id(fill):
+        info = fill.get("info") or {}
+        value = fill.get("order") or fill.get("orderId") or info.get("orderId") or info.get("order_id")
+        return str(value.get("id") if isinstance(value, dict) else value or "")
+
     try:
         client.load_markets()
         market_symbol, market = _symbol_for_market(client, execution.get("symbol") or execution.get("requested_symbol") or "")
-        since = None
-        stamp = execution.get("created_at") or execution.get("opened_at")
-        if stamp:
-            try:
-                since = int(datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp() * 1000)
-            except Exception:
-                since = None
+        since_ms = _to_ms(execution.get("created_at") or execution.get("opened_at"))
+        until_ms = _to_ms(execution.get("closed_at") or execution.get("close_time")) or int(time.time() * 1000)
+        since = since_ms
         fetch_trades = getattr(client, "fetch_my_trades", None)
         if not callable(fetch_trades):
             return {"available": False, "reason": "EXCHANGE_TRADE_HISTORY_UNSUPPORTED"}
@@ -1016,17 +1037,90 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
         wanted = str(side).upper()
         close_side = "sell" if wanted == "LONG" else "buy"
         contract_size = float(market.get("contractSize") or 1)
+        quote = str(market.get("quote") or "USDT").upper()
+        base = str(market.get("base") or "").upper()
+
+        # Entry and DCA order amounts give a sanity ceiling for the position's
+        # total close fills. A larger result means unrelated fills were mixed in.
+        def _amount_sum(items):
+            total = 0.0
+            for item in items or []:
+                if isinstance(item, dict):
+                    try:
+                        total += abs(float(item.get("filled_amount") or item.get("filled") or item.get("amount") or 0))
+                    except (TypeError, ValueError):
+                        pass
+            return total
+
+        entry_orders = execution.get("entry_orders") if isinstance(execution.get("entry_orders"), list) else []
+        add_orders = execution.get("add_orders") if isinstance(execution.get("add_orders"), list) else []
+        expected_opened = _amount_sum(entry_orders) + _amount_sum(add_orders)
+        if expected_opened <= 0:
+            expected_opened = abs(float(execution.get("filled_amount") or execution.get("actual_position_amount") or 0))
+
+        known_entry_ids = {_order_id(x) for x in entry_orders + add_orders if isinstance(x, dict)}
+        known_entry_ids.discard("")
+        known_protection_ids = set()
+        for key in ("take_profit_order_ids", "close_order_ids"):
+            values = execution.get(key) or []
+            if not isinstance(values, (list, tuple, set)):
+                values = [values]
+            known_protection_ids.update(str(x) for x in values if x not in (None, ""))
+        for key in ("stop_order_id", "native_trailing_order_id", "take_profit_order_id"):
+            value = execution.get(key)
+            if value not in (None, ""):
+                known_protection_ids.add(str(value))
+
+        # Prefer the venue's own fee data. Binance account-tier rates must never
+        # be applied to Bybit fills.
+        fee_rates = {}
+        fee_source = "ACTUAL_FILL_FEES"
+        if str(exchange_id).lower() == "binance":
+            try:
+                from scanner.exchange_manager import get_binance_main_fee_rates
+                fee_rates = get_binance_main_fee_rates(market.get("id") or market_symbol) or {}
+                fee_source = str(fee_rates.get("source") or "BINANCE_ACCOUNT_FEE_ESTIMATE")
+            except Exception:
+                fee_rates = {}
+        else:
+            fee_rates = {
+                "maker": market.get("maker"),
+                "taker": market.get("taker"),
+            }
+            fee_source = f"{str(exchange_id).upper()}_MARKET_FEE_ESTIMATE"
+            fetch_fee = getattr(client, "fetch_trading_fee", None)
+            if callable(fetch_fee):
+                try:
+                    venue_fee = fetch_fee(market_symbol) or {}
+                    fee_rates = {
+                        "maker": venue_fee.get("maker", fee_rates.get("maker")),
+                        "taker": venue_fee.get("taker", fee_rates.get("taker")),
+                    }
+                    if venue_fee.get("maker") is not None or venue_fee.get("taker") is not None:
+                        fee_source = f"{str(exchange_id).upper()}_ACCOUNT_FEE_ESTIMATE"
+                except Exception:
+                    pass
+        if not fee_rates.get("taker"):
+            fallback = {"bybit": 0.00055, "binance": 0.0005}.get(str(exchange_id).lower())
+            if fallback:
+                fee_rates["taker"] = fallback
+                fee_source = f"{str(exchange_id).upper()}_STANDARD_TAKER_ESTIMATE"
+
         matched, closing = [], []
-        close_order_ids, close_order_types = set(), set()
-        from scanner.exchange_manager import get_binance_main_fee_rates
-        fee_rates = get_binance_main_fee_rates(market.get("id") or market_symbol)
+        close_order_ids, close_order_types, close_order_details = set(), set(), []
         fees = 0.0
         fee_known = True
-        fee_source = str(fee_rates.get("source") or "BINANCE_REGULAR_USER_FALLBACK")
+        actual_fee_seen = False
         for fill in fills:
             if not isinstance(fill, dict):
                 continue
             info = fill.get("info") or {}
+            stamp = _fill_ms(fill)
+            if stamp is not None:
+                if since_ms is not None and stamp < since_ms - 2000:
+                    continue
+                if until_ms is not None and stamp > until_ms + 5000:
+                    continue
             position_side = str(info.get("positionSide") or info.get("position_side") or info.get("positionIdx") or "").upper()
             if position_side == "1":
                 position_side = "LONG"
@@ -1034,79 +1128,154 @@ def fetch_position_close_summary(*, execution: dict, exchange_id: str, mode: str
                 position_side = "SHORT"
             if position_side in ("LONG", "SHORT") and position_side != wanted:
                 continue
-            matched.append(fill)
-            # Use the Binance Main-account rate for every app mode and venue.
-            # Liquidity is taken from the actual fill where CCXT exposes it;
-            # unknown fills conservatively use the taker rate.
-            liquidity = str(fill.get("takerOrMaker") or "").lower()
-            if liquidity not in ("maker", "taker"):
-                # Binance's raw m means buyer-is-maker, not necessarily
-                # that this account was the maker. Prefer account-level maker
-                # fields; otherwise conservatively classify as taker.
-                maker_flag = info.get("maker") if info.get("maker") is not None else info.get("isMaker")
-                liquidity = "maker" if maker_flag is True else "taker"
-            rate = float(fee_rates.get(liquidity) or fee_rates.get("taker") or 0)
-            try:
-                fill_notional = abs(float(fill.get("amount") or 0) * float(fill.get("price") or 0) * contract_size)
-                fees += fill_notional * rate
-            except (TypeError, ValueError):
-                fee_known = False
+
+            order_id = _order_id(fill)
+            # If the exchange gives an order id, it is useful evidence; unknown
+            # close orders are still accepted only inside this position's time
+            # window and only when reduce-only or realized PNL confirms a close.
             fill_side = str(fill.get("side") or "").lower()
             reduce_only = bool(fill.get("reduceOnly") or info.get("reduceOnly") or info.get("reduce_only"))
             has_realized = any(info.get(k) not in (None, "") for k in ("realizedPnl", "closedPnl", "realisedPnl"))
-            if fill_side == close_side and (reduce_only or has_realized or position_side == wanted or not position_side):
+            if stamp is None and (since_ms is not None or until_ms is not None) and order_id not in known_entry_ids | known_protection_ids:
+                if not (reduce_only or has_realized):
+                    continue
+            matched.append(fill)
+
+            fee_obj = fill.get("fee") if isinstance(fill.get("fee"), dict) else {}
+            fee_cost = fee_obj.get("cost")
+            fee_currency = str(fee_obj.get("currency") or quote).upper()
+            price = abs(float(fill.get("price") or 0))
+            amount = abs(float(fill.get("amount") or 0))
+            if fee_cost not in (None, ""):
+                actual_fee_seen = True
+                try:
+                    cost = abs(float(fee_cost))
+                    if fee_currency == quote or fee_currency == "USDT":
+                        fees += cost
+                    elif fee_currency == base and price > 0:
+                        fees += cost * price
+                    else:
+                        fee_known = False
+                except (TypeError, ValueError):
+                    fee_known = False
+            else:
+                liquidity = str(fill.get("takerOrMaker") or "").lower()
+                if liquidity not in ("maker", "taker"):
+                    maker_flag = info.get("maker") if info.get("maker") is not None else info.get("isMaker")
+                    liquidity = "maker" if maker_flag is True else "taker"
+                try:
+                    rate = float(fee_rates.get(liquidity) or fee_rates.get("taker") or 0)
+                    if rate <= 0 or rate > 0.01:
+                        fee_known = False
+                    else:
+                        fees += amount * price * contract_size * rate
+                except (TypeError, ValueError):
+                    fee_known = False
+
+            if fill_side == close_side and (reduce_only or has_realized or position_side == wanted or order_id in known_protection_ids):
                 closing.append(fill)
-                order_value = fill.get("order") or info.get("orderId") or info.get("order_id")
-                if isinstance(order_value, dict):
-                    order_value = order_value.get("id")
-                if order_value not in (None, ""):
-                    close_order_ids.add(str(order_value))
-                order_type = fill.get("type") or info.get("origType") or info.get("orderType") or info.get("type")
+                if order_id:
+                    close_order_ids.add(order_id)
+                order_type = fill.get("type") or info.get("origType") or info.get("orderType") or info.get("stopOrderType")
                 if order_type not in (None, ""):
                     close_order_types.add(str(order_type).upper())
-        closed_amount = sum(float(x.get("amount") or 0) for x in closing)
-        weighted = sum(float(x.get("amount") or 0) * float(x.get("price") or 0) for x in closing)
+                close_order_details.append({
+                    "order_id": order_id or None,
+                    "type": str(order_type or "").upper() or None,
+                    "stop_order_type": info.get("stopOrderType"),
+                    "trigger_price": info.get("triggerPrice") or info.get("trigger_price"),
+                    "trigger_direction": info.get("triggerDirection") or info.get("trigger_direction"),
+                    "reduce_only": reduce_only,
+                    "position_idx": info.get("positionIdx"),
+                    "order_link_id": info.get("orderLinkId") or info.get("order_link_id"),
+                    "timestamp": stamp,
+                })
+
+        closed_amount = sum(abs(float(x.get("amount") or 0)) for x in closing)
+        if expected_opened > 0 and closed_amount > expected_opened * 1.02:
+            return {
+                "available": False,
+                "reason": "CLOSE_FILL_QUANTITY_EXCEEDS_POSITION",
+                "expected_opened_amount": round(expected_opened, 12),
+                "observed_closed_amount": round(closed_amount, 12),
+                "fill_count": len(closing),
+            }
+        if expected_opened > 0 and closed_amount < expected_opened * 0.98:
+            return {
+                "available": False,
+                "reason": "CLOSE_FILL_HISTORY_INCOMPLETE",
+                "expected_opened_amount": round(expected_opened, 12),
+                "observed_closed_amount": round(closed_amount, 12),
+                "fill_count": len(closing),
+            }
+
+        weighted = sum(abs(float(x.get("amount") or 0)) * float(x.get("price") or 0) for x in closing)
         close_price = weighted / closed_amount if closed_amount > 0 else None
         actual_entry = float(entry_price or execution.get("actual_entry_price") or execution.get("average_price") or 0)
-        gross = None
         raw_realized = []
         for fill in closing:
             info = fill.get("info") or {}
             value = next((info.get(k) for k in ("realizedPnl", "closedPnl", "realisedPnl") if info.get(k) not in (None, "")), None)
             if value is not None:
-                try: raw_realized.append(float(value))
-                except (TypeError, ValueError): pass
-        if raw_realized and len(raw_realized) == len(closing):
-            gross = sum(raw_realized)
-        elif close_price is not None and actual_entry > 0:
+                try:
+                    raw_realized.append(float(value))
+                except (TypeError, ValueError):
+                    pass
+        gross = sum(raw_realized) if raw_realized and len(raw_realized) == len(closing) else None
+        if gross is None and close_price is not None and actual_entry > 0:
             gross = ((close_price - actual_entry) if wanted == "LONG" else (actual_entry - close_price)) * closed_amount * contract_size
+
         funding = None
         ledger_fn = getattr(client, "fetch_ledger", None)
         if callable(ledger_fn):
             try:
                 ledger = ledger_fn("USDT", since, 1000) or []
                 market_id = str(market.get("id") or (str(market.get("base") or "") + str(market.get("quote") or "USDT"))).upper()
-                relevant_ledger = [x for x in ledger
-                                   if not (str((x.get("info") or {}).get("symbol") or "").upper())
-                                   or str((x.get("info") or {}).get("symbol") or "").upper() == market_id]
-                funding = sum(float(x.get("amount") or 0) for x in relevant_ledger
-                              if "fund" in str(x.get("type") or (x.get("info") or {}).get("incomeType") or "").lower())
+                relevant = []
+                for item in ledger:
+                    if not isinstance(item, dict):
+                        continue
+                    info = item.get("info") or {}
+                    item_symbol = str(info.get("symbol") or item.get("symbol") or "").upper()
+                    if item_symbol and item_symbol != market_id:
+                        continue
+                    stamp = _fill_ms(item)
+                    if stamp is not None and ((since_ms is not None and stamp < since_ms - 2000) or (until_ms is not None and stamp > until_ms + 5000)):
+                        continue
+                    if "fund" in str(item.get("type") or info.get("incomeType") or "").lower():
+                        relevant.append(item)
+                funding = sum(float(x.get("amount") or 0) for x in relevant)
             except Exception:
                 funding = None
+
         fee_total = round(fees, 10) if fee_known else None
         net = round(float(gross) - float(fee_total or 0) + float(funding or 0), 8) if gross is not None and fee_total is not None else None
-        return {"available": bool(closing), "closed_amount": round(closed_amount, 12),
-                "close_price": round(close_price, 12) if close_price is not None else None,
-                "gross_realized_pnl": round(gross, 8) if gross is not None else None,
-                "trading_fees": fee_total, "fee_rate_source": fee_source, "fee_rates_verified": bool(fee_rates.get("verified")), "funding_pnl": round(funding, 8) if funding is not None else None,
-                "net_realized_pnl": net, "fee_data_available": fee_total is not None,
-                "funding_data_available": funding is not None, "fill_count": len(closing),
-                "close_order_ids": sorted(close_order_ids),
-                "close_order_types": sorted(close_order_types),
-                "accounting_status": "COMPLETE" if net is not None and funding is not None else "PARTIAL"}
+        return {
+            "available": bool(closing),
+            "closed_amount": round(closed_amount, 12),
+            "expected_opened_amount": round(expected_opened, 12) if expected_opened > 0 else None,
+            "close_price": round(close_price, 12) if close_price is not None else None,
+            "gross_realized_pnl": round(gross, 8) if gross is not None else None,
+            "trading_fees": fee_total,
+            "fee_rate_source": fee_source,
+            "fee_rates_verified": bool(actual_fee_seen or fee_source.endswith("ACCOUNT_FEE_ESTIMATE") or fee_source.startswith("BINANCE")),
+            "funding_pnl": round(funding, 8) if funding is not None else None,
+            "net_realized_pnl": net,
+            "fee_data_available": fee_total is not None,
+            "funding_data_available": funding is not None,
+            "fill_count": len(closing),
+            "close_order_ids": sorted(close_order_ids),
+            "close_order_types": sorted(close_order_types),
+            "close_order_details": close_order_details,
+            "accounting_status": "COMPLETE" if net is not None and funding is not None else "PARTIAL",
+            "position_window_start_ms": since_ms,
+            "position_window_end_ms": until_ms,
+        }
     finally:
-        try: client.close()
-        except Exception: pass
+        try:
+            client.close()
+        except Exception:
+            pass
 
 def update_position_take_profit(
     *, execution: dict, exchange_id: str, mode: str, side: str,
