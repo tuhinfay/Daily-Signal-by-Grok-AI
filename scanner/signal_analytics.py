@@ -312,6 +312,7 @@ def record_scan(signals, prices, scan_id=None):
         day_counts["updated_at"] = now_iso
         daily_counts[day_key] = day_counts
         state["daily_scan_counts"] = dict(sorted(daily_counts.items())[-45:])
+        changed = True
         if scan_token:
             state["last_scan_id"] = scan_token
             state["last_scan_at"] = now_iso
