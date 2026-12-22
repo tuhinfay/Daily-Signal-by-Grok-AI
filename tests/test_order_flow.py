@@ -170,6 +170,32 @@ class OrderFlowTests(unittest.TestCase):
         self.assertIn((close_ms, 200.0), rows)
         self.assertIn((now - 10_000, 6.0), rows)
 
+    def test_footprint_aggregates_aggressor_delta_and_price_levels(self):
+        now = int(time.time() * 1000)
+        events = [
+            {"s": "BTCUSDT", "T": now - 5_000, "a": 101, "p": "100", "q": "2", "m": False},
+            {"s": "BTCUSDT", "T": now - 4_000, "a": 102, "p": "100", "q": "1", "m": True},
+        ]
+        for event in events:
+            self.assertTrue(order_flow._record_agg_trade(event))
+        snap = order_flow._footprint_snapshot("BTCUSDT", now)
+        self.assertEqual(snap["trade_count"], 2)
+        self.assertEqual(snap["buy_usdt"], 200.0)
+        self.assertEqual(snap["sell_usdt"], 100.0)
+        self.assertEqual(snap["delta_usdt"], 100.0)
+        self.assertIsNotNone(snap["poc"])
+        self.assertEqual(snap["status"], "warming_up")
+
+    def test_footprint_expires_old_events_and_is_bounded(self):
+        now = int(time.time() * 1000)
+        self.assertTrue(order_flow._record_agg_trade({
+            "s": "ETHUSDT", "T": now - 16 * 60_000, "a": 1,
+            "p": "10", "q": "1", "m": False,
+        }))
+        snap = order_flow._footprint_snapshot("ETHUSDT", now)
+        self.assertEqual(snap["trade_count"], 0)
+        self.assertEqual(snap["status"], "warming_up")
+
     def test_funding_signs_are_normalized(self):
         self.assertEqual(order_flow._sign(0.0001), "+")
         self.assertEqual(order_flow._sign(-0.0001), "-")

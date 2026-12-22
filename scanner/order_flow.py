@@ -21,6 +21,11 @@ _events: dict[str, deque] = {}
 _last_agg_id: dict[str, int] = {}
 _coverage_start: dict[str, int] = {}
 _funding_cache: dict[str, dict] = {}
+_footprint_events: dict[str, deque] = {}
+_footprint_step: dict[str, float] = {}
+_FOOTPRINT_WINDOW_MS = 15 * 60 * 1000
+_FOOTPRINT_MAX_EVENTS = 3000
+_FOOTPRINT_MAX_LEVELS = 80
 _funding_refresh_at: dict[str, float] = {}
 _symbol_state_lru: OrderedDict[str, None] = OrderedDict()
 _MAX_STATE_SYMBOLS = 80
@@ -52,6 +57,8 @@ def _prune_symbol_state_locked() -> None:
             break
         _symbol_state_lru.pop(victim, None)
         _events.pop(victim, None)
+        _footprint_events.pop(victim, None)
+        _footprint_step.pop(victim, None)
         _last_agg_id.pop(victim, None)
         _coverage_start.pop(victim, None)
         _funding_cache.pop(victim, None)
@@ -108,6 +115,18 @@ def _record_agg_trade(payload: dict) -> bool:
             cutoff = stamp - _WINDOWS["24h"]
             while rows and rows[0][0] < cutoff:
                 rows.popleft()
+            # Bounded live footprint: aggregate taker buy/sell notional by
+            # approximate 1bp price bands over the latest 15 minutes.
+            price = float(payload.get("p"))
+            step = _footprint_step.setdefault(symbol, max(price * 0.0001, 1e-12))
+            bucket = int(round(price / step))
+            footprint = _footprint_events.setdefault(symbol, deque(maxlen=_FOOTPRINT_MAX_EVENTS))
+            footprint.append((stamp, bucket, price,
+                              notional if delta > 0 else 0.0,
+                              notional if delta < 0 else 0.0))
+            footprint_cutoff = stamp - _FOOTPRINT_WINDOW_MS
+            while footprint and footprint[0][0] < footprint_cutoff:
+                footprint.popleft()
             return True
     except (TypeError, ValueError, OverflowError):
         return False
@@ -227,6 +246,82 @@ def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
     }
 
 
+def _footprint_snapshot(symbol: str, now_ms: int | None = None) -> dict:
+    """Summarize recent aggressor flow by approximate price band; never infer hidden orders."""
+    key = _clean(symbol)
+    now = int(now_ms or time.time() * 1000)
+    with _lock:
+        rows = list(_footprint_events.get(key, ()))
+        step = _footprint_step.get(key)
+    cutoff = now - _FOOTPRINT_WINDOW_MS
+    rows = [row for row in rows if row[0] >= cutoff]
+    if not rows or not step:
+        return {"status": "warming_up", "window": "15m", "levels": [],
+                "trade_count": len(rows), "updated_at_ms": rows[-1][0] if rows else None}
+    levels = {}
+    for stamp, bucket, price, buy, sell in rows:
+        level = levels.setdefault(bucket, {"price_value": 0.0, "notional": 0.0,
+                                           "buy_usdt": 0.0, "sell_usdt": 0.0,
+                                           "trades": 0})
+        total = buy + sell
+        level["price_value"] += price * total
+        level["notional"] += total
+        level["buy_usdt"] += buy
+        level["sell_usdt"] += sell
+        level["trades"] += 1
+    ordered = sorted(levels.items())
+    ranked = sorted(ordered, key=lambda item: item[1]["notional"], reverse=True)
+    total_volume = sum(row["notional"] for _, row in ordered)
+    if total_volume <= 0:
+        return {"status": "warming_up", "window": "15m", "levels": [],
+                "trade_count": len(rows), "updated_at_ms": rows[-1][0]}
+    poc_bucket = ranked[0][0]
+    # Value area expands from POC toward the heavier adjacent price level until
+    # at least 70% of observed volume is covered.
+    selected = {poc_bucket}
+    covered = levels[poc_bucket]["notional"]
+    low_idx = high_idx = next(i for i, item in enumerate(ordered) if item[0] == poc_bucket)
+    target = total_volume * 0.70
+    while covered < target and (low_idx > 0 or high_idx < len(ordered) - 1):
+        lower = ordered[low_idx - 1] if low_idx > 0 else None
+        upper = ordered[high_idx + 1] if high_idx < len(ordered) - 1 else None
+        if upper is None or (lower is not None and lower[1]["notional"] >= upper[1]["notional"]):
+            low_idx -= 1
+            selected.add(ordered[low_idx][0])
+            covered += ordered[low_idx][1]["notional"]
+        else:
+            high_idx += 1
+            selected.add(ordered[high_idx][0])
+            covered += ordered[high_idx][1]["notional"]
+    def level_price(bucket, row):
+        return round(row["price_value"] / row["notional"], 8) if row["notional"] else round(bucket * step, 8)
+    top_levels = []
+    for bucket, row in ranked[:_FOOTPRINT_MAX_LEVELS]:
+        buy, sell = row["buy_usdt"], row["sell_usdt"]
+        ratio = max(buy, sell) / max(min(buy, sell), 1.0)
+        top_levels.append({"price": level_price(bucket, row),
+                           "buy_usdt": round(buy, 2), "sell_usdt": round(sell, 2),
+                           "delta_usdt": round(buy - sell, 2),
+                           "imbalance_ratio": round(ratio, 2),
+                           "trades": row["trades"]})
+    buy_total = sum(row["buy_usdt"] for row in levels.values())
+    sell_total = sum(row["sell_usdt"] for row in levels.values())
+    return {
+        "status": "ready" if len(rows) >= 20 else "warming_up",
+        "window": "15m", "trade_count": len(rows),
+        "buy_usdt": round(buy_total, 2), "sell_usdt": round(sell_total, 2),
+        "delta_usdt": round(buy_total - sell_total, 2),
+        "poc": level_price(poc_bucket, levels[poc_bucket]),
+        "vah": level_price(ordered[high_idx][0], ordered[high_idx][1]),
+        "val": level_price(ordered[low_idx][0], ordered[low_idx][1]),
+        "value_area_coverage_pct": round(covered / total_volume * 100, 1),
+        "levels": top_levels, "updated_at_ms": rows[-1][0],
+        "age_seconds": max(0, int((now - rows[-1][0]) / 1000)),
+        "source": "binance_usdm_aggTrade_price_bands",
+        "price_band_method": "approx_1bp_from_first_live_price",
+    }
+
+
 def _sign(value: Any) -> str | None:
     try:
         number = float(value)
@@ -312,7 +407,7 @@ def get_order_flow_context(symbol: str) -> dict:
         funding["countdown_seconds"] = max(
             0, int((int(funding["next_funding_time_ms"]) - int(time.time() * 1000)) / 1000)
         )
-    return {"funding": funding or None, "cvd": _cvd_snapshot(key)}
+    return {"funding": funding or None, "cvd": _cvd_snapshot(key), "footprint": _footprint_snapshot(key)}
 
 
 def run_order_flow_loop(symbol_provider: Callable[[], list[str]],

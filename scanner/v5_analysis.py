@@ -198,6 +198,29 @@ def apply_futures_evidence(evidence: Dict[str, float], side: str,
         else:
             book_score = 0.25
         observations.append(book_score)
+    cvd = context.get("cvd") if isinstance(context.get("cvd"), dict) else {}
+    footprint = context.get("footprint") if isinstance(context.get("footprint"), dict) else {}
+    flow_observations = []
+    cvd_values = cvd.get("values_usdt") if isinstance(cvd.get("values_usdt"), dict) else {}
+    cvd_15m = _num(cvd_values, "15m")
+    cvd_fresh = not cvd.get("stale") and cvd.get("age_seconds") is not None and cvd.get("age_seconds") <= 30
+    if cvd_15m is not None and cvd_fresh:
+        flow_observations.append(0.72 if ((direction == "LONG" and cvd_15m > 0)
+                                          or (direction == "SHORT" and cvd_15m < 0))
+                                 else 0.28 if cvd_15m != 0 else 0.50)
+    footprint_ready = (footprint.get("status") == "ready"
+                       and footprint.get("age_seconds") is not None
+                       and footprint.get("age_seconds") <= 30
+                       and int(footprint.get("trade_count") or 0) >= 20)
+    footprint_delta = _num(footprint, "delta_usdt")
+    if footprint_ready and footprint_delta is not None:
+        aligned = (direction == "LONG" and footprint_delta > 0) or (
+            direction == "SHORT" and footprint_delta < 0)
+        opposed = (direction == "LONG" and footprint_delta < 0) or (
+            direction == "SHORT" and footprint_delta > 0)
+        flow_observations.append(0.72 if aligned else 0.28 if opposed else 0.50)
+    if flow_observations:
+        observations.append(sum(flow_observations) / len(flow_observations))
     if observations:
         base_volume = _num(result, "volume_futures", 0.0)
         base_volume = min(1.0, max(0.0, base_volume if base_volume is not None else 0.0))
@@ -279,6 +302,8 @@ def qualify_v5_signal(signal: Dict, derivatives: Optional[Dict] = None):
             "oi_change_pct": derivatives.get("oi_change_pct", result.get("oi_change_1h_pct")),
             "price_change_1h_pct": raw_evidence.get("price_change_1h_pct"),
             "book_imbalance_pct": derivatives.get("book_imbalance_pct", result.get("orderbook_imbalance_pct")),
+            "cvd": derivatives.get("cvd"),
+            "footprint": derivatives.get("footprint"),
         },
     )
     mark = derivatives.get("mark_price", result.get("mark_price"))
@@ -297,5 +322,6 @@ def qualify_v5_signal(signal: Dict, derivatives: Optional[Dict] = None):
         "score": scored["score"], "quality": scored["grade"],
         "v5_score_breakdown": scored["breakdown"], "v5_qualification": reason,
         "v5_structure": (result.get("v5_evidence") or {}).get("structure_detail"),
+        "v5_flow_evidence": {"cvd": derivatives.get("cvd"), "footprint": derivatives.get("footprint")},
     })
     return result, accepted, reason

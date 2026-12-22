@@ -3914,7 +3914,16 @@ def run_scan(top_n: int = 12):
         filtered = []
         for item in signals:
             if "hybrid" in (item.get("styles") or []):
-                item, qualified, reason = qualify_v5_signal(item)
+                flow_context = get_order_flow_context(item.get("symbol"))
+                item, qualified, reason = qualify_v5_signal(item, {
+                    "funding_rate": item.get("funding_rate"),
+                    "oi_change_pct": item.get("oi_change_1h_pct"),
+                    "book_imbalance_pct": item.get("orderbook_imbalance_pct"),
+                    "spread_pct": item.get("spread_pct"),
+                    "mark_price": item.get("mark_price"),
+                    "cvd": flow_context.get("cvd"),
+                    "footprint": flow_context.get("footprint"),
+                })
                 if not qualified:
                     continue
             else:
