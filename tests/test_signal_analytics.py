@@ -130,7 +130,11 @@ class TestSignalAnalytics(unittest.TestCase):
         self.assertEqual(result["losses"], 1)
         self.assertEqual(result["tp1_hit"], 0)  # post-SL TP1 must not enter actual Basic stats
         self.assertEqual(result["sl_then_tp"], 1)
-        self.assertEqual(result["side_stats"]["LONG"], {"wins": 0, "losses": 1})
+        self.assertEqual(result["side_stats"]["LONG"]["wins"], 0)
+        self.assertEqual(result["side_stats"]["LONG"]["losses"], 1)
+        self.assertAlmostEqual(result["side_stats"]["LONG"]["expectancy_usdt"], -0.05, places=5)
+        self.assertFalse(result["no_sl"]["executable"])
+        self.assertEqual(result["no_sl"]["pnl_method"], "MAX_FAVORABLE_EXCURSION")
         self.assertAlmostEqual(result["net_pnl_usdt"], -0.05, places=5)
         self.assertAlmostEqual(result["roi_pct"], -5.0, places=3)
         self.assertEqual(result["no_sl"]["tp1_wins"], 1)  # shadow path still observes it
@@ -141,6 +145,32 @@ class TestSignalAnalytics(unittest.TestCase):
         self.assertIn("roi_pct", result)
         self.assertIn("pnl_usdt", result["no_sl"])
         self.assertIn("roi_pct", result["no_sl"])
+
+
+    def test_profit_factor_expectancy_and_daily_scan_counters(self):
+        signal_analytics.record_scan([
+            {"symbol": "BTCUSDT", "side": "LONG", "entry": 100, "stop_loss": 95,
+             "tp1": 105, "styles": ["day"], "score": 82,
+             "v5_score_breakdown": {"momentum": 8, "regime": 9},
+             "v5_evidence": {"regime": "BULL"}, "adx": 24.5, "rsi": 57},
+            {"symbol": "ETHUSDT", "side": "SHORT", "entry": 100, "stop_loss": 105,
+             "tp1": 95, "styles": ["day"], "score": 76},
+        ], {"BTCUSDT": 106, "ETHUSDT": 100}, scan_id="pf-a")
+        signal_analytics.record_scan([], {"ETHUSDT": 106}, scan_id="pf-b")
+        result = signal_analytics.summary("all")
+        self.assertAlmostEqual(result["profit_factor"], 1.0, places=3)
+        self.assertAlmostEqual(result["expectancy_usdt"], 0.0, places=5)
+        self.assertEqual(result["side_stats"]["LONG"]["profit_factor"], None)
+        self.assertAlmostEqual(result["side_stats"]["SHORT"]["profit_factor"], 1.0, places=3)
+        stored = next(row for row in self.state["records"] if row["symbol"] == "BTCUSDT")
+        self.assertEqual(stored["v5_score_breakdown"]["momentum"], 8)
+        self.assertEqual(stored["v5_evidence"]["regime"], "BULL")
+        self.assertEqual(stored["indicator_snapshot"]["adx"], 24.5)
+
+        signal_analytics.record_scan([{"symbol": "bad"}], {}, scan_id="pf-c")
+        today = signal_analytics.summary("today")
+        self.assertEqual(today["rejected"], 1)
+        self.assertEqual(today["scan_counts"]["received"], 3)
 
 
     def test_scan_tracking_updates_tp1_then_sl(self):
