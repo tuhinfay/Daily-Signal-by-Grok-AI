@@ -48,6 +48,24 @@ class V5AnalysisTests(unittest.TestCase):
             "trade_count":50,"age_seconds":2,"stacked_buy_imbalance_levels":0,"delta_divergence":"bearish"}})
         self.assertGreater(aligned["volume_futures"],divergent["volume_futures"])
 
+    def test_v5_qualification_records_baseline_vs_enhanced_shadow_scores(self):
+        signal = {
+            "symbol": "BTCUSDT", "side": "LONG", "styles": ["hybrid"],
+            "volume_24h": 100_000_000, "entry": 100, "stop_loss": 95,
+            "tp1": 110, "mark_price": 100, "atr": 2, "v5_data_valid": True,
+            "v5_evidence": {"regime_detail": {"regime": "TRENDING"},
+                "volume_futures": 0.5, "market_regime": 0.8,
+                "htf_alignment": 0.8, "market_structure": 0.8,
+                "momentum": 0.8, "entry_risk": 0.8, "supertrend_alignment": 0.8},
+        }
+        result, _, _ = qualify_v5_signal(signal, {"mark_price":100,
+            "cvd":{"values_usdt":{"15m":500},"stale":False,"age_seconds":1},
+            "footprint":{"15m":{"status":"ready","delta_usdt":500,"trade_count":30,"age_seconds":1}}})
+        self.assertIn("baseline_score", result["v5_shadow_comparison"])
+        self.assertIn("enhanced_score", result["v5_shadow_comparison"])
+        self.assertEqual(result["v5_shadow_comparison"]["score_delta"],
+            result["v5_shadow_comparison"]["enhanced_score"]-result["v5_shadow_comparison"]["baseline_score"])
+
     def test_stale_or_warming_flow_does_not_change_futures_evidence(self):
         base = {"volume_futures": 0.5}
         result = apply_futures_evidence(base, "LONG", {

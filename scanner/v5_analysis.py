@@ -315,25 +315,36 @@ def qualify_v5_signal(signal: Dict, derivatives: Optional[Dict] = None):
             "book_imbalance_pct": derivatives.get("book_imbalance_pct", result.get("orderbook_imbalance_pct")),
             "cvd": derivatives.get("cvd"),
             "footprint": derivatives.get("footprint"),
-            "style": (result.get("styles") or [result.get("style") or "day"])[0],
+            "style": derivatives.get("style") or ("hybrid" if "hybrid" in (result.get("styles") or []) else result.get("trade_style") or result.get("style") or "day"),
         },
     )
     mark = derivatives.get("mark_price", result.get("mark_price"))
     actual_rr = reward_risk_at_price(
         result.get("side"), mark, result.get("stop_loss"), result.get("tp1")
     )
-    scored, accepted, reason = finalize_v5(
-        evidence, rr=actual_rr, spread_pct=derivatives.get("spread_pct", result.get("spread_pct")),
-        data_valid=bool(result.get("v5_data_valid") and result.get("v5_evidence")),
-        candle_closed=True, mark_price=mark, entry=result.get("entry"),
-        atr=result.get("atr"), require_mark_price=True,
-    )
+    final_args = {
+        "rr": actual_rr, "spread_pct": derivatives.get("spread_pct", result.get("spread_pct")),
+        "data_valid": bool(result.get("v5_data_valid") and result.get("v5_evidence")),
+        "candle_closed": True, "mark_price": mark, "entry": result.get("entry"),
+        "atr": result.get("atr"), "require_mark_price": True,
+    }
+    baseline_scored, baseline_accepted, baseline_reason = finalize_v5(raw_evidence, **final_args)
+    scored, accepted, reason = finalize_v5(evidence, **final_args)
     result.update({
         "rr": round(actual_rr, 2), "mark_price": mark,
         "market_price": mark or result.get("market_price"),
         "score": scored["score"], "quality": scored["grade"],
         "v5_score_breakdown": scored["breakdown"], "v5_qualification": reason,
         "v5_structure": (result.get("v5_evidence") or {}).get("structure_detail"),
-        "v5_flow_evidence": {"cvd": derivatives.get("cvd"), "footprint": derivatives.get("footprint"), "selected_window": {"scalp":"5m","day":"15m","swing":"1h","hybrid":"15m"}.get(str((result.get("styles") or ["day"])[0]).lower(),"15m")},
+        "v5_flow_evidence": {"cvd": derivatives.get("cvd"), "footprint": derivatives.get("footprint")},
+        "v5_shadow_comparison": {
+            "baseline_score": baseline_scored.get("score"),
+            "enhanced_score": scored.get("score"),
+            "score_delta": int(scored.get("score", 0)) - int(baseline_scored.get("score", 0)),
+            "baseline_accepted": bool(baseline_accepted),
+            "enhanced_accepted": bool(accepted),
+            "baseline_reason": baseline_reason,
+            "enhanced_reason": reason,
+        },
     })
     return result, accepted, reason

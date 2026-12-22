@@ -3923,6 +3923,7 @@ def run_scan(top_n: int = 12):
                     "mark_price": item.get("mark_price"),
                     "cvd": flow_context.get("cvd"),
                     "footprint": flow_context.get("footprint"),
+                    "style": "hybrid",
                 })
                 if not qualified:
                     continue
@@ -5303,8 +5304,9 @@ def analyze_one(symbol: str, style: str = Query("day")):
             "book_imbalance_pct": r.get("orderbook_imbalance_pct"),
             "spread_pct": r.get("spread_pct"),
             "mark_price": mark_price,
-            "cvd": get_order_flow_context(sym).get("cvd"),
-            "footprint": get_order_flow_context(sym).get("footprint"),
+            "cvd": (flow_context := get_order_flow_context(sym)).get("cvd"),
+            "footprint": flow_context.get("footprint"),
+            "style": selected_style,
         })
         if not qualified:
             r = None

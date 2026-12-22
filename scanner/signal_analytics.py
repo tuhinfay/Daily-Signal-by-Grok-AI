@@ -205,7 +205,7 @@ def record_scan(signals, prices, scan_id=None):
                 "indicator_snapshot": _json_safe_snapshot({key: signal.get(key) for key in (
                     "adx", "rsi", "atr", "atr_pct", "volume_ratio", "funding_rate",
                     "oi_change_1h_pct", "orderbook_imbalance_pct", "spread_pct",
-                    "vwap_distance_pct", "market_regime", "htf_bias", "v5_flow_evidence",
+                    "vwap_distance_pct", "market_regime", "htf_bias", "v5_flow_evidence", "v5_shadow_comparison",
                 ) if signal.get(key) is not None}),
                 "max_adverse_pct": 0.0, "max_favorable_pct": 0.0,
                 "milestones": {"tp1": False, "tp2": False, "tp3": False, "sl": False},
