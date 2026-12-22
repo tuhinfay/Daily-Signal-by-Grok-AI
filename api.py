@@ -7975,7 +7975,7 @@ function cardHTML(s){
   // Keep signal payload out of inline HTML/JS: reasons or setup text may contain apostrophes.
   window._signalCache=window._signalCache||Object.create(null);
   window._signalCache[String(s.symbol)+'|'+String(s.side)]=s;
-  const btn=s.market_type==='SPOT'?'<button class="btn dim" disabled title="Spot paper trading will be enabled in the Paper Trade phase">Spot signal</button>':`<button class="btn good" onclick="openSignalTrade('${String(s.symbol)}','${String(s.side)}')">Add Trade</button>`;
+  const btn=s.market_type==='SPOT'?'<button class="btn dim" disabled title="Spot paper trading will be enabled in the Paper Trade phase">Spot Paper Trade · Next Phase</button>':`<button class="btn good" onclick="openSignalTrade('${String(s.symbol)}','${String(s.side)}')">Add Trade</button>`;
   const v5Details=s.v5_score_breakdown?'<div class="sub">V5 Score · '+Object.entries(s.v5_score_breakdown).map(([k,v])=>k.replaceAll('_',' ')+' '+v.points+'/'+v.weight).join(' · ')+'</div>':'';
   const v5Structure=s.v5_structure?`<div class="sub">Structure · ${s.v5_structure.bias||'neutral'} · BOS ${s.v5_structure.bullish_bos?'↑':s.v5_structure.bearish_bos?'↓':'—'} · Sweep ${s.v5_structure.bullish_sweep?'bullish':s.v5_structure.bearish_sweep?'bearish':'—'} · Swing ${s.v5_structure.higher_highs&&s.v5_structure.higher_lows?'HH/HL':s.v5_structure.lower_highs&&s.v5_structure.lower_lows?'LH/LL':'mixed'}</div>`:'';
   return `<article class="card ${L?'L':'S'}">
@@ -8065,6 +8065,21 @@ function syncSignalMarketSelector(){
   if(bot)bot.style.display=signalMarket==='SPOT'?'none':'';
   if(auto)auto.style.display=signalMarket==='SPOT'?'none':'';
 }
+function refreshSignalCvdFromPayload(signals){
+  if(signalMarket==='SPOT')return;
+  for(const s of (signals||[]).slice(0,3)){
+    const strategy=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();
+    const cid='ch_'+s.symbol+'_'+strategy;
+    const target=document.getElementById('ms_'+cid);
+    const cvd=s.market_structure&&s.market_structure.order_flow&&s.market_structure.order_flow.cvd;
+    if(!target||!cvd)return;
+    const stamp=String(cvd.updated_at_ms||0);
+    if(stamp!=='0'&&target.dataset.cvdUpdated!==stamp){
+      target.innerHTML=marketStructureHTML(s.market_structure,s.price_precision);
+      target.dataset.cvdUpdated=stamp;
+    }
+  }
+}
 async function loadSignals(){
   syncSignalMarketSelector();
   if(window._loadingSignals)return;
@@ -8077,6 +8092,7 @@ async function loadSignals(){
     if(!response.ok)throw new Error('Signal list HTTP '+response.status);
     const d=await response.json();
     setAcc(d.account); renderStats(d.stats, tradeStats); renderStats(d.stats, accStats);
+    refreshSignalCvdFromPayload(d.signals);
     sOpen.textContent=(d.stats&&d.stats.open)||0;
     autoScan=!!d.auto_scan; autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';
     window._scanStatus={scanning:!!d.scanning,startedAt:d.scan_started_at,estimateSeconds:d.scan_estimate_seconds,error:d.error,count:d.count,scannedCount:d.scanned_count,lastUpdated:d.last_updated,autoScan};
@@ -8112,7 +8128,7 @@ async function loadSignals(){
 }
 function runScan(){pinManual=false;toast(signalMarket==='SPOT'?'Spot scan started':'Scan started');const request=signalMarket==='SPOT'?fetch('/api/spot/scan',{method:'POST'}):fetch('/scan?top=26');request.then(()=>setTimeout(loadSignals,1200));}
 async function analyzeManual(){
-  if(signalMarket==='SPOT'){toast('Manual Spot analysis will be added with Spot paper trading');return;}
+  if(signalMarket==='SPOT'){toast('Manual Spot analysis is not enabled yet');return;}
   let s=(symIn.value||'').trim().toUpperCase().replace('/','').replace('-','');
   if(!s){toast('Enter symbol');return;} if(!s.endsWith('USDT'))s+='USDT';
   toast('Analyzing '+s); pinManual=true;
