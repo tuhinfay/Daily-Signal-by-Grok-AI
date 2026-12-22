@@ -1017,14 +1017,18 @@ def render_event_post(category: str, payload: Dict[str, Any], template_id: str =
     resolved = int(stats.get("resolved") or 0)
     win_rate = float(stats.get("win_rate") or 0)
     roi = float(stats.get("estimated_roi") or 0)
+    pnl_1usdt = float(stats.get("pnl_1usdt") or 0)
+    tp1 = int(stats.get("tp1_hits") or wins)
+    tp2 = int(stats.get("tp2_hits") or 0)
+    tp3 = int(stats.get("tp3_hits") or 0)
     if compact:
-        return (f"DAILY SUMMARY · LAST 24H\nSignals {signals} · TP1 {wins} · SL {losses}\n"
-                f"Win rate {win_rate:.2f}% · Estimated ROI {roi:+.4f}%")
-    return (f"DAILY SIGNAL SUMMARY · LAST 24H\nSignals: {signals} · Rejected: {rejected}\n"
-            f"TP1: {wins} · SL: {losses} · Running: {running}\n"
+        return (f"DAILY SUMMARY · BDT\nSignals {signals} · TP1 {tp1} · TP2 {tp2} · TP3 {tp3} · SL {losses}\n"
+                f"Win rate {win_rate:.2f}% · ROI {roi:+.4f}%")
+    return (f"DAILY SIGNAL SUMMARY · BDT\nSignals: {signals} · Rejected: {rejected}\n"
+            f"TP1: {tp1} · TP2: {tp2} · TP3: {tp3} · SL: {losses} · Running: {running}\n"
             f"Win rate: {win_rate:.2f}% ({resolved} resolved)\n"
-            f"Estimated ROI: {roi:+.4f}%\n"
-            "ROI basis: 1 USDT notional per accepted signal. Excludes fees, funding and slippage; not realized exchange ROI.")
+            f"Estimated net PNL: {pnl_1usdt:+.4f} USDT · ROI: {roi:+.4f}%\n"
+            "Basis: 1 USDT notional per accepted signal. Excludes fees, funding and slippage; not realized exchange PNL.")
 
 
 def mover_signal_post_allowed(settings: Dict[str, Any], payload: Dict[str, Any], event_at=None) -> bool:
@@ -1245,7 +1249,13 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
                 event_templates = settings.get("event_post_templates") if isinstance(settings.get("event_post_templates"), dict) else {}
                 profit_cfg = event_templates.get("profit") if isinstance(event_templates.get("profit"), dict) else {}
                 text = render_event_post("profit", payload, str(profit_cfg.get("template_id") or "profit_classic"))
-            image_bytes = render_binance_trade_card(payload) if event_type in ("running", "closed", "win") else None
+            image_bytes = None
+            if event_type in ("running", "closed", "win"):
+                try:
+                    image_bytes = render_binance_trade_card(payload)
+                except Exception as image_exc:
+                    # A missing Pillow install or card asset must not suppress a TP1/close text event.
+                    print("[social-publishing] event card unavailable; sending text-only:", safe_error(image_exc))
             result = publish_post(platform, text, image_bytes, f"{symbol}-{event_type}.png", "image/png")
             state[event_key] = now.isoformat()
             if event_type == "signal":
@@ -1267,30 +1277,31 @@ def publish_auto_event(event_type: str, payload: Dict[str, Any]) -> Dict[str, st
     return results
 
 def publish_daily_summary(now=None) -> Dict[str, str]:
-    """Publish a once-per-Bangladesh-day summary of the last 24h shadow signals."""
+    """Publish the current Bangladesh-day summary from the active Signal Analytics tracker."""
     try:
         from zoneinfo import ZoneInfo
-        from scanner import signal_strategy_analytics
+        from scanner import signal_analytics
         current = now or datetime.now(timezone.utc)
         bd_now = current.astimezone(ZoneInfo("Asia/Dhaka"))
         if bd_now.hour < 23 or (bd_now.hour == 23 and bd_now.minute < 55):
             return {}
         day = bd_now.strftime("%Y-%m-%d")
-        stats = signal_strategy_analytics.summary({"period": "1d"})
-        combined = stats.get("combined") or {}
-        signals = int(combined.get("signals") or 0)
-        wins = int(combined.get("wins") or 0)
-        losses = int(combined.get("losses") or 0)
-        running = int(combined.get("running") or 0)
-        resolved = int(combined.get("resolved") or 0)
-        rejected = int((stats.get("rejected") or {}).get("signals") or 0)
-        win_rate = float(combined.get("win_rate") or 0)
-        pnl_1usdt = float(combined.get("pnl_usdt") or 0)
-        # Analytics models 1 USDT notional per accepted signal and resolves at TP1 or SL.
-        # Publish the percentage only; do not imply a user's account-size PnL.
-        estimated_roi = pnl_1usdt * 100.0
-        summary_payload = {"signals": signals, "rejected": rejected, "wins": wins, "losses": losses,
-            "running": running, "resolved": resolved, "win_rate": win_rate, "estimated_roi": estimated_roi}
+        stats = signal_analytics.summary(period="today", amount=1.0)
+        scenarios = stats.get("target_scenarios") or {}
+        summary_payload = {
+            "signals": int(stats.get("total") or 0),
+            "rejected": int(stats.get("rejected") or 0),
+            "wins": int(stats.get("wins") or 0),
+            "losses": int(stats.get("losses") or 0),
+            "running": int(stats.get("running") or 0),
+            "resolved": int(stats.get("resolved") or 0),
+            "win_rate": float(stats.get("win_ratio") or 0),
+            "pnl_1usdt": float(stats.get("net_pnl_usdt") or 0),
+            "estimated_roi": float(stats.get("roi_pct") or 0),
+            "tp1_hits": int((scenarios.get("tp1") or {}).get("wins") or 0),
+            "tp2_hits": int((scenarios.get("tp2") or {}).get("wins") or 0),
+            "tp3_hits": int((scenarios.get("tp3") or {}).get("wins") or 0),
+        }
         state = json.loads(db.get_meta("social_publishing_state_v1", "{}") or "{}")
         daily = state.get("_daily") if isinstance(state.get("_daily"), dict) else {}
         results = {}
@@ -1314,8 +1325,6 @@ def publish_daily_summary(now=None) -> Dict[str, str]:
                         continue
                 except Exception:
                     pass
-            # Reserve before network I/O: a restart after a successful external post
-            # cannot cause an automatic duplicate for the same Bangladesh day.
             state[key] = "PENDING"
             db.set_meta("social_publishing_state_v1", json.dumps(state, separators=(",", ":")))
             try:
