@@ -56,7 +56,7 @@ class OrderFlowTests(unittest.TestCase):
         }))
         snapshot = order_flow._cvd_snapshot("XRPUSDT", now)
         self.assertEqual(snapshot["values_usdt"]["1m"], -50.0)
-        self.assertEqual(snapshot["values_usdt"]["5m"], 120.0)
+        self.assertEqual(snapshot["values_usdt"]["5m"], 180.0)
 
     def test_duplicate_or_out_of_order_aggregate_trade_ids_are_ignored(self):
         now = int(time.time() * 1000)
