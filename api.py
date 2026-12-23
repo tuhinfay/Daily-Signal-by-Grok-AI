@@ -8063,6 +8063,7 @@ function toggleSignalMarket(){
   signalMarket=signalMarket==='FUTURES'?'SPOT':'FUTURES';
   pinManual=false;lastSig='';window._lastSignalRenderKey='';
   if(window._signalLoadController)window._signalLoadController.abort();
+  window._signalRequestId=(window._signalRequestId||0)+1;
   window._loadingSignals=false;
   syncSignalMarketSelector();
   const list=document.getElementById('signalList');
@@ -8075,12 +8076,14 @@ function setStyle(next){
   style=value;pinManual=false;window._lastSignalRenderKey='';
   document.querySelectorAll('#tab-signals .filters button').forEach(button=>button.classList.toggle('on',button.dataset.s===style));
   if(window._signalLoadController)window._signalLoadController.abort();
+  window._signalRequestId=(window._signalRequestId||0)+1;
   window._loadingSignals=false;
   loadSignals();
 }
 async function loadSignals(){
   if(window._loadingSignals)return;
   window._loadingSignals=true;
+  const requestId=(window._signalRequestId||0)+1;window._signalRequestId=requestId;
   const market=signalMarket;
   const controller=new AbortController();window._signalLoadController=controller;
   const timeout=setTimeout(()=>controller.abort(),market==='SPOT'?30000:10000);
@@ -8090,11 +8093,11 @@ async function loadSignals(){
     const response=await fetch(endpoint,{cache:'no-store',signal:controller.signal});
     if(!response.ok)throw new Error('Signal list HTTP '+response.status);
     const d=await response.json();
-    if(market!==signalMarket)return;
+    if(requestId!==window._signalRequestId||market!==signalMarket)return;
     setAcc(d.account); renderStats(d.stats, tradeStats); renderStats(d.stats, accStats);
     sOpen.textContent=(d.stats&&d.stats.open)||0;
     if(market==='FUTURES'){autoScan=!!d.auto_scan;autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';}
-    window._scanStatus={scanning:!!d.scanning,startedAt:d.scan_started_at,estimateSeconds:d.scan_estimate_seconds,error:d.error,count:d.count,scannedCount:d.scanned_count,lastUpdated:d.last_updated,autoScan};
+    window._scanStatus={scanning:!!d.scanning,startedAt:d.scan_started_at,estimateSeconds:d.scan_estimate_seconds,error:d.error,count:d.count,scannedCount:d.scanned_count,lastUpdated:d.last_updated,autoScan:market==='FUTURES'&&!!d.auto_scan};
     renderScanStatus();
     if(market==='FUTURES'){
       window._movers={gainers:d.gainers||[],losers:d.losers||[]};
@@ -8124,7 +8127,7 @@ async function loadSignals(){
       window._lastSignalRenderKey=renderKey;
       if(market==='FUTURES')refreshSignalMarketStructures(d.signals);
     }
-  }catch(e){status.textContent=e.name==='AbortError'?'Signal request timed out':'Load failed';}
+  }catch(e){if(requestId===window._signalRequestId)status.textContent=e.name==='AbortError'?'Signal request timed out':'Load failed';}
   finally{clearTimeout(timeout);if(window._signalLoadController===controller){window._loadingSignals=false;window._signalLoadController=null;}}
 }
 function runScan(){pinManual=false;if(signalMarket==='SPOT'){toast('Spot scan started');fetch('/api/spot/scan',{method:'POST'}).then(()=>setTimeout(loadSignals,1200)).catch(()=>toast('Spot scan request failed'));return;}toast('Scan started');fetch('/scan?top=26').then(()=>setTimeout(loadSignals,3000));}
