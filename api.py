@@ -7603,7 +7603,7 @@ function exchangeExecutionHTML(t){
 }
 
 function durationShort(start,end,seconds){let s=Number.isFinite(Number(seconds))&&seconds!=null?Math.max(0,Math.floor(Number(seconds))):null;if(s===null){const a=Date.parse(start||''),b=Date.parse(end||'');if(!Number.isFinite(a)||!Number.isFinite(b)||b<a)return '—';s=Math.floor((b-a)/1000);}const d=Math.floor(s/86400);s%=86400;const h=Math.floor(s/3600);s%=3600;const m=Math.floor(s/60);s%=60;return [[d,'D'],[h,'H'],[m,'M'],[s,'S']].filter(x=>x[0]>0).map(x=>x[0]+x[1]).join(' ')||'0S';}
-function marketStructureHTML(m,p){
+function marketStructureHTML(m,p,storageKey){
  if(!m)return '';
  const pressure=m.market_pressure||{},tfs=pressure.timeframes||{},multi=pressure.multi_exchange||{};
  const localLiq=(m.liquidations||{}).timeframes||{},ml=multi.marketlight||{},remoteLiq=ml.liquidations||{};
@@ -7621,20 +7621,37 @@ function marketStructureHTML(m,p){
  const book=multi.book_imbalance_pct,bookColor=book==null?'var(--mut)':Number(book)>0?'var(--gn)':Number(book)<0?'var(--rd)':'var(--mut)';
   const orderFlow=m.order_flow||{},cvd=(orderFlow.cvd&&orderFlow.cvd.values_usdt)||{};
   const signedDelta=v=>{if(v==null||!Number.isFinite(Number(v)))return '—';const n=Number(v),color=n>0?'var(--gn)':n<0?'var(--rd)':'var(--mut)';return '<b style="color:'+color+'">'+(n>0?'+':n<0?'−':'')+compact(Math.abs(n))+'</b>';};
-  const cvdText=['5m','15m','1h','4h','24h'].map(tf=>tf.toUpperCase()+' '+signedDelta(cvd[tf])).join(' · ');
-  const candleCvd=orderFlow.cvd&&orderFlow.cvd.candle_1m||{},sessionCvd=orderFlow.cvd&&orderFlow.cvd.session||{};
-  const candleValue=candleCvd.delta_usdt,sessionValue=sessionCvd.delta_usdt;
-  const liveDotColor=candleValue==null?'var(--mut)':Number(candleValue)>0?'var(--gn)':Number(candleValue)<0?'var(--rd)':'var(--gd)';
-  const candleStatus=candleCvd.baseline_ready?'LIVE':'LIVE · WARMING';
-  const candleTitle=candleCvd.baseline_ready?'Full current 1m candle baseline is available':'Current 1m delta may be partial until the Binance open-candle baseline is ready';
-  const candleCvdHTML='<div style="display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;margin-top:5px;font-size:10px"><span style="font-weight:800;color:var(--cyan)">CANDLE CVD 1m <b title="'+candleTitle+'" style="color:var(--cyan)">'+candleStatus+'</b> <b style="color:'+liveDotColor+'">● '+signedDelta(candleValue)+'</b></span><span>SESSION CVD <b>'+signedDelta(sessionValue)+'</b> <small style="opacity:.65">UTC day · 06:00 BDT reset</small></span></div>';
+  const cvdText=['1m','5m','15m','1h','4h','24h'].map(tf=>tf.toUpperCase()+' '+signedDelta(cvd[tf])).join(' · ');
+  const candleCvd=orderFlow.cvd&&orderFlow.cvd.candle_timeframes||{};
+  const legacyCandle=orderFlow.cvd&&orderFlow.cvd.candle_1m||{};
+  const sessionCvd=orderFlow.cvd&&orderFlow.cvd.session||{};
+  const candleTFs=['1m','5m','15m','1h','4h','1d'];
+  const candleCvdText=candleTFs.map(tf=>{
+    const row=candleCvd[tf]||(tf==='1m'?legacyCandle:{});
+    const ready=!!row.baseline_ready;
+    const title=ready?'Full current '+tf+' candle baseline is available':'Current '+tf+' candle data is warming up; value may be partial';
+    return '<span title="'+title+'">'+tf.toUpperCase()+' '+signedDelta(row.delta_usdt)+(ready?'':' <small style="opacity:.6">W</small>')+'</span>';
+  }).join(' · ');
+  const sessionValue=sessionCvd.delta_usdt;
+  const candleCvdHTML='<div style="display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;margin-top:5px;font-size:10px"><span><b style="color:var(--cyan)">CANDLE</b> '+candleCvdText+'</span><span><b style="color:var(--cyan)">SESSION</b> '+signedDelta(sessionValue)+' <small style="opacity:.65">06:00 BDT reset</small></span></div>';
   const footprint=orderFlow.footprint||{};
-  const footprintHTML='<details style="margin-top:6px;border-top:1px solid var(--bd,#263449);padding-top:5px;font-size:10px"><summary style="cursor:pointer;font-weight:800;color:var(--cyan)">FOOTPRINT · CANDLE PRICE LEVELS <small style="opacity:.65;font-weight:500">· approx. 1bp bands</small></summary><div style="display:grid;gap:7px;margin-top:6px">'+['5m','15m','1h'].map(tf=>{const fp=footprint[tf]||{},levels=Array.isArray(fp.levels)?fp.levels.slice(0,5):[],ready=fp.status==='ready';const delta=signedDelta(fp.delta_usdt);return '<section style="border:1px solid var(--bd,#263449);border-radius:6px;padding:5px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>'+tf.toUpperCase()+' CANDLE '+(ready?'<span style="color:var(--gn)">READY</span>':'<span style="color:var(--gd)">WARMING</span>')+'</b><span>Δ '+delta+' · POC <b>'+(fp.poc==null?'—':fmt(fp.poc,5))+'</b></span></div><div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:4px;margin-top:4px;color:var(--mut)"><b>PRICE</b><b>BUY</b><b>SELL</b><b>DELTA</b></div>'+(levels.length?levels.map(level=>'<div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:4px;padding-top:3px;border-top:1px solid var(--bd,#263449)"><span>'+fmt(level.price,5)+'</span><span style="color:var(--gn)">'+compact(level.buy_usdt)+'</span><span style="color:var(--rd)">'+compact(level.sell_usdt)+'</span><span>'+signedDelta(level.delta_usdt)+'</span></div>').join(''):'<small style="opacity:.65">No complete live candle levels yet.</small>')+'</section>';}).join('')+'</div></details>';
+  const fpKey=String(storageKey||'market').replace(/[^A-Za-z0-9_-]/g,'_');
+  if(!window._footprintFoldListener){
+    document.addEventListener('toggle',event=>{
+      const node=event.target;
+      if(node instanceof HTMLDetailsElement&&node.dataset.footprintKey){
+        try{localStorage.setItem('dailySignalFootprint:'+node.dataset.footprintKey,node.open?'1':'0');}catch(e){}
+      }
+    },true);
+    window._footprintFoldListener=true;
+  }
+  let fpExpanded=false;try{fpExpanded=localStorage.getItem('dailySignalFootprint:'+fpKey)==='1';}catch(e){}
+  const footprintHTML='<details data-footprint-key="'+fpKey+'" '+(fpExpanded?'open':'')+' style="margin-top:6px;border-top:1px solid var(--bd,#263449);padding-top:5px;font-size:10px"><summary style="cursor:pointer;font-weight:800;color:var(--cyan)">FOOTPRINT · CANDLE PRICE LEVELS <small style="opacity:.65;font-weight:500">· approx. 1bp bands</small></summary><div style="display:grid;gap:7px;margin-top:6px">'+['5m','15m','1h'].map(tf=>{const fp=footprint[tf]||{},levels=Array.isArray(fp.levels)?fp.levels.slice(0,5):[],ready=fp.status==='ready';const delta=signedDelta(fp.delta_usdt);return '<section style="border:1px solid var(--bd,#263449);border-radius:6px;padding:5px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>'+tf.toUpperCase()+' CANDLE '+(ready?'<span style="color:var(--gn)">READY</span>':'<span style="color:var(--gd)">WARMING</span>')+'</b><span>Δ '+delta+' · POC <b>'+(fp.poc==null?'—':fmt(fp.poc,5))+'</b></span></div><div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:4px;margin-top:4px;color:var(--mut)"><b>PRICE</b><b>BUY</b><b>SELL</b><b>DELTA</b></div>'+(levels.length?levels.map(level=>'<div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:4px;padding-top:3px;border-top:1px solid var(--bd,#263449)"><span>'+fmt(level.price,5)+'</span><span style="color:var(--gn)">'+compact(level.buy_usdt)+'</span><span style="color:var(--rd)">'+compact(level.sell_usdt)+'</span><span>'+signedDelta(level.delta_usdt)+'</span></div>').join(''):'<small style="opacity:.65">No complete live candle levels yet.</small>')+'</section>';}).join('')+'</div></details>';
  return '<div class="market-pressure" style="'+box+'"><b style="font-size:10px;letter-spacing:.04em">MARKET STRUCTURE</b>'+
  '<div style="width:100%;min-width:0;overflow:hidden"><table style="width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;margin-top:2px;font-size:10px"><colgroup><col style="width:9%"><col style="width:15%"><col style="width:16%"><col style="width:40%"><col style="width:20%"></colgroup><thead><tr style="color:var(--mut);white-space:nowrap"><th style="text-align:left;padding:2px 1px;white-space:nowrap">TF</th><th style="text-align:left;padding:2px 0;white-space:nowrap">LONG %</th><th style="text-align:left;padding:2px 0;white-space:nowrap">SHORT %</th><th style="padding:2px 0;white-space:nowrap"><div style="display:grid;grid-template-columns:1fr auto 1fr;text-align:center;gap:2px"><b style="color:var(--gn)">BUY</b><span></span><b style="color:var(--rd)">SELL</b></div></th><th style="text-align:right;padding:2px 1px;white-space:nowrap">VOL</th></tr></thead><tbody>'+labels.map(cell).join('')+'</tbody></table></div>'+
 
  '<div style="display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:7px;padding-top:6px;border-top:1px solid var(--bd,#263449)"><b>LIQ</b>'+['1h','4h','1d'].map(liqRow).join('')+'</div>'+
-  '<div style="display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;margin-top:6px;padding-top:5px;border-top:1px solid var(--bd,#263449);font-size:10px"><span>OI <b style="color:var(--text)">'+compact(oiUsd)+'</b></span><span>1H <b style="color:'+oiColor+'">'+(oi1h==null?'—':(Number(oi1h)>0?'+':'')+fmt(oi1h)+'%')+'</b></span><span>4H <b style="color:'+oiColor+'">'+(oi4h==null?'—':(Number(oi4h)>0?'+':'')+fmt(oi4h)+'%')+'</b></span><span>24H <b style="color:'+oiColor+'">'+(oi24h==null?'—':(Number(oi24h)>0?'+':'')+fmt(oi24h)+'%')+'</b></span><span>Venues <b style="color:var(--text)">'+(oiVenueCount||'—')+'</b></span><span>Book <b style="color:'+bookColor+'">'+(book==null?'—':(Number(book)>0?'+':'')+fmt(book)+'%')+'</b></span><span style="overflow-wrap:anywhere">ROLLING CVD '+cvdText+'</span></div>'+
+  '<div style="display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;margin-top:6px;padding-top:5px;border-top:1px solid var(--bd,#263449);font-size:10px"><span>OI <b style="color:var(--text)">'+compact(oiUsd)+'</b></span><span>1H <b style="color:'+oiColor+'">'+(oi1h==null?'—':(Number(oi1h)>0?'+':'')+fmt(oi1h)+'%')+'</b></span><span>4H <b style="color:'+oiColor+'">'+(oi4h==null?'—':(Number(oi4h)>0?'+':'')+fmt(oi4h)+'%')+'</b></span><span>24H <b style="color:'+oiColor+'">'+(oi24h==null?'—':(Number(oi24h)>0?'+':'')+fmt(oi24h)+'%')+'</b></span><span>Venues <b style="color:var(--text)">'+(oiVenueCount||'—')+'</b></span><span>Book <b style="color:'+bookColor+'">'+(book==null?'—':(Number(book)>0?'+':'')+fmt(book)+'%')+'</b></span><span style="overflow-wrap:anywhere"><b>ROLLING</b> '+cvdText+'</span></div>'+
  candleCvdHTML+footprintHTML+
  (hasRows?'':'<div style="opacity:.7;margin-top:4px">No market data yet</div>')+
  '</div>';
@@ -7942,7 +7959,7 @@ function cardHTML(s){
     </div>
     ${v5Details}
     ${v5Structure}
-    <div id="ms_${cid}">${marketStructureHTML(s.market_structure,s.price_precision)}</div>
+    <div id="ms_${cid}">${marketStructureHTML(s.market_structure,s.price_precision,s.symbol+'_'+signalStyle)}</div>
     <div class="sub">${(s.reasons||[]).slice(0,4).join(' · ')}</div>
     <div class="actions">${btn}<button type="button" class="btn dim" onpointerdown="startSignalCopy(event,'${s.symbol}','${s.side}')" onpointerup="finishSignalCopy(event)" onpointercancel="cancelSignalCopy()" onpointerleave="cancelSignalCopy()" onclick="openSignalChart(event,'${s.symbol}')">Chart</button></div>
     <div class="chartbox" id="${cid}"></div></article>`;
@@ -7977,7 +7994,8 @@ async function syncVisibleSignalCards(force=false){
   try{await fetch('/api/signals/visible',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbols})});}catch(e){}
 }
 async function refreshLiveSignalIndicators(){
-  if(window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
+  const selection=window.getSelection();
+  if((selection&&!selection.isCollapsed)||window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
   await syncVisibleSignalCards();
   window._signalIndicatorsLoading=true;
   try{
@@ -7989,7 +8007,7 @@ async function refreshLiveSignalIndicators(){
       const host=document.getElementById('ind_'+signal.symbol+'_'+style);
       if(host)host.innerHTML=signalIndicatorHTML(signal);
       const marketHost=document.getElementById('ms_ch_'+signal.symbol+'_'+style);
-      if(marketHost&&signal.market_structure)marketHost.innerHTML=marketStructureHTML(signal.market_structure);
+      if(marketHost&&signal.market_structure)marketHost.innerHTML=marketStructureHTML(signal.market_structure,undefined,signal.symbol+'_'+style);
     }
   }catch(e){}finally{window._signalIndicatorsLoading=false;}
 }
@@ -8074,7 +8092,7 @@ async function refreshSignalMarketStructures(signals){
       const response=await fetch('/api/market-structure/'+encodeURIComponent(s.symbol));
       if(!response.ok)return;
       const data=await response.json();
-      if(data.ok&&data.market_structure&&target.isConnected)target.innerHTML=marketStructureHTML(data.market_structure,s.price_precision);
+      if(data.ok&&data.market_structure&&target.isConnected)target.innerHTML=marketStructureHTML(data.market_structure,s.price_precision,s.symbol+'_'+strategy);
     }catch(e){}
   });
   await Promise.all(jobs);
