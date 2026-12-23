@@ -1825,6 +1825,11 @@ _cache: Dict[str, Any] = {
 _trades: Dict[str, Dict] = {}
 _account: Dict[str, float] = {}
 _monitor_running = False
+# Signal-card indicator streams are leased by visible dashboard cards.
+_SIGNAL_VISIBLE_TTL_SECONDS = 15.0
+_signal_visible_lock = threading.Lock()
+_signal_visible_symbols = set()
+_signal_visible_updated_at = 0.0
 _modal_price_cache: Dict[str, Dict[str, Any]] = {}
 _price_monitor_status: Dict[str, Any] = {
     "state": "starting", "connected": False, "symbols": [],
@@ -2204,8 +2209,16 @@ def _active_trade_indicator_symbols():
     } - {""})
 
 
+def _visible_signal_indicator_symbols():
+    now = time_mod.monotonic()
+    with _signal_visible_lock:
+        if now - _signal_visible_updated_at > _SIGNAL_VISIBLE_TTL_SECONDS:
+            return set()
+        return set(_signal_visible_symbols)
+
+
 def _active_trade_indicator_streams():
-    """Subscribe only to the timeframes that currently open trades consume."""
+    """Subscribe to every open trade plus only currently visible signal cards."""
     streams = set()
     allowed = {"5m", "15m", "1h", "4h", "1d"}
     for position in list(_trades.values()):
@@ -2223,11 +2236,13 @@ def _active_trade_indicator_streams():
         management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
         for timeframe in {adx_tf, rsi_tf, entry_tf, management_tf} & allowed:
             streams.add(f"{symbol}@kline_{timeframe}")
-    # The lead three signal cards share the same bounded live kline pipeline.
-    for item in (_cache.get("signals") or [])[:3]:
-        symbol = _market_symbol_key(item.get("symbol")).lower()
-        if not symbol:
+    # Signal cards subscribe only while visible in an active browser.
+    visible_symbols = _visible_signal_indicator_symbols()
+    for item in (_cache.get("signals") or []):
+        symbol_key = _market_symbol_key(item.get("symbol"))
+        if not symbol_key or symbol_key not in visible_symbols:
             continue
+        symbol = symbol_key.lower()
         style = str(item.get("trade_style") or item.get("style") or
                     ((item.get("styles") or ["day"])[0])).lower()
         adx_tf = "1h" if style == "scalp" else "4h"
@@ -2264,9 +2279,11 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
         position for position in _trades.values()
         if position.get("status") == "OPEN" and _market_symbol_key(position.get("symbol")) == key
     ]
+    visible_signal_symbols = _visible_signal_indicator_symbols()
     active_signals = [
-        item for item in (_cache.get("signals") or [])[:3]
+        item for item in (_cache.get("signals") or [])
         if _market_symbol_key(item.get("symbol")) == key
+        and key in visible_signal_symbols
     ]
     if not active_positions and not active_signals:
         return
@@ -5066,11 +5083,37 @@ def api_market_structure(symbol: str):
     return {"ok": True, "market_structure": live_snapshot, "cached": False}
 
 
+@app.post("/api/signals/visible")
+async def api_set_visible_signal_cards(body: Dict[str, Any]):
+    """Lease live indicator subscriptions to cards currently on screen."""
+    requested = body.get("symbols") if isinstance(body, dict) else []
+    if not isinstance(requested, list):
+        requested = []
+    available = {
+        _market_symbol_key(item.get("symbol"))
+        for item in (_cache.get("signals") or [])
+        if item.get("symbol")
+    }
+    visible = {
+        _market_symbol_key(value)
+        for value in requested[:40]
+        if isinstance(value, str) and _market_symbol_key(value) in available
+    }
+    global _signal_visible_symbols, _signal_visible_updated_at
+    with _signal_visible_lock:
+        _signal_visible_symbols = visible
+        _signal_visible_updated_at = time_mod.monotonic()
+    return {"ok": True, "visible_count": len(visible)}
+
+
 @app.get("/api/signals/indicators")
 async def api_signal_indicators():
     """Lightweight live indicator and order-flow snapshots for visible signal cards."""
+    visible_symbols = _visible_signal_indicator_symbols()
     rows = []
     for item in (_cache.get("signals") or []):
+        if _market_symbol_key(item.get("symbol")) not in visible_symbols:
+            continue
         symbol = _market_symbol_key(item.get("symbol"))
         market = dict(_market_structure_cache.get(symbol) or item.get("market_structure") or {})
         market["market_pressure"] = get_live_market_pressure(symbol, market.get("market_pressure") or {})
@@ -7360,7 +7403,7 @@ function beep(n=2){if(!soundOn)return;try{const c=new(window.AudioContext||windo
 function toast(m,ms=2800){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',ms);}
 function toggleSound(){soundOn=!soundOn;voiceOn=soundOn;soundBtn.textContent=soundOn?'Voice ON':'Voice OFF';if(soundOn)speak('Voice on');}
 async function toggleAuto(){autoScan=!autoScan;await fetch('/api/auto-scan?enabled='+(autoScan?'true':'false'),{method:'POST'});autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';toast(autoScan?'Auto-scan started':'Auto-scan stopped');if(autoScan)runScan();}
-function showTab(n){['signals','trades','movers','account','exchanges'].forEach(x=>{const el=document.getElementById('tab-'+x);if(el)el.style.display=x===n?'block':'none';});document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===n));if(n==='trades')loadTrades();if(n==='movers'){loadMovers();}if(n==='account')loadAccount();if(n==='exchanges'){loadExchanges();loadSocialPublishingSettings();}}
+function showTab(n){['signals','trades','movers','account','exchanges'].forEach(x=>{const el=document.getElementById('tab-'+x);if(el)el.style.display=x===n?'block':'none';});document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===n));if(n==='trades')loadTrades();if(n==='movers'){loadMovers();}if(n==='account')loadAccount();if(n==='exchanges'){loadExchanges();loadSocialPublishingSettings();}syncVisibleSignalCards(true);}
 function setStyle(s){style=s;pinManual=false;document.querySelectorAll('.filters button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));loadSignals();}
 function collapseSocialAccountPanels(){
  const root=document.getElementById('socialPublishingPanel');if(!root||root.dataset.accountsCollapsed==='1')return;
@@ -7867,7 +7910,7 @@ function cardHTML(s){
   const btn=`<button class="btn good" onclick="openSignalTrade('${String(s.symbol)}','${String(s.side)}')">Add Trade</button>`;
   const v5Details=s.v5_score_breakdown?'<div class="sub">V5 Score · '+Object.entries(s.v5_score_breakdown).map(([k,v])=>k.replaceAll('_',' ')+' '+v.points+'/'+v.weight).join(' · ')+'</div>':'';
   const v5Structure=s.v5_structure?`<div class="sub">Structure · ${s.v5_structure.bias||'neutral'} · BOS ${s.v5_structure.bullish_bos?'↑':s.v5_structure.bearish_bos?'↓':'—'} · Sweep ${s.v5_structure.bullish_sweep?'bullish':s.v5_structure.bearish_sweep?'bearish':'—'} · Swing ${s.v5_structure.higher_highs&&s.v5_structure.higher_lows?'HH/HL':s.v5_structure.lower_highs&&s.v5_structure.lower_lows?'LH/LL':'mixed'}</div>`:'';
-  return `<article class="card ${L?'L':'S'}">
+  return `<article class="card ${L?'L':'S'}" data-signal-symbol="${s.symbol}" data-signal-style="${signalStyle}">
     <div class="head"><div><span class="side ${L?'L':'S'}">${s.side}</span><span class="sym">${s.symbol}</span>
       <span class="tag q">${s.quality||'B'}</span><span class="tag">${lev?lev+'x max':'20x max'}</span><span class="tag ${(Number(s.daily_change_pct)||0)>=0?'up':'dn'}">${s.daily_change_pct==null?'—':(Number(s.daily_change_pct)>=0?'+':'')+Number(s.daily_change_pct).toFixed(2)+'% 24H'}</span></div>
       <div class="score" title="Confluence score capped at 100; it is not a win probability">${s.score}</div></div>
@@ -7907,8 +7950,25 @@ function signalIndicatorHTML(s){
   const vwapHTML=Number.isFinite(vwap)&&vwap>0?' · VWAP <b style="color:'+vwapColor+'">'+fmtSymbolPrice(s.symbol,vwap,s.price_precision)+'</b> <b style="color:'+vwapColor+'">'+(vwapNeutral?'→':vwapPct>0?'↑':'↓')+' '+(vwapPct>0?'+':'')+vwapPct.toFixed(2)+'%</b>':'';
   return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b style="color:#fff">'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr,s.price_precision))+'</b> <b style="color:#fff">'+(s.atr!=null&&Number.isFinite(Number(s.atr))&&marketPrice>0?(Number(s.atr)/marketPrice*100).toFixed(2)+'%':'—')+'</b>'+fundingInlineHTML(s.funding)+vwapHTML;
 }
+async function syncVisibleSignalCards(force=false){
+  const active=!document.hidden&&document.getElementById('tab-signals')?.style.display!=='none';
+  const visible=[];
+  if(active){
+    const cards=document.querySelectorAll('#signalList .card[data-signal-symbol]');
+    for(const card of cards){
+      const rect=card.getBoundingClientRect();
+      if(rect.bottom>0&&rect.top<window.innerHeight&&rect.right>0&&rect.left<window.innerWidth)
+        visible.push(card.dataset.signalSymbol);
+    }
+  }
+  const symbols=[...new Set(visible)].sort(),key=symbols.join('|'),now=Date.now();
+  if(!force&&key===window._visibleSignalKey&&now-(window._visibleSignalLastSent||0)<5000)return;
+  window._visibleSignalKey=key;window._visibleSignalLastSent=now;
+  try{await fetch('/api/signals/visible',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbols})});}catch(e){}
+}
 async function refreshLiveSignalIndicators(){
   if(window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
+  await syncVisibleSignalCards();
   window._signalIndicatorsLoading=true;
   try{
     const response=await fetch('/api/signals/indicators',{cache:'no-store'});
@@ -7976,6 +8036,7 @@ async function loadSignals(){
       list.innerHTML=d.signals.map(cardHTML).join('');
       window._lastSignalRenderKey=renderKey;
       refreshSignalMarketStructures(d.signals);
+      syncVisibleSignalCards(true);
     }
   }catch(e){status.textContent=e.name==='AbortError'?'Signal request timed out':'Load failed';}
   finally{clearTimeout(timeout);window._loadingSignals=false;}
@@ -8704,6 +8765,8 @@ setInterval(()=>{if(!document.hidden)refreshAutoTradeExecutionInfo();},20000);
 loadSignals();
 setInterval(()=>{if(!document.hidden&&!pinManual)loadSignals();},20000);
 setInterval(()=>{if(!document.hidden&&document.getElementById('tab-signals').style.display!=='none')refreshLiveSignalIndicators();},3000);
+setInterval(()=>{if(!document.hidden)syncVisibleSignalCards();},4000);
+document.addEventListener('visibilitychange',()=>{syncVisibleSignalCards(true);if(!document.hidden&&document.getElementById('tab-signals')?.style.display!=='none')refreshLiveSignalIndicators();});
 setInterval(()=>{if(!document.hidden)renderScanStatus();},1000);
 setInterval(()=>{if(!document.hidden)checkAlerts();},10000);
 setInterval(()=>{if(!document.hidden)refreshModalMarket();},1500);
