@@ -3868,6 +3868,8 @@ def run_scan(top_n: int = 12):
             book = client.get_order_book_context(sym) if not client.rate_limited else {}
             structure = client.get_market_structure_context(sym) if not client.rate_limited else {}
             market_pressure = client.get_market_pressure_context(sym) if not client.rate_limited else {"timeframes": {}}
+            if not client.rate_limited:
+                seed_market_volume_baseline(sym, market_pressure)
             multi_exchange = get_multi_exchange_context(sym)
             market_pressure["multi_exchange"] = multi_exchange
             mark_price = (context.get("mark_price") or client.get_mark_price(sym)) if getattr(config, "V5_ENABLED", False) and not client.rate_limited else None
