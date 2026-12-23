@@ -14,7 +14,8 @@ import uvicorn, os, json, traceback, uuid, threading, time as time_mod, secrets,
 from scanner.binance_client import BinanceClient
 from scanner.liquidation_feed import start_liquidation_feed, get_liquidation_summary
 from scanner.multi_exchange_data import get_multi_exchange_context
-from scanner.order_flow import get_order_flow_context, run_order_flow_loop
+from scanner.order_flow import (get_order_flow_context, get_live_market_pressure,
+                                 seed_market_volume_baseline, run_order_flow_loop)
 from scanner.signal_engine import SignalEngine
 from scanner.v5_analysis import qualify_v5_signal
 from scanner.risk_sizing import calculate_position_size
@@ -2222,6 +2223,19 @@ def _active_trade_indicator_streams():
         management_tf = str(position.get("smart_trailing_timeframe") or "15m").lower()
         for timeframe in {adx_tf, rsi_tf, entry_tf, management_tf} & allowed:
             streams.add(f"{symbol}@kline_{timeframe}")
+    # The lead three signal cards share the same bounded live kline pipeline.
+    for item in (_cache.get("signals") or [])[:3]:
+        symbol = _market_symbol_key(item.get("symbol")).lower()
+        if not symbol:
+            continue
+        style = str(item.get("trade_style") or item.get("style") or
+                    ((item.get("styles") or ["day"])[0])).lower()
+        adx_tf = "1h" if style == "scalp" else "4h"
+        rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
+        entry_tf = str(item.get("entry_timeframe") or
+                       {"scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"}.get(style, "15m")).lower()
+        for timeframe in {adx_tf, rsi_tf, entry_tf} & allowed:
+            streams.add(f"{symbol}@kline_{timeframe}")
     return sorted(streams)
 
 
@@ -2246,10 +2260,15 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
     key = _market_symbol_key(symbol)
     source = str(source or "BINANCE").upper()
     now = time_mod.monotonic()
-    if not any(
-        position.get("status") == "OPEN" and _market_symbol_key(position.get("symbol")) == key
-        for position in _trades.values()
-    ):
+    active_positions = [
+        position for position in _trades.values()
+        if position.get("status") == "OPEN" and _market_symbol_key(position.get("symbol")) == key
+    ]
+    active_signals = [
+        item for item in (_cache.get("signals") or [])[:3]
+        if _market_symbol_key(item.get("symbol")) == key
+    ]
+    if not active_positions and not active_signals:
         return
     cache_key = (key, timeframe)
     if source == "BINANCE":
@@ -2293,8 +2312,8 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
 
         stamp = datetime.now(timezone.utc).isoformat()
         candle_closed = source == "BINANCE" and bool(candle.get("x"))
-        for position in list(_trades.values()):
-            if position.get("status") != "OPEN" or _market_symbol_key(position.get("symbol")) != key:
+        for position in active_positions:
+            if position.get("status") != "OPEN":
                 continue
             style = str(position.get("trade_style") or "day").lower()
             adx_tf = "1h" if style == "scalp" else "4h"
@@ -2347,6 +2366,47 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
             # Persist candle-close snapshots only; intrabar updates stay in RAM.
             if candle_closed and indicator_updated:
                 db.save_trade(position)
+
+        for signal in active_signals:
+            style = str(signal.get("trade_style") or signal.get("style") or
+                        ((signal.get("styles") or ["day"])[0])).lower()
+            adx_tf = "1h" if style == "scalp" else "4h"
+            rsi_tf = "15m" if style == "scalp" else "4h" if style == "swing" else "1h"
+            entry_tf = str(signal.get("entry_timeframe") or
+                           {"scalp": "5m", "day": "15m", "swing": "1h", "hybrid": "15m"}.get(style, "15m")).lower()
+            updated = False
+            if timeframe == adx_tf:
+                for field, column in (("adx", "adx"), ("di_plus", "di_plus"), ("di_minus", "di_minus")):
+                    value = _finite_value(row, column)
+                    if value is not None:
+                        signal[field] = round(value, 1)
+                current, prior = _finite_value(row, "adx"), _finite_value(previous, "adx")
+                if current is not None and prior is not None:
+                    delta = current - prior
+                    signal["adx_direction"] = "UP" if delta > 0.10 else "DOWN" if delta < -0.10 else "FLAT"
+                updated = True
+            if timeframe == rsi_tf:
+                value = _finite_value(row, "rsi")
+                if value is not None:
+                    signal["rsi"] = round(value, 1)
+                current, prior = _finite_value(row, "rsi"), _finite_value(previous, "rsi")
+                if current is not None and prior is not None:
+                    delta = current - prior
+                    signal["rsi_direction"] = "UP" if delta > 0.05 else "DOWN" if delta < -0.05 else "FLAT"
+                updated = True
+            if timeframe == entry_tf:
+                atr_value = _finite_value(row, "atr")
+                vwap_value = _finite_value(row, "vwap")
+                if atr_value is not None:
+                    signal["atr"] = round(atr_value, 8)
+                if vwap_value is not None:
+                    signal["vwap"] = round(vwap_value, 12)
+                updated = True
+            if updated:
+                signal["indicator_source"] = "WEBSOCKET" if source == "BINANCE" else "WEBSOCKET_BACKUP"
+                signal["indicator_exchange"] = "BINANCE_FUTURES" if source == "BINANCE" else "BYBIT_LINEAR"
+                signal["indicator_live_timeframe"] = timeframe
+                signal["indicator_updated_at"] = stamp
 
     except Exception as exc:
         print(f"[trade-indicator-ws] {key} {timeframe}: {exc}")
@@ -4957,7 +5017,10 @@ def api_market_structure(symbol: str):
     now = time_mod.monotonic()
     cached = _market_structure_cache.get(clean) or {}
     if cached and now - _market_structure_refresh_at.get(clean, 0.0) < 30.0:
-        return {"ok": True, "market_structure": cached, "cached": True}
+        live_snapshot = dict(cached)
+        live_snapshot["market_pressure"] = get_live_market_pressure(clean, cached.get("market_pressure") or {})
+        live_snapshot["order_flow"] = get_order_flow_context(clean)
+        return {"ok": True, "market_structure": live_snapshot, "cached": True}
     client = BinanceClient(futures=True)
     if client.rate_limited:
         return {"ok": bool(cached), "market_structure": cached, "cached": True,
@@ -4966,6 +5029,7 @@ def api_market_structure(symbol: str):
     book = client.get_order_book_context(clean)
     crowd = client.get_market_structure_context(clean)
     pressure = client.get_market_pressure_context(clean)
+    seed_market_volume_baseline(clean, pressure)
     pressure["multi_exchange"] = get_multi_exchange_context(clean)
     daily_context = client.get_daily_market_context(clean, client.get_current_price(clean))
     snapshot = {
@@ -4987,7 +5051,9 @@ def api_market_structure(symbol: str):
     }
     _bounded_cache_put(_market_structure_cache, clean, snapshot, 300)
     _bounded_cache_put(_market_structure_refresh_at, clean, now, 300)
-    return {"ok": True, "market_structure": snapshot, "cached": False}
+    live_snapshot = dict(snapshot)
+    live_snapshot["market_pressure"] = get_live_market_pressure(clean, pressure)
+    return {"ok": True, "market_structure": live_snapshot, "cached": False}
 
 
 @app.get("/api/signals/indicators")
@@ -4997,6 +5063,7 @@ async def api_signal_indicators():
     for item in (_cache.get("signals") or []):
         symbol = _market_symbol_key(item.get("symbol"))
         market = dict(_market_structure_cache.get(symbol) or item.get("market_structure") or {})
+        market["market_pressure"] = get_live_market_pressure(symbol, market.get("market_pressure") or {})
         market["order_flow"] = get_order_flow_context(symbol)
         rows.append({
             "symbol": item.get("symbol"), "side": item.get("side"),
