@@ -18,6 +18,9 @@ import httpx
 
 _lock = threading.RLock()
 _events: dict[str, deque] = {}
+_market_volume_state: dict[str, dict[str, dict[str, float]]] = {}
+_MARKET_VOLUME_WINDOWS = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000,
+                          "4h": 14_400_000, "1d": 86_400_000}
 _last_agg_id: dict[str, int] = {}
 _coverage_start: dict[str, int] = {}
 _funding_cache: dict[str, dict] = {}
@@ -59,6 +62,7 @@ def _prune_symbol_state_locked() -> None:
             break
         _symbol_state_lru.pop(victim, None)
         _events.pop(victim, None)
+        _market_volume_state.pop(victim, None)
         _footprint_events.pop(victim, None)
         _footprint_step.pop(victim, None)
         _footprint_coverage_start.pop(victim, None)
@@ -116,6 +120,24 @@ def _record_agg_trade(payload: dict) -> bool:
             rows = _events.setdefault(symbol, deque())
             rows.append((stamp, delta))
             _coverage_start.setdefault(symbol, stamp)
+            # Keep compact candle counters; do not retain every aggTrade for volume.
+            volume_state = _market_volume_state.setdefault(symbol, {})
+            buy_value = notional if delta > 0 else 0.0
+            sell_value = notional if delta < 0 else 0.0
+            for timeframe, duration in _MARKET_VOLUME_WINDOWS.items():
+                candle_start = stamp - (stamp % duration)
+                state = volume_state.get(timeframe)
+                if state is None or int(state.get("candle_start_ms", 0)) != candle_start:
+                    state = {
+                        "candle_start_ms": candle_start, "base_buy": 0.0, "base_sell": 0.0,
+                        "anchor_ms": candle_start, "live_buy": 0.0, "live_sell": 0.0,
+                        "baseline_initialized": False, "updated_at_ms": stamp,
+                    }
+                    volume_state[timeframe] = state
+                if stamp >= int(state.get("anchor_ms", candle_start)):
+                    state["live_buy"] += buy_value
+                    state["live_sell"] += sell_value
+                state["updated_at_ms"] = stamp
             cutoff = stamp - _WINDOWS["24h"]
             while rows and rows[0][0] < cutoff:
                 rows.popleft()
@@ -229,6 +251,88 @@ def _queue_cvd_seed(symbol: str, force: bool = False) -> bool:
         with _lock:
             _cvd_seed_inflight.discard(key)
         raise
+
+
+def seed_market_volume_baseline(symbol: str, pressure: dict, snapshot_ms: int | None = None) -> None:
+    """Anchor live aggTrade volume counters to Binance's in-progress kline snapshot."""
+    key = _clean(symbol)
+    if not key:
+        return
+    observed = int(snapshot_ms or time.time() * 1000)
+    rows = (pressure or {}).get("timeframes") or {}
+    with _lock:
+        _touch_symbol_state_locked(key)
+        state_by_tf = _market_volume_state.setdefault(key, {})
+        for timeframe, duration in _MARKET_VOLUME_WINDOWS.items():
+            row = rows.get(timeframe) or {}
+            candle_start = observed - (observed % duration)
+            source_start = int(row.get("volume_timestamp") or 0)
+            same_candle = source_start == candle_start
+            state_by_tf[timeframe] = {
+                "candle_start_ms": candle_start,
+                "base_buy": max(0.0, float(row.get("buy_usdt") or 0.0)) if same_candle else 0.0,
+                "base_sell": max(0.0, float(row.get("sell_usdt") or 0.0)) if same_candle else 0.0,
+                "anchor_ms": observed,
+                "live_buy": 0.0,
+                "live_sell": 0.0,
+                "baseline_initialized": True,
+                "updated_at_ms": observed,
+            }
+
+
+def get_live_market_pressure(symbol: str, pressure: dict, now_ms: int | None = None) -> dict:
+    """Overlay live aggTrade deltas on cached Binance kline volume without REST polling."""
+    key = _clean(symbol)
+    now = int(now_ms or time.time() * 1000)
+    result = dict(pressure or {})
+    source_rows = (pressure or {}).get("timeframes") or {}
+    output_rows = {}
+    with _lock:
+        _touch_symbol_state_locked(key)
+        state_by_tf = _market_volume_state.setdefault(key, {})
+        for timeframe, duration in _MARKET_VOLUME_WINDOWS.items():
+            row = dict(source_rows.get(timeframe) or {})
+            candle_start = now - (now % duration)
+            state = state_by_tf.get(timeframe)
+            if state is None or int(state.get("candle_start_ms", 0)) != candle_start:
+                source_start = int(row.get("volume_timestamp") or 0)
+                same_candle = source_start == candle_start
+                state = {
+                    "candle_start_ms": candle_start,
+                    "base_buy": max(0.0, float(row.get("buy_usdt") or 0.0)) if same_candle else 0.0,
+                    "base_sell": max(0.0, float(row.get("sell_usdt") or 0.0)) if same_candle else 0.0,
+                    "anchor_ms": candle_start,
+                    "live_buy": 0.0,
+                    "live_sell": 0.0,
+                    "baseline_initialized": True,
+                    "updated_at_ms": None,
+                }
+                state_by_tf[timeframe] = state
+            elif not state.get("baseline_initialized"):
+                source_start = int(row.get("volume_timestamp") or 0)
+                if source_start == candle_start:
+                    state["base_buy"] = max(0.0, float(row.get("buy_usdt") or 0.0))
+                    state["base_sell"] = max(0.0, float(row.get("sell_usdt") or 0.0))
+                    state["anchor_ms"] = now
+                    state["live_buy"] = 0.0
+                    state["live_sell"] = 0.0
+                state["baseline_initialized"] = True
+            buy = max(0.0, float(state.get("base_buy") or 0.0) + float(state.get("live_buy") or 0.0))
+            sell = max(0.0, float(state.get("base_sell") or 0.0) + float(state.get("live_sell") or 0.0))
+            total = buy + sell
+            row.update({
+                "buy_usdt": round(buy, 2),
+                "sell_usdt": round(sell, 2),
+                "total_volume_usdt": round(total, 2),
+                "buy_pct": round(buy / total * 100, 2) if total > 0 else None,
+                "sell_pct": round(sell / total * 100, 2) if total > 0 else None,
+                "volume_timestamp": candle_start,
+                "volume_live_updated_at_ms": state.get("updated_at_ms"),
+            })
+            output_rows[timeframe] = row
+    result["timeframes"] = output_rows
+    result["volume_live_source"] = "binance_usdm_aggTrade"
+    return result
 
 
 def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
