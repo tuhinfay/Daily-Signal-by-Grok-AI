@@ -492,7 +492,7 @@ def _footprint_snapshot(symbol: str, window: str = "15m", now_ms: int | None = N
     """Summarize aggressor flow by approximate price band; absorption is only a proxy."""
     key = _clean(symbol)
     now = int(now_ms or time.time() * 1000)
-    window_ms = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000}.get(window, 900_000)
+    window_ms = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000}.get(window, 900_000)
     candle_start = now - (now % window_ms)
     candle_close = candle_start + window_ms
     with _lock:
@@ -501,7 +501,7 @@ def _footprint_snapshot(symbol: str, window: str = "15m", now_ms: int | None = N
         coverage = _footprint_coverage_start.get(key)
         dropped_before = _footprint_dropped_before.get(key, 0)
     # Footprint is candle-aligned, not a rolling lookback: levels rebuild from
-    # the start of the current 5m/15m/1h candle and update as aggTrades arrive.
+    # the start of the current 1m/5m/15m/1h candle and update as aggTrades arrive.
     cutoff = candle_start
     rows = [row for row in rows if candle_start <= row[0] < candle_close]
     if not rows or not step:
@@ -672,7 +672,7 @@ def get_order_flow_context(symbol: str) -> dict:
         funding["countdown_seconds"] = max(
             0, int((int(funding["next_funding_time_ms"]) - int(time.time() * 1000)) / 1000)
         )
-    return {"funding": funding or None, "cvd": _cvd_snapshot(key), "footprint": {window: _footprint_snapshot(key, window) for window in ("5m", "15m", "1h")}}
+    return {"funding": funding or None, "cvd": _cvd_snapshot(key), "footprint": {window: _footprint_snapshot(key, window) for window in ("1m", "5m", "15m", "1h")}}
 
 
 def run_order_flow_loop(symbol_provider: Callable[[], list[str]],
