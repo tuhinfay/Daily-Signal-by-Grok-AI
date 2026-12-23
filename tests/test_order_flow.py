@@ -8,6 +8,7 @@ class OrderFlowTests(unittest.TestCase):
     def setUp(self):
         with order_flow._lock:
             order_flow._events.clear()
+            order_flow._cvd_current_candle_state.clear()
             order_flow._footprint_events.clear()
             order_flow._footprint_step.clear()
             order_flow._footprint_coverage_start.clear()
@@ -57,6 +58,13 @@ class OrderFlowTests(unittest.TestCase):
         snapshot = order_flow._cvd_snapshot("XRPUSDT", now)
         self.assertEqual(snapshot["values_usdt"]["1m"], -50.0)
         self.assertEqual(snapshot["values_usdt"]["5m"], 180.0)
+        self.assertEqual(snapshot["candle_timeframes"]["5m"]["delta_usdt"], 180.0)
+        self.assertIn("1m", snapshot["candle_timeframes"])
+        self.assertIn("15m", snapshot["candle_timeframes"])
+        self.assertIn("1h", snapshot["candle_timeframes"])
+        self.assertIn("4h", snapshot["candle_timeframes"])
+        self.assertIn("1d", snapshot["candle_timeframes"])
+        self.assertFalse(snapshot["candle_timeframes"]["5m"]["baseline_ready"])
 
     def test_duplicate_or_out_of_order_aggregate_trade_ids_are_ignored(self):
         now = int(time.time() * 1000)
