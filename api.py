@@ -5027,7 +5027,11 @@ def api_market_structure(symbol: str):
         return {"ok": True, "market_structure": live_snapshot, "cached": True}
     client = BinanceClient(futures=True)
     if client.rate_limited:
-        return {"ok": bool(cached), "market_structure": cached, "cached": True,
+        live_snapshot = dict(cached)
+        if live_snapshot:
+            live_snapshot["market_pressure"] = get_live_market_pressure(clean, cached.get("market_pressure") or {})
+            live_snapshot["order_flow"] = get_order_flow_context(clean)
+        return {"ok": bool(cached), "market_structure": live_snapshot, "cached": True,
                 "warning": "Binance rate limit active; showing last available snapshot"}
     derivatives = client.get_global_derivatives_context(clean)
     book = client.get_order_book_context(clean)
