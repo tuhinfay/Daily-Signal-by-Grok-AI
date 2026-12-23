@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - test/feature-fixes
+      - feature/multi-exchange-demo-live
 
 jobs:
   test:

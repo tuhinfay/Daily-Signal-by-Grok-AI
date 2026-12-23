@@ -65,7 +65,15 @@ def _detect_backend() -> str:
             print("[db] Using PostgreSQL with warm connection pool (DATABASE_URL)")
             return _backend
         except Exception as e:
-            print(f"[db] Postgres unavailable ({e}); falling back to SQLite")
+            fallback_enabled = os.environ.get("DATABASE_FALLBACK_TO_SQLITE", "").strip().lower() in ("1", "true", "yes", "on")
+            if not fallback_enabled:
+                # Never create/use a second empty database during a transient
+                # PostgreSQL outage: that can hide live trades and split balances.
+                raise RuntimeError(
+                    "POSTGRES_DATABASE_UNAVAILABLE; refusing silent SQLite fallback. "
+                    "Restore DATABASE_URL connectivity or explicitly set DATABASE_FALLBACK_TO_SQLITE=1."
+                ) from e
+            print(f"[db] Postgres unavailable ({e}); explicit SQLite fallback enabled")
     _backend = "sqlite"
     print(f"[db] Using SQLite at {_sqlite_path}")
     return _backend
@@ -113,6 +121,10 @@ def init_db(default_balance: float = 10000.0):
                     )
                     """
                 )
+                strategy_cleanup = conn.execute("SELECT value FROM meta WHERE key='signal_strategy_analytics_removed_v1'").fetchone()
+                if not strategy_cleanup:
+                    conn.execute("DROP TABLE IF EXISTS signal_strategy_records")
+                    conn.execute("INSERT INTO meta (key,value) VALUES ('signal_strategy_analytics_removed_v1','1') ON CONFLICT (key) DO UPDATE SET value='1'")
                 row = conn.execute("SELECT id FROM account WHERE id=1").fetchone()
                 if not row:
                     conn.execute(
@@ -141,6 +153,10 @@ def init_db(default_balance: float = 10000.0):
                 );
                 """
             )
+            strategy_cleanup = con.execute("SELECT value FROM meta WHERE key='signal_strategy_analytics_removed_v1'").fetchone()
+            if not strategy_cleanup:
+                con.execute("DROP TABLE IF EXISTS signal_strategy_records")
+                con.execute("INSERT INTO meta (key,value) VALUES ('signal_strategy_analytics_removed_v1','1') ON CONFLICT(key) DO UPDATE SET value='1'")
             row = con.execute("SELECT id FROM account WHERE id=1").fetchone()
             if not row:
                 con.execute(
@@ -266,14 +282,13 @@ def save_trades_and_account(trades, acc: Dict[str, float]):
     with _lock:
         if backend == "postgres":
             with _pg_conn() as conn:
-                for trade in trades:
-                    conn.execute(
-                        """
-                        INSERT INTO trades (id, data) VALUES (%s, %s::jsonb)
-                        ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data
-                        """,
-                        (trade["id"], json.dumps(trade)),
-                    )
+                conn.executemany(
+                    """
+                    INSERT INTO trades (id, data) VALUES (%s, %s::jsonb)
+                    ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data
+                    """,
+                    [(trade["id"], json.dumps(trade)) for trade in trades],
+                )
                 conn.execute(
                     "UPDATE account SET balance=%s, equity=%s, realized_pnl=%s, start_balance=%s WHERE id=1",
                     (acc["balance"], acc["equity"], acc["realized_pnl"], acc["start_balance"]),
@@ -281,11 +296,10 @@ def save_trades_and_account(trades, acc: Dict[str, float]):
                 conn.commit()
             return
         con = _sqlite_conn()
-        for trade in trades:
-            con.execute(
-                "INSERT OR REPLACE INTO trades (id, data) VALUES (?, ?)",
-                (trade["id"], json.dumps(trade)),
-            )
+        con.executemany(
+            "INSERT OR REPLACE INTO trades (id, data) VALUES (?, ?)",
+            [(trade["id"], json.dumps(trade)) for trade in trades],
+        )
         con.execute(
             "UPDATE account SET balance=?, equity=?, realized_pnl=?, start_balance=? WHERE id=1",
             (acc["balance"], acc["equity"], acc["realized_pnl"], acc["start_balance"]),
@@ -299,20 +313,18 @@ def save_all_trades(trades: Dict[str, Dict]):
         if backend == "postgres":
             with _pg_conn() as conn:
                 conn.execute("DELETE FROM trades")
-                for t in trades.values():
-                    conn.execute(
-                        "INSERT INTO trades (id, data) VALUES (%s, %s::jsonb)",
-                        (t["id"], json.dumps(t)),
-                    )
+                conn.executemany(
+                    "INSERT INTO trades (id, data) VALUES (%s, %s::jsonb)",
+                    [(t["id"], json.dumps(t)) for t in trades.values()],
+                )
                 conn.commit()
             return
         con = _sqlite_conn()
         con.execute("DELETE FROM trades")
-        for t in trades.values():
-            con.execute(
-                "INSERT INTO trades (id, data) VALUES (?, ?)",
-                (t["id"], json.dumps(t)),
-            )
+        con.executemany(
+            "INSERT INTO trades (id, data) VALUES (?, ?)",
+            [(t["id"], json.dumps(t)) for t in trades.values()],
+        )
         con.commit()
         con.close()
 

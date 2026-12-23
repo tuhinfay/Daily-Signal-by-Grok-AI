@@ -1,8 +1,9 @@
 """V5 quality-first scoring and hard trade qualification."""
 import math
 WEIGHTS = {
-    "market_regime": 15, "htf_alignment": 20, "market_structure": 20,
-    "momentum": 15, "volume_futures": 15, "entry_risk": 15,
+    "market_regime": 15, "htf_alignment": 18, "market_structure": 18,
+    "momentum": 14, "volume_futures": 14, "entry_risk": 13,
+    "supertrend_alignment": 8,
 }
 
 def score_candidate(evidence):

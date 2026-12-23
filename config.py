@@ -78,5 +78,5 @@ V5_TIMEFRAMES = {
     "entry": "15m",
     "refinement": "5m",
 }
-V5_MAX_OPEN_PAPER_TRADES = 2
+V5_MAX_OPEN_PAPER_TRADES = 100
 V5_RISK_PER_TRADE_PCT = 0.5

@@ -19,7 +19,7 @@ if not exist "%PYTHON%" (
 )
 
 echo [1/3] Checking required Python packages...
-"%PYTHON%" -c "import fastapi, uvicorn, ccxt, websocket, pandas, numpy"
+"%PYTHON%" -c "import fastapi, uvicorn, ccxt, websocket, pandas, numpy, PIL"
 if errorlevel 1 (
   echo ERROR: One or more dependencies are missing or broken.
   echo Installing requirements now...
@@ -32,14 +32,46 @@ if errorlevel 1 (
 )
 
 echo [2/3] Checking Python syntax...
-"%PYTHON%" -m compileall -q api.py scanner
+"%PYTHON%" -m py_compile api.py
 if errorlevel 1 (
-  echo ERROR: Python syntax check failed. See the error above.
+  echo.
+  echo [AUTO-FIX] api.py syntax problem detected. Trying offline repair...
+  if not exist scripts\repair_api.py (
+    echo ERROR: Offline repair helper is missing from this downloaded folder.
+    echo Please extract the complete repository ZIP again.
+    pause
+    exit /b 1
+  )
+  "%PYTHON%" scripts\repair_api.py
+  if errorlevel 1 (
+    echo ERROR: This syntax issue cannot be safely auto-repaired.
+    echo Original api.py has been preserved. See the error above.
+    pause
+    exit /b 1
+  )
+  "%PYTHON%" -m py_compile api.py
+  if errorlevel 1 (
+    echo ERROR: api.py is still invalid after offline repair.
+    pause
+    exit /b 1
+  )
+)
+"%PYTHON%" -m compileall -q scanner
+if errorlevel 1 (
+  echo ERROR: A Python syntax problem was found under scanner.
   pause
   exit /b 1
 )
 
-echo [3/3] Checking port 8083...
+echo [3/3] Checking for an existing Daily Signal process...
+powershell -NoProfile -Command "$root=[IO.Path]::GetFullPath((Get-Location).Path).TrimEnd('\'); $servers=Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine -match '(?i)-m\s+uvicorn\s+api:app' -and $_.CommandLine.IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0 }; if($servers){Write-Host 'ERROR: A Daily Signal server process already exists (even if port 8083 is not listening).'; $servers | Select-Object ProcessId,ParentProcessId,CommandLine | Format-Table -Wrap; exit 1}else{exit 0}"
+if errorlevel 1 (
+  echo Run stop.bat first, then verify the old server process has exited.
+  pause
+  exit /b 1
+)
+
+echo Checking port 8083...
 powershell -NoProfile -Command "$c=Get-NetTCPConnection -LocalPort 8083 -State Listen -ErrorAction SilentlyContinue; if ($c) { Write-Host 'ERROR: Port 8083 is already in use.'; $c | Format-Table -AutoSize; exit 1 } else { exit 0 }"
 if errorlevel 1 (
   echo Stop the old Daily Signal process or change the port before restarting.
@@ -48,6 +80,12 @@ if errorlevel 1 (
 )
 
 echo.
+echo Rotating oversized server logs (10 MB threshold, keep 5 archives)...
+powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\rotate_logs.ps1"
+if errorlevel 1 (
+  echo WARNING: Log rotation could not complete. Startup will continue.
+)
+
 echo Starting Daily Signal hidden in the background...
 echo Waiting for the server health check. Dashboard will NOT be opened.
 echo Logs: logs\server.log and logs\server-error.log

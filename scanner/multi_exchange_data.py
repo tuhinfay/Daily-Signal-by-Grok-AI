@@ -11,17 +11,42 @@ import threading
 import time
 from typing import Any, Dict
 
-import ccxt
 import httpx
 
-_EXCHANGE_IDS = ("binanceusdm", "bybit", "okx", "bitget", "gateio", "mexc", "kucoinfutures", "hyperliquid")
-_TIMEOUT_MS = 4000
+from scanner.market_data_adapters import list_market_data_adapters
+
+# Keep public market-data coverage in one registry; new registered adapters
+# automatically join cross-venue snapshots without editing this collector.
+_EXCHANGE_IDS = tuple(dict.fromkeys(
+    spec.ccxt_id for spec in list_market_data_adapters().values()
+))
+_TIMEOUT_MS = 6000
 _CACHE_TTL = 30.0
 _lock = threading.RLock()
 _clients: Dict[str, Any] = {}
+_client_failures: Dict[str, Dict[str, Any]] = {}
+_CLIENT_FAILURE_TTL = 900.0
 _cache: Dict[str, Dict[str, Any]] = {}
 _marketlight_cache: Dict[str, Dict[str, Any]] = {}
-_executor = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="multi-market")
+_oi_history: Dict[str, list[Dict[str, Any]]] = {}
+_OI_HISTORY_MS = 25 * 60 * 60 * 1000
+_OI_HISTORY_SAMPLE_MS = 5 * 60 * 1000  # 5-minute samples retain enough history for 1h/4h/24h deltas.
+_MAX_OI_HISTORY_POINTS = 310
+_MAX_SYMBOL_CACHE_ENTRIES = 200
+_executor = concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="multi-market")
+# Keep multi-venue collection off the scanner/request path. One symbol refresh at
+# a time avoids concurrent use of shared CCXT clients; venue requests still fan out.
+_refresh_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="multi-refresh")
+_refreshing = set()
+_MAX_QUEUED_REFRESHES = 20
+
+
+def _bounded_cache_put(cache: Dict[str, Any], key: str, value: Any, limit: int = _MAX_SYMBOL_CACHE_ENTRIES) -> None:
+    """Keep symbol caches bounded; dict insertion order gives inexpensive oldest-first eviction."""
+    cache.pop(key, None)  # Refresh moves this symbol to the newest end of the bounded cache.
+    cache[key] = value
+    while len(cache) > max(1, int(limit)):
+        cache.pop(next(iter(cache)), None)
 
 
 def _clean(symbol: str) -> str:
@@ -37,19 +62,27 @@ def _base(symbol: str) -> str:
 
 
 def _client(exchange_id: str):
+    now = time.monotonic()
     with _lock:
         if exchange_id in _clients:
             return _clients[exchange_id]
-        cls = getattr(ccxt, exchange_id, None)
-        if cls is None:
+        failure = _client_failures.get(exchange_id)
+        if failure and now - float(failure.get("at") or 0) < float(failure.get("ttl") or _CLIENT_FAILURE_TTL):
             return None
-        options = {"defaultType": "swap"}
-        if exchange_id == "binanceusdm":
-            options["defaultType"] = "future"
-        instance = cls({"enableRateLimit": True, "timeout": _TIMEOUT_MS, "options": options})
+        if failure:
+            _client_failures.pop(exchange_id, None)
+        from scanner.market_data_adapters import create_public_market_data_client
+        try:
+            instance = create_public_market_data_client(exchange_id)
+        except Exception as exc:
+            message = str(exc)[:140]
+            permanent = any(token in message.upper() for token in ("ADAPTER_UNAVAILABLE", "NOT_REGISTERED", "CCXT_PRO_NOT_INSTALLED"))
+            _client_failures[exchange_id] = {"at": now, "ttl": 3600.0 if permanent else _CLIENT_FAILURE_TTL, "error": message}
+            print(f"[multi-market] public adapter unavailable for {exchange_id}; retry suppressed: {message}")
+            return None
         _clients[exchange_id] = instance
+        _client_failures.pop(exchange_id, None)
         return instance
-
 
 def _find_perpetual(exchange, base: str):
     markets = exchange.load_markets()
@@ -73,7 +106,7 @@ def _find_perpetual(exchange, base: str):
 def _venue_snapshot(exchange_id: str, base: str):
     result = {"exchange": exchange_id, "status": "unavailable", "timeframes": {},
               "bid_usdt": None, "ask_usdt": None, "book_imbalance_pct": None,
-              "trades_count": 0, "error": None}
+              "open_interest_usd": None, "trades_count": 0, "error": None}
     started = time.time()
     try:
         exchange = _client(exchange_id)
@@ -114,6 +147,29 @@ def _venue_snapshot(exchange_id: str, base: str):
                     row["total_volume_usdt"] += notional
                     row["buy_usdt" if side == "buy" else "sell_usdt"] += notional
                     row["trades_count"] += 1
+        oi_error = None
+        try:
+            if exchange.has.get("fetchOpenInterest"):
+                oi = exchange.fetch_open_interest(symbol) or {}
+                info = oi.get("info") or {}
+                oi_value = (oi.get("openInterestValue") or info.get("openInterestValue")
+                            or info.get("sumOpenInterestValue"))
+                if oi_value is not None and float(oi_value) > 0:
+                    result["open_interest_usd"] = float(oi_value)
+                else:
+                    amount = (oi.get("openInterestAmount") or oi.get("openInterest")
+                              or info.get("openInterest"))
+                    if amount is not None and float(amount) > 0:
+                        mark = oi.get("markPrice") or info.get("markPrice")
+                        if not mark:
+                            ticker = exchange.fetch_ticker(symbol) or {}
+                            ticker_info = ticker.get("info") or {}
+                            mark = ticker.get("mark") or ticker_info.get("markPrice") or ticker.get("last")
+                        contract_size = float(market.get("contractSize") or 1.0)
+                        if mark is not None and float(mark) > 0:
+                            result["open_interest_usd"] = float(amount) * contract_size * float(mark)
+        except Exception as exc:
+            oi_error = str(exc)[:140]
         book_error = None
         try:
             book = exchange.fetch_order_book(symbol, limit=20) or {}
@@ -129,6 +185,8 @@ def _venue_snapshot(exchange_id: str, base: str):
             return result
         result.update({
             "status": "ok", "symbol": symbol, "timeframes": periods,
+            "open_interest_usd": round(result["open_interest_usd"], 2) if result["open_interest_usd"] is not None else None,
+            "oi_error": oi_error,
             "bid_usdt": round(bid_value, 2) if not book_error else None,
             "ask_usdt": round(ask_value, 2) if not book_error else None,
             "book_imbalance_pct": round((bid_value - ask_value) / depth_total * 100, 2) if depth_total and not book_error else None,
@@ -182,66 +240,160 @@ def _marketlight(base: str):
         result["error"] = str(exc)[:180]
     result["_cached_at"] = now
     with _lock:
-        _marketlight_cache[base] = result
+        _bounded_cache_put(_marketlight_cache, base, result)
     return result
 
 
+def _oi_history_changes(base: str, venue_rows: list[tuple[str, float]], now_ms: int) -> Dict[str, Any]:
+    """Calculate OI deltas using only venues common to both snapshots."""
+    current = {str(name): float(value) for name, value in venue_rows
+               if value is not None and float(value) > 0}
+    if not current:
+        return {"1h": None, "4h": None, "24h": None, "coverage": {}}
+    with _lock:
+        if base not in _oi_history and len(_oi_history) >= _MAX_SYMBOL_CACHE_ENTRIES:
+            _oi_history.pop(next(iter(_oi_history)), None)
+        history = _oi_history.setdefault(base, [])
+        cutoff = int(now_ms) - _OI_HISTORY_MS
+        if not history or int(now_ms) - int(history[-1].get("timestamp_ms") or 0) >= _OI_HISTORY_SAMPLE_MS:
+            history.append({"timestamp_ms": int(now_ms), "venues": current})
+        history[:] = [row for row in history if int(row.get("timestamp_ms") or 0) >= cutoff]
+        if len(history) > _MAX_OI_HISTORY_POINTS:
+            del history[:-_MAX_OI_HISTORY_POINTS]
+        snapshots = list(history)
+    changes, coverage = {}, {}
+    for label, duration, tolerance in (
+        ("1h", 3_600_000, 10 * 60_000),
+        ("4h", 14_400_000, 20 * 60_000),
+        ("24h", 86_400_000, 60 * 60_000),
+    ):
+        target = int(now_ms) - duration
+        candidates = [row for row in snapshots if int(row.get("timestamp_ms") or 0) <= target]
+        previous = max(candidates, key=lambda row: int(row["timestamp_ms"])) if candidates else None
+        if previous is None or target - int(previous["timestamp_ms"]) > tolerance:
+            changes[label], coverage[label] = None, 0
+            continue
+        prior = previous.get("venues") or {}
+        common = set(current).intersection(prior)
+        old_total = sum(float(prior[name]) for name in common)
+        new_total = sum(float(current[name]) for name in common)
+        changes[label] = round((new_total / old_total - 1.0) * 100.0, 2) if old_total > 0 else None
+        coverage[label] = len(common)
+    return {"1h": changes["1h"], "4h": changes["4h"], "24h": changes["24h"], "coverage": coverage}
+
+
+def _refresh_multi_exchange_context(base: str) -> None:
+    try:
+        futures = {exchange_id: _executor.submit(_venue_snapshot, exchange_id, base)
+                   for exchange_id in _EXCHANGE_IDS}
+        venues_by_id = {}
+        future_to_id = {future: exchange_id for exchange_id, future in futures.items()}
+        try:
+            for future in concurrent.futures.as_completed(future_to_id, timeout=12.0):
+                exchange_id = future_to_id[future]
+                try:
+                    venues_by_id[exchange_id] = future.result()
+                except Exception as exc:
+                    venues_by_id[exchange_id] = {"exchange": exchange_id, "status": "unavailable", "error": str(exc)[:180]}
+        except concurrent.futures.TimeoutError:
+            pass
+        for exchange_id, future in futures.items():
+            if exchange_id not in venues_by_id:
+                future.cancel()
+                venues_by_id[exchange_id] = {"exchange": exchange_id, "status": "unavailable", "error": "Snapshot timed out"}
+        venues = [venues_by_id[exchange_id] for exchange_id in _EXCHANGE_IDS]
+        valid = [venue for venue in venues if venue.get("status") == "ok"]
+        periods = ("5m", "15m", "1h", "4h", "1d")
+        aggregated = {}
+        for tf in periods:
+            buy = sum(float((v.get("timeframes") or {}).get(tf, {}).get("buy_usdt") or 0) for v in valid)
+            sell = sum(float((v.get("timeframes") or {}).get(tf, {}).get("sell_usdt") or 0) for v in valid)
+            total = buy + sell
+            count = sum(1 for v in valid if (v.get("timeframes") or {}).get(tf, {}).get("trades_count", 0) > 0)
+            aggregated[tf] = {
+                "buy_usdt": round(buy, 2) if total else None,
+                "sell_usdt": round(sell, 2) if total else None,
+                "total_volume_usdt": round(total, 2) if total else None,
+                "buy_pct": round(buy / total * 100, 2) if total else None,
+                "sell_pct": round(sell / total * 100, 2) if total else None,
+                "exchange_count": count, "sampled_trades": True,
+            }
+        bid = sum(float(v.get("bid_usdt") or 0) for v in valid)
+        ask = sum(float(v.get("ask_usdt") or 0) for v in valid)
+        depth_total = bid + ask
+        ml = _marketlight(base)
+        oi_venue_rows = [(str(v.get("exchange") or ""), float(v["open_interest_usd"]))
+                         for v in valid if v.get("open_interest_usd") is not None
+                         and float(v["open_interest_usd"]) > 0]
+        oi_venue_total = sum(value for _name, value in oi_venue_rows)
+        now_ms = int(time.time() * 1000)
+        oi_changes = _oi_history_changes(base, oi_venue_rows, now_ms)
+        marketlight_oi = (ml.get("open_interest_usd")
+                         if ml.get("open_interest_usd") is not None
+                         and float(ml.get("open_interest_usd") or 0) > 0 else None)
+        # Sum direct official venue OI first; Marketlight is fallback only.
+        oi_total = oi_venue_total if oi_venue_total > 0 else marketlight_oi
+        oi_sources = ([name for name, _value in oi_venue_rows]
+                      if oi_venue_total > 0 else (["Marketlight fallback"] if marketlight_oi is not None else []))
+        output = {
+            "source": "Official public exchange APIs" + (" + Marketlight fallback" if marketlight_oi is not None else ""),
+            "base": base, "updated_at": int(time.time() * 1000),
+            "exchange_count": len(valid), "exchange_total": len(_EXCHANGE_IDS),
+            "exchanges": venues, "timeframes": aggregated,
+            "open_interest_usd": round(oi_total, 2) if oi_total is not None else None,
+            "oi_venue_total_usd": round(oi_venue_total, 2) if oi_venue_total else None,
+            "oi_venue_count": len(oi_venue_rows),
+            "oi_venue_sources": [name for name, _value in oi_venue_rows],
+            "oi_sources": oi_sources,
+            "oi_source_mode": "official_venues" if oi_venue_total > 0 else ("marketlight_fallback" if marketlight_oi is not None else "unavailable"),
+            "oi_change_1h_pct": oi_changes["1h"] if oi_changes["1h"] is not None else ml.get("oi_change_1h_pct"),
+            "oi_change_4h_pct": oi_changes["4h"] if oi_changes["4h"] is not None else ml.get("oi_change_4h_pct"),
+            "oi_change_24h_pct": oi_changes["24h"] if oi_changes["24h"] is not None else ml.get("oi_change_24h_pct"),
+            "oi_change_coverage": oi_changes["coverage"],
+            "oi_crosscheck_usd": marketlight_oi if oi_venue_total > 0 else None,
+            "bid_usdt": round(bid, 2) if depth_total else None,
+            "ask_usdt": round(ask, 2) if depth_total else None,
+            "book_imbalance_pct": round((bid - ask) / depth_total * 100, 2) if depth_total else None,
+            "marketlight": ml, "_cached_at": time.time(),
+        }
+        with _lock:
+            _bounded_cache_put(_cache, base, output)
+    except Exception as exc:
+        print(f"[multi-market] refresh {base} failed: {exc}")
+    finally:
+        with _lock:
+            _refreshing.discard(base)
+
+
 def get_multi_exchange_context(symbol: str) -> Dict[str, Any]:
-    """Return multi-venue sampled taker flow, order-book depth and public derivatives."""
+    """Return cached multi-venue data immediately and refresh stale symbols in background."""
     base = _base(symbol)
     now = time.time()
     with _lock:
         cached = _cache.get(base)
         if cached and now - cached.get("_cached_at", 0) < _CACHE_TTL:
             return cached
-    futures = {exchange_id: _executor.submit(_venue_snapshot, exchange_id, base)
-               for exchange_id in _EXCHANGE_IDS}
-    venues_by_id = {}
-    future_to_id = {future: exchange_id for exchange_id, future in futures.items()}
-    try:
-        for future in concurrent.futures.as_completed(future_to_id, timeout=9.0):
-            exchange_id = future_to_id[future]
+        if base not in _refreshing and len(_refreshing) < _MAX_QUEUED_REFRESHES:
+            _refreshing.add(base)
             try:
-                venues_by_id[exchange_id] = future.result()
-            except Exception as exc:
-                venues_by_id[exchange_id] = {"exchange": exchange_id, "status": "unavailable", "error": str(exc)[:180]}
-    except concurrent.futures.TimeoutError:
-        pass
-    for exchange_id, future in futures.items():
-        if exchange_id not in venues_by_id:
-            future.cancel()
-            venues_by_id[exchange_id] = {"exchange": exchange_id, "status": "unavailable", "error": "Snapshot timed out"}
-    venues = [venues_by_id[exchange_id] for exchange_id in _EXCHANGE_IDS]
-    valid = [venue for venue in venues if venue.get("status") == "ok"]
-    periods = ("5m", "15m", "1h", "4h", "1d")
-    aggregated = {}
-    for tf in periods:
-        buy = sum(float((v.get("timeframes") or {}).get(tf, {}).get("buy_usdt") or 0) for v in valid)
-        sell = sum(float((v.get("timeframes") or {}).get(tf, {}).get("sell_usdt") or 0) for v in valid)
-        total = buy + sell
-        count = sum(1 for v in valid if (v.get("timeframes") or {}).get(tf, {}).get("trades_count", 0) > 0)
-        aggregated[tf] = {
-            "buy_usdt": round(buy, 2) if total else None,
-            "sell_usdt": round(sell, 2) if total else None,
-            "total_volume_usdt": round(total, 2) if total else None,
-            "buy_pct": round(buy / total * 100, 2) if total else None,
-            "sell_pct": round(sell / total * 100, 2) if total else None,
-            "exchange_count": count, "sampled_trades": True,
-        }
-    bid = sum(float(v.get("bid_usdt") or 0) for v in valid)
-    ask = sum(float(v.get("ask_usdt") or 0) for v in valid)
-    depth_total = bid + ask
-    ml = _marketlight(base)
-    output = {
+                _refresh_executor.submit(_refresh_multi_exchange_context, base)
+            except Exception:
+                _refreshing.discard(base)
+        if cached:
+            stale = dict(cached)
+            stale["stale"] = True
+            stale["refreshing"] = base in _refreshing
+            return stale
+    return {
         "source": "CCXT public exchange APIs + Marketlight (CC BY 4.0)",
-        "base": base, "updated_at": int(time.time() * 1000),
-        "exchange_count": len(valid), "exchange_total": len(_EXCHANGE_IDS),
-        "exchanges": venues, "timeframes": aggregated,
-        "bid_usdt": round(bid, 2) if depth_total else None,
-        "ask_usdt": round(ask, 2) if depth_total else None,
-        "book_imbalance_pct": round((bid - ask) / depth_total * 100, 2) if depth_total else None,
-        "marketlight": ml, "_cached_at": time.time(),
+        "base": base, "updated_at": None, "exchange_count": 0,
+        "exchange_total": len(_EXCHANGE_IDS), "exchanges": [],
+        "timeframes": {}, "open_interest_usd": None, "oi_venue_total_usd": None,
+        "oi_venue_count": 0, "oi_venue_sources": [], "oi_sources": [],
+        "oi_source_mode": "warming_up", "oi_change_1h_pct": None,
+        "oi_change_4h_pct": None, "oi_change_24h_pct": None,
+        "oi_change_coverage": {}, "oi_crosscheck_usd": None,
+        "bid_usdt": None, "ask_usdt": None,
+        "book_imbalance_pct": None, "marketlight": {"status": "refreshing", "liquidations": {}},
+        "refreshing": base in _refreshing,
     }
-    with _lock:
-        _cache[base] = output
-    return output
