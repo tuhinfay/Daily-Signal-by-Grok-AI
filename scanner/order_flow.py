@@ -350,8 +350,44 @@ def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
         values[label] = round(sum(delta for stamp, delta in rows if stamp >= cutoff), 2)
     latest_event_ms = rows[-1][0] if rows else None
     age_seconds = max(0, int((now - latest_event_ms) / 1000)) if latest_event_ms else None
+
+    # Candle CVD is the live taker delta inside the currently forming UTC 1m bar.
+    # The current bar is intentionally not seeded from REST history, so this is
+    # calculated only from live aggTrade events and naturally resets each minute.
+    minute_start = now - (now % 60_000)
+    minute_rows = [(stamp, delta) for stamp, delta in rows if minute_start <= stamp <= now]
+    candle_buy = sum(delta for _, delta in minute_rows if delta > 0)
+    candle_sell = -sum(delta for _, delta in minute_rows if delta < 0)
+    candle_latest = minute_rows[-1][0] if minute_rows else None
+
+    # Daily session follows the app's UTC daily candle boundary (00:00 UTC / 06:00 BDT).
+    session_start = now - (now % 86_400_000)
+    session_rows = [(stamp, delta) for stamp, delta in rows if session_start <= stamp <= now]
+    session_delta = sum(delta for _, delta in session_rows)
+    session_latest = session_rows[-1][0] if session_rows else None
+    session_age = max(0, int((now - session_latest) / 1000)) if session_latest else None
+
     return {
         "values_usdt": values,
+        "candle_1m": {
+            "delta_usdt": round(candle_buy - candle_sell, 2),
+            "buy_usdt": round(candle_buy, 2),
+            "sell_usdt": round(candle_sell, 2),
+            "candle_start_ms": minute_start,
+            "candle_close_ms": minute_start + 60_000,
+            "updated_at_ms": candle_latest,
+            "age_seconds": max(0, int((now - candle_latest) / 1000)) if candle_latest else None,
+            "is_live": True,
+            "source": "binance_usdm_aggTrade",
+        },
+        "session": {
+            "delta_usdt": round(session_delta, 2),
+            "start_ms": session_start,
+            "updated_at_ms": session_latest,
+            "age_seconds": session_age,
+            "stale": session_age is None or session_age > 30,
+            "source": "binance_usdm_aggTrade_plus_1m_history",
+        },
         "coverage_since_ms": coverage,
         "updated_at_ms": latest_event_ms,
         "age_seconds": age_seconds,
@@ -366,16 +402,22 @@ def _footprint_snapshot(symbol: str, window: str = "15m", now_ms: int | None = N
     key = _clean(symbol)
     now = int(now_ms or time.time() * 1000)
     window_ms = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000}.get(window, 900_000)
+    candle_start = now - (now % window_ms)
+    candle_close = candle_start + window_ms
     with _lock:
         rows = list(_footprint_events.get(key, ()))
         step = _footprint_step.get(key)
         coverage = _footprint_coverage_start.get(key)
         dropped_before = _footprint_dropped_before.get(key, 0)
-    cutoff = now - window_ms
-    rows = [row for row in rows if row[0] >= cutoff]
+    # Footprint is candle-aligned, not a rolling lookback: levels rebuild from
+    # the start of the current 5m/15m/1h candle and update as aggTrades arrive.
+    cutoff = candle_start
+    rows = [row for row in rows if candle_start <= row[0] < candle_close]
     if not rows or not step:
         return {"status": "warming_up", "window": window, "levels": [],
-                "trade_count": len(rows), "updated_at_ms": rows[-1][0] if rows else None}
+                "candle_start_ms": candle_start, "candle_close_ms": candle_close,
+                "candle_live": True, "trade_count": len(rows),
+                "updated_at_ms": rows[-1][0] if rows else None}
     levels = {}
     for stamp, bucket, price, buy, sell in rows:
         level = levels.setdefault(bucket, {"price_value": 0.0, "notional": 0.0,
@@ -391,7 +433,8 @@ def _footprint_snapshot(symbol: str, window: str = "15m", now_ms: int | None = N
     total_volume = sum(row["notional"] for _, row in ordered)
     if total_volume <= 0:
         return {"status": "warming_up", "window": window, "levels": [],
-                "trade_count": len(rows), "updated_at_ms": rows[-1][0]}
+                "candle_start_ms": candle_start, "candle_close_ms": candle_close,
+                "candle_live": True, "trade_count": len(rows), "updated_at_ms": rows[-1][0]}
     poc_bucket = ranked[0][0]
     covered = levels[poc_bucket]["notional"]
     low_idx = high_idx = next(i for i, item in enumerate(ordered) if item[0] == poc_bucket)
@@ -440,6 +483,7 @@ def _footprint_snapshot(symbol: str, window: str = "15m", now_ms: int | None = N
             "imbalance_ratio": round(max(row["buy_usdt"],row["sell_usdt"])/max(min(row["buy_usdt"],row["sell_usdt"]),1.0),2),
             "trades": row["trades"]})
     return {"status":"ready" if ready else "warming_up","window":window,"trade_count":len(rows),
+        "candle_start_ms":candle_start,"candle_close_ms":candle_close,"candle_live":True,
         "buy_usdt":round(buy_total,2),"sell_usdt":round(sell_total,2),"delta_usdt":round(delta,2),
         "delta_share_pct":round(delta_share*100,2),"poc":level_price(poc_bucket,levels[poc_bucket]),
         "vah":level_price(ordered[high_idx][0],ordered[high_idx][1]),
