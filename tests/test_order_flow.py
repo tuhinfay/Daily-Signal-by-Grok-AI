@@ -41,7 +41,9 @@ class OrderFlowTests(unittest.TestCase):
         self.assertTrue(snapshot["stale"])
 
     def test_rolling_cvd_includes_one_minute_window(self):
-        now = int(time.time() * 1000)
+        # Place the synthetic events near the end of a 5m candle so both
+        # historical and current-minute flow belong to the same live candle.
+        now = (int(time.time() * 1000) // 300_000) * 300_000 + 290_000
         open_ms = now - 180_000
         close_ms = now - 120_000
         candle = [open_ms, "1", "1", "1", "1", "0", close_ms,
