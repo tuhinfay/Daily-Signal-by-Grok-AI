@@ -35,7 +35,7 @@ _FOOTPRINT_MAX_LEVELS = 80
 _funding_refresh_at: dict[str, float] = {}
 _symbol_state_lru: OrderedDict[str, None] = OrderedDict()
 _MAX_STATE_SYMBOLS = 80
-_WINDOWS = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000,
+_WINDOWS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000,
             "4h": 14_400_000, "24h": 86_400_000}
 _FUNDING_TTL = 60.0
 _MAX_SYMBOLS = 40
