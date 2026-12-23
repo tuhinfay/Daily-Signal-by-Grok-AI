@@ -18,6 +18,7 @@ import httpx
 
 _lock = threading.RLock()
 _events: dict[str, deque] = {}
+_cvd_current_candle_state: dict[str, dict[str, float]] = {}
 _market_volume_state: dict[str, dict[str, dict[str, float]]] = {}
 _MARKET_VOLUME_WINDOWS = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000,
                           "4h": 14_400_000, "1d": 86_400_000}
@@ -62,6 +63,7 @@ def _prune_symbol_state_locked() -> None:
             break
         _symbol_state_lru.pop(victim, None)
         _events.pop(victim, None)
+        _cvd_current_candle_state.pop(victim, None)
         _market_volume_state.pop(victim, None)
         _footprint_events.pop(victim, None)
         _footprint_step.pop(victim, None)
@@ -117,6 +119,21 @@ def _record_agg_trade(payload: dict) -> bool:
             _last_agg_id[symbol] = trade_id
             # m=true means buyer was maker, therefore seller was aggressor.
             delta = -notional if bool(payload.get("m")) else notional
+            minute_start = stamp - (stamp % 60_000)
+            candle_state = _cvd_current_candle_state.get(symbol)
+            if candle_state is None or int(candle_state.get("candle_start_ms", 0)) != minute_start:
+                candle_state = {
+                    "candle_start_ms": minute_start, "base_buy": 0.0, "base_sell": 0.0,
+                    "anchor_ms": minute_start, "live_buy": 0.0, "live_sell": 0.0,
+                    "baseline_initialized": False, "updated_at_ms": None,
+                }
+                _cvd_current_candle_state[symbol] = candle_state
+            if stamp >= int(candle_state.get("anchor_ms", minute_start)):
+                if delta > 0:
+                    candle_state["live_buy"] += delta
+                else:
+                    candle_state["live_sell"] += -delta
+            candle_state["updated_at_ms"] = stamp
             rows = _events.setdefault(symbol, deque())
             rows.append((stamp, delta))
             _coverage_start.setdefault(symbol, stamp)
@@ -172,14 +189,18 @@ def _merge_cvd_kline_history(symbol: str, klines: list, now_ms: int | None = Non
     rows = []
     first_open = None
     last_closed = None
+    active_candle = None
     for candle in klines or []:
         try:
             open_ms, close_ms = int(candle[0]), int(candle[6])
-            if close_ms >= now - 1000:
-                continue
             quote_volume = float(candle[7])
             taker_buy_quote = float(candle[10])
             if quote_volume < 0 or taker_buy_quote < 0:
+                continue
+            if close_ms >= now - 1000:
+                if open_ms <= now <= close_ms:
+                    active_candle = (open_ms, taker_buy_quote,
+                                     max(0.0, quote_volume - taker_buy_quote))
                 continue
             rows.append((close_ms, round(2.0 * taker_buy_quote - quote_volume, 8)))
             first_open = open_ms if first_open is None else min(first_open, open_ms)
@@ -196,6 +217,19 @@ def _merge_cvd_kline_history(symbol: str, klines: list, now_ms: int | None = Non
         cutoff = now - _WINDOWS["24h"]
         merged = [row for row in merged if row[0] >= cutoff]
         _events[key] = deque(merged)
+        if active_candle:
+            candle_start, base_buy, base_sell = active_candle
+            live_after_anchor = [row for row in live if row[0] > now]
+            _cvd_current_candle_state[key] = {
+                "candle_start_ms": candle_start,
+                "base_buy": max(0.0, float(base_buy)),
+                "base_sell": max(0.0, float(base_sell)),
+                "anchor_ms": now,
+                "live_buy": sum(delta for stamp, delta in live_after_anchor if delta > 0),
+                "live_sell": -sum(delta for stamp, delta in live_after_anchor if delta < 0),
+                "baseline_initialized": True,
+                "updated_at_ms": live_after_anchor[-1][0] if live_after_anchor else now,
+            }
         prior_start = _coverage_start.get(key)
         _coverage_start[key] = min(first_open, prior_start) if prior_start else first_open
         _cvd_seeded.add(key)
@@ -341,6 +375,7 @@ def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
     with _lock:
         rows = list(_events.get(key, ()))
         coverage = _coverage_start.get(key)
+        candle_state = dict(_cvd_current_candle_state.get(key) or {})
     values = {}
     for label, duration in _WINDOWS.items():
         if coverage is None or coverage > now - duration:
@@ -355,16 +390,23 @@ def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
     # The current bar is intentionally not seeded from REST history, so this is
     # calculated only from live aggTrade events and naturally resets each minute.
     minute_start = now - (now % 60_000)
-    minute_rows = [(stamp, delta) for stamp, delta in rows if minute_start <= stamp <= now]
-    candle_buy = sum(delta for _, delta in minute_rows if delta > 0)
-    candle_sell = -sum(delta for _, delta in minute_rows if delta < 0)
-    candle_latest = minute_rows[-1][0] if minute_rows else None
+    if int(candle_state.get("candle_start_ms", 0)) == minute_start:
+        candle_buy = float(candle_state.get("base_buy") or 0.0) + float(candle_state.get("live_buy") or 0.0)
+        candle_sell = float(candle_state.get("base_sell") or 0.0) + float(candle_state.get("live_sell") or 0.0)
+        candle_latest = candle_state.get("updated_at_ms")
+        candle_baseline_ready = bool(candle_state.get("baseline_initialized"))
+    else:
+        minute_rows = [(stamp, delta) for stamp, delta in rows if minute_start <= stamp <= now]
+        candle_buy = sum(delta for _, delta in minute_rows if delta > 0)
+        candle_sell = -sum(delta for _, delta in minute_rows if delta < 0)
+        candle_latest = minute_rows[-1][0] if minute_rows else None
+        candle_baseline_ready = bool(coverage is not None and coverage <= minute_start)
 
     # Daily session follows the app's UTC daily candle boundary (00:00 UTC / 06:00 BDT).
     session_start = now - (now % 86_400_000)
-    session_rows = [(stamp, delta) for stamp, delta in rows if session_start <= stamp <= now]
-    session_delta = sum(delta for _, delta in session_rows)
-    session_latest = session_rows[-1][0] if session_rows else None
+    session_rows = [(stamp, delta) for stamp, delta in rows if session_start <= stamp < minute_start]
+    session_delta = sum(delta for _, delta in session_rows) + candle_buy - candle_sell
+    session_latest = candle_state.get("updated_at_ms") or (session_rows[-1][0] if session_rows else None)
     session_age = max(0, int((now - session_latest) / 1000)) if session_latest else None
 
     return {
@@ -378,7 +420,8 @@ def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
             "updated_at_ms": candle_latest,
             "age_seconds": max(0, int((now - candle_latest) / 1000)) if candle_latest else None,
             "is_live": True,
-            "source": "binance_usdm_aggTrade",
+            "baseline_ready": candle_baseline_ready,
+            "source": "binance_usdm_aggTrade_plus_open_1m_kline",
         },
         "session": {
             "delta_usdt": round(session_delta, 2),
