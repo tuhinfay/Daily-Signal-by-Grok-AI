@@ -6997,6 +6997,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
     <button class="btn dim" onclick="runScan()">Scan</button>
     <button class="btn dim" id="autoBtn" onclick="toggleAuto()">Auto ON</button>
     <button class="btn dim" id="soundBtn" onclick="toggleSound()">Voice ON</button>
+    <button type="button" class="btn dim" id="signalMarketToggle" onclick="toggleSignalMarket()" title="Switch to Spot signals" aria-label="Switch to Spot signals" aria-pressed="false" style="width:38px;padding:8px 0;font-size:17px;line-height:1">◈</button>
   </div>
   <div class="filters">
     <button class="on" data-s="all" onclick="setStyle('all')">All</button>
@@ -7421,7 +7422,7 @@ body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--tex
 <div class="modal-bg" id="manageBg"><div class="manage-modal"><h3 id="manageTitle">Manage Position</h3><input type="hidden" id="manageTradeId"><div id="manageTrailFields" style="display:none"><label>Activation Price (blank = from entry)</label><input type="number" id="manageTrailActivation" step="any" placeholder="Optional"><label>Callback Rate (%) · 0.1–5</label><input type="number" id="manageTrailRate" min="0" max="5" step="0.1" value="1"><p class="hint">Analysis suggestion: <b id="manageTrailSuggestion">—</b>. Prefilled from trailing analysis / ATR; you can edit it manually. Paper trades: set 0 to disable. Exchange-linked native trailing must be disabled directly in the exchange app.</p></div><div id="manageLevelsFields" style="display:none"><label>Stop Loss Price</label><input type="number" id="manageSL" step="any" oninput="syncLevelPct('sl','price')"><label>SL PNL % (loss magnitude) <span id="manageSLUSDT" style="color:var(--rd);font-weight:800"></span></label><input type="number" id="manageSLPct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('sl','pct')"><label>Take Profit 1 Price</label><input type="number" id="manageTP1" step="any" oninput="syncLevelPct('tp','price')"><label>TP1 PNL % <span id="manageTP1USDT" style="color:var(--gn);font-weight:800"></span></label><input type="number" id="manageTP1Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp','pct')"><label>Take Profit 2 (optional)</label><input type="number" id="manageTP2" step="any" oninput="syncLevelPct('tp2','price')"><label>TP2 PNL % <span id="manageTP2USDT" style="color:var(--gn);font-weight:800"></span></label><input type="number" id="manageTP2Pct" step="any" min="0" placeholder="Optional" oninput="syncLevelPct('tp2','pct')"></div><div class="btns"><button class="btn dim" onclick="closeManage()">Cancel</button><button class="btn good" onclick="saveManage()">Confirm</button></div></div></div>
 
 <script>
-let soundOn=true, voiceOn=true, style='all', lastSig='', spokenAlerts=new Set(), pinManual=false, autoScan=true;
+let soundOn=true, voiceOn=true, style='all', lastSig='', spokenAlerts=new Set(), pinManual=false, autoScan=true; let signalMarket='FUTURES';
 function updateBotExecutionInfo(d){
  const el=document.getElementById('botExecutionInfo');if(!el)return;
  const names=(d.enabled_exchanges||[]).map(x=>String(x).toUpperCase()).join(', ');
@@ -7962,16 +7963,16 @@ async function copyPublicSignal(s){
  }catch(e){toast('Copy failed — '+(e.message||'allow clipboard access and try again'));}
 }
 function cardHTML(s){
-  const L=s.side==='LONG';const mp=s.market_price??s.entry;const lev=s.max_leverage;const signalStyle=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();const cid='ch_'+s.symbol+'_'+signalStyle;
+  const isSpot=String(s.market_type||'FUTURES').toUpperCase()==='SPOT';const L=s.side==='LONG';const sideLabel=isSpot?'BUY':s.side;const mp=s.market_price??s.entry;const lev=isSpot?null:s.max_leverage;const signalStyle=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();const cid='ch_'+s.symbol+'_'+signalStyle;
   // Keep signal payload out of inline HTML/JS: reasons or setup text may contain apostrophes.
   window._signalCache=window._signalCache||Object.create(null);
   window._signalCache[String(s.symbol)+'|'+String(s.side)]=s;
-  const btn=`<button class="btn good" onclick="openSignalTrade('${String(s.symbol)}','${String(s.side)}')">Add Trade</button>`;
+  const btn=isSpot?'<button class="btn dim" disabled title="Spot signals only; Spot trade execution is not enabled">Spot Signal</button>':`<button class="btn good" onclick="openSignalTrade('${String(s.symbol)}','${String(s.side)}')">Add Trade</button>`;
   const v5Details=s.v5_score_breakdown?'<div class="sub">V5 Score · '+Object.entries(s.v5_score_breakdown).map(([k,v])=>k.replaceAll('_',' ')+' '+v.points+'/'+v.weight).join(' · ')+'</div>':'';
   const v5Structure=s.v5_structure?`<div class="sub">Structure · ${s.v5_structure.bias||'neutral'} · BOS ${s.v5_structure.bullish_bos?'↑':s.v5_structure.bearish_bos?'↓':'—'} · Sweep ${s.v5_structure.bullish_sweep?'bullish':s.v5_structure.bearish_sweep?'bearish':'—'} · Swing ${s.v5_structure.higher_highs&&s.v5_structure.higher_lows?'HH/HL':s.v5_structure.lower_highs&&s.v5_structure.lower_lows?'LH/LL':'mixed'}</div>`:'';
   return `<article class="card ${L?'L':'S'}">
-    <div class="head"><div><span class="side ${L?'L':'S'}">${s.side}</span><span class="sym">${s.symbol}</span>
-      <span class="tag q">${s.quality||'B'}</span><span class="tag">${lev?lev+'x max':'20x max'}</span><span class="tag ${(Number(s.daily_change_pct)||0)>=0?'up':'dn'}">${s.daily_change_pct==null?'—':(Number(s.daily_change_pct)>=0?'+':'')+Number(s.daily_change_pct).toFixed(2)+'% 24H'}</span></div>
+    <div class="head"><div><span class="side ${L?'L':'S'}">${sideLabel}</span><span class="sym">${s.symbol}</span>
+      <span class="tag q">${s.quality||'B'}</span>${isSpot?'<span class="tag">SPOT · NO LEVERAGE</span>':`<span class="tag">${lev?lev+'x max':'20x max'}</span>`}<span class="tag ${(Number(s.daily_change_pct)||0)>=0?'up':'dn'}">${s.daily_change_pct==null?'—':(Number(s.daily_change_pct)>=0?'+':'')+Number(s.daily_change_pct).toFixed(2)+'% 24H'}</span></div>
       <div class="score" title="Confluence score capped at 100; it is not a win probability">${s.score}</div></div>
       <div class="sub">${s.setup||''} · ${(s.styles||[]).map(x=>({scalp:'Scalp',day:'Day',swing:'Swing',hybrid:'Hybrid'}[String(x).toLowerCase()]||String(x))).join('/')}</div>
       <div class="sub" id="ind_${s.symbol}_${signalStyle}">${signalIndicatorHTML(s)}</div>
