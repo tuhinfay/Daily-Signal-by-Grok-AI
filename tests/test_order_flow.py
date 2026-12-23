@@ -57,7 +57,8 @@ class OrderFlowTests(unittest.TestCase):
         }))
         snapshot = order_flow._cvd_snapshot("XRPUSDT", now)
         self.assertEqual(snapshot["values_usdt"]["1m"], -50.0)
-        self.assertEqual(snapshot["values_usdt"]["5m"], 180.0)
+        # Rolling 5m remains unavailable until the full 5m lookback is covered.
+        self.assertIsNone(snapshot["values_usdt"]["5m"])
         self.assertEqual(snapshot["candle_timeframes"]["5m"]["delta_usdt"], 180.0)
         self.assertIn("1m", snapshot["candle_timeframes"])
         self.assertIn("15m", snapshot["candle_timeframes"])
