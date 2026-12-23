@@ -2276,7 +2276,11 @@ def _apply_trade_indicator_kline(symbol: str, timeframe: str, candle: Dict[str, 
     elif source == "BYBIT" and now - _trade_indicator_binance_last_at.get(cache_key, 0.0) < 3.0:
         return  # Binance is healthy; ignore backup ticks to prevent venue mixing.
     calc_key = (key, timeframe, source)
-    if now - _trade_indicator_ws_calc_at.get(calc_key, 0.0) < _TRADE_INDICATOR_WS_CALC_INTERVAL_SECONDS:
+    # Signal-card intrabar calculations are capped at 2s to keep the extra
+    # WebSocket work light on small VPS/laptop CPUs; open trades retain the
+    # existing indicator cadence.
+    calc_interval = 2.0 if active_signals and not active_positions else _TRADE_INDICATOR_WS_CALC_INTERVAL_SECONDS
+    if now - _trade_indicator_ws_calc_at.get(calc_key, 0.0) < calc_interval:
         return
     _bounded_cache_put(_trade_indicator_ws_calc_at, calc_key, now, 900)
     base_frame = (_trade_indicator_frames.get(key) or {}).get(timeframe)
