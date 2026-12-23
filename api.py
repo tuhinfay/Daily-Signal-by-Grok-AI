@@ -8061,6 +8061,8 @@ async function loadSignals(){
     for(const s of d.signals)window._signalCache[String(s.symbol)+'|'+String(s.side)]=s;
     const renderKey=d.signals.map(s=>[s.symbol,s.side,s.score,s.entry,s.stop_loss,s.tp1,s.tp2,s.styles?.join(',')||''].join(':')).join('|');
     if(window._lastSignalRenderKey!==renderKey){
+      const selection=window.getSelection();
+      if(selection&&!selection.isCollapsed)return;
       list.innerHTML=d.signals.map(cardHTML).join('');
       window._lastSignalRenderKey=renderKey;
       refreshSignalMarketStructures(d.signals);
