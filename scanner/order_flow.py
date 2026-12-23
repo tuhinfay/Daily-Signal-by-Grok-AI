@@ -394,7 +394,7 @@ def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
         candle_buy = float(candle_state.get("base_buy") or 0.0) + float(candle_state.get("live_buy") or 0.0)
         candle_sell = float(candle_state.get("base_sell") or 0.0) + float(candle_state.get("live_sell") or 0.0)
         candle_latest = candle_state.get("updated_at_ms")
-        candle_baseline_ready = bool(candle_state.get("baseline_initialized"))
+        candle_baseline_ready = bool(candle_state.get("baseline_initialized") or (coverage is not None and coverage <= minute_start))
     else:
         minute_rows = [(stamp, delta) for stamp, delta in rows if minute_start <= stamp <= now]
         candle_buy = sum(delta for _, delta in minute_rows if delta > 0)
