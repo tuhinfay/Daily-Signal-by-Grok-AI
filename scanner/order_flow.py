@@ -18,7 +18,7 @@ import httpx
 
 _lock = threading.RLock()
 _events: dict[str, deque] = {}
-_cvd_current_candle_state: dict[str, dict[str, float]] = {}
+_cvd_current_candle_state: dict[str, dict[str, Any]] = {}
 _market_volume_state: dict[str, dict[str, dict[str, float]]] = {}
 _MARKET_VOLUME_WINDOWS = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000,
                           "4h": 14_400_000, "1d": 86_400_000}
