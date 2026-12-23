@@ -46,6 +46,7 @@ from scanner import execution_manager
 from scanner import social_publishing
 from scanner import broadcast as broadcast_manager
 from scanner.us_stocks import scan_us_stocks, provider_status as us_stock_provider_status
+from scanner.spot_market import scan_spot_signals
 exchange_manager.load_local_env()  # Load local credentials before APP_USERNAME / APP_PASSWORD are read.
 import config
 
@@ -1839,6 +1840,8 @@ _cache: Dict[str, Any] = {
     "gainers": [], "losers": [], "prices": {}, "movers_updated_at": 0.0,
     "auto_scan": True,
 }
+_spot_signal_cache: Dict[str, Any] = {"signals": [], "updated_at": 0.0, "scanning": False, "error": None, "scanned_count": 0, "universe_size": 0}
+_spot_scan_lock = threading.Lock()
 _trades: Dict[str, Dict] = {}
 _account: Dict[str, float] = {}
 _monitor_running = False
@@ -5134,6 +5137,70 @@ def api_signals(style: str = Query("all")):
         "signals": out, "gainers": _cache.get("gainers", []), "losers": _cache.get("losers", []),
         "account": _account, "stats": _stats(),
     }
+
+
+
+def _spot_scan_worker():
+    try:
+        result = scan_spot_signals(limit=8)
+        _spot_signal_cache.update({
+            "signals": result.get("signals") or [],
+            "updated_at": result.get("updated_at") or time_mod.time(),
+            "scanned_count": int(result.get("scanned_count") or 0),
+            "universe_size": int(result.get("universe_size") or 0),
+            "error": result.get("error"),
+        })
+    except Exception as exc:
+        _spot_signal_cache["error"] = str(exc)[:240]
+        print("[spot-scan] failed:", str(exc)[:240])
+    finally:
+        _spot_signal_cache["scanning"] = False
+        _spot_scan_lock.release()
+
+
+def _start_spot_scan():
+    if not _spot_scan_lock.acquire(blocking=False):
+        return False
+    _spot_signal_cache["scanning"] = True
+    try:
+        threading.Thread(target=_spot_scan_worker, name="spot-signal-scan", daemon=True).start()
+        return True
+    except Exception:
+        _spot_signal_cache["scanning"] = False
+        _spot_scan_lock.release()
+        raise
+
+
+@app.get("/api/spot/signals")
+def api_spot_signals(style: str = Query("all")):
+    updated_at = float(_spot_signal_cache.get("updated_at") or 0)
+    if not _spot_signal_cache.get("scanning") and time_mod.time() - updated_at > 180:
+        _start_spot_scan()
+    signals = [
+        dict(item) for item in (_spot_signal_cache.get("signals") or [])
+        if style == "all" or style in (item.get("styles") or [])
+    ]
+    return {
+        "market_type": "SPOT",
+        "last_updated": datetime.fromtimestamp(updated_at, timezone.utc).isoformat() if updated_at else None,
+        "scanning": bool(_spot_signal_cache.get("scanning")),
+        "error": _spot_signal_cache.get("error"),
+        "scanned_count": _spot_signal_cache.get("scanned_count", 0),
+        "count": len(signals),
+        "signals": signals,
+        "gainers": [],
+        "losers": [],
+        "auto_scan": False,
+        "account": _account,
+        "stats": _stats(),
+    }
+
+
+@app.post("/api/spot/scan")
+def api_spot_scan():
+    started = _start_spot_scan()
+    return {"ok": True, "started": started, "scanning": bool(_spot_signal_cache.get("scanning"))}
+
 
 
 def _movers_advanced_worker(symbols):
