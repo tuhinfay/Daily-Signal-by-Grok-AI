@@ -7463,7 +7463,7 @@ function speak(text){if(!voiceOn||!('speechSynthesis'in window))return;try{speec
 function beep(n=2){if(!soundOn)return;try{const c=new(window.AudioContext||window.webkitAudioContext);for(let i=0;i<n;i++)setTimeout(()=>{const o=c.createOscillator(),g=c.createGain();o.connect(g);g.connect(c.destination);o.type='sine';o.frequency.value=i%2?640:880;g.gain.value=.12;o.start();g.gain.exponentialRampToValueAtTime(.001,c.currentTime+.2);o.stop(c.currentTime+.2);},i*220);}catch(e){}}
 function toast(m,ms=2800){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',ms);}
 function toggleSound(){soundOn=!soundOn;voiceOn=soundOn;soundBtn.textContent=soundOn?'Voice ON':'Voice OFF';if(soundOn)speak('Voice on');}
-async function toggleAuto(){autoScan=!autoScan;await fetch('/api/auto-scan?enabled='+(autoScan?'true':'false'),{method:'POST'});autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';toast(autoScan?'Auto-scan started':'Auto-scan stopped');if(autoScan)runScan();}
+async function toggleAuto(){if(signalMarket==='SPOT'){toast('Auto Trade is available for Futures only');return;}autoScan=!autoScan;await fetch('/api/auto-scan?enabled='+(autoScan?'true':'false'),{method:'POST'});autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';toast(autoScan?'Auto-scan started':'Auto-scan stopped');if(autoScan)runScan();}
 function showTab(n){['signals','trades','movers','stocks','account','exchanges'].forEach(x=>{const el=document.getElementById('tab-'+x);if(el)el.style.display=x===n?'block':'none';});document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===n));if(n==='trades')loadTrades();if(n==='movers'){loadMovers();}if(n==='stocks'){loadStockStatus();}if(n==='account')loadAccount();if(n==='exchanges'){loadExchanges();loadSocialPublishingSettings();}}
 async function loadStockStatus(){
   const el=document.getElementById('stockProviderStatus');
@@ -8011,7 +8011,7 @@ function signalIndicatorHTML(s){
   return 'Entry '+entryTf.toUpperCase()+' · ADX(14) <b style="color:'+adxColor+'">'+(Number.isFinite(adx)?adx.toFixed(1):'—')+'</b> <b title="ADX strength slope" style="color:'+directionColor(s.adx_direction)+'">'+direction(s.adx_direction)+'</b> · +DI <b style="color:var(--gn)">'+(s.di_plus==null?'—':Number(s.di_plus).toFixed(1))+'</b> · -DI <b style="color:var(--rd)">'+(s.di_minus==null?'—':Number(s.di_minus).toFixed(1))+'</b> · RSI(14) <b style="color:'+rsiColor+'">'+(Number.isFinite(rsi)?rsi.toFixed(1):'—')+'</b> <b title="RSI momentum slope" style="color:'+directionColor(s.rsi_direction)+'">'+direction(s.rsi_direction)+'</b> · ATR(14) <b style="color:#fff">'+(s.atr==null?'—':fmtSymbolPrice(s.symbol,s.atr,s.price_precision))+'</b> <b style="color:#fff">'+(s.atr!=null&&Number.isFinite(Number(s.atr))&&marketPrice>0?(Number(s.atr)/marketPrice*100).toFixed(2)+'%':'—')+'</b>'+fundingInlineHTML(s.funding)+vwapHTML;
 }
 async function refreshLiveSignalIndicators(){
-  if(window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
+  if(signalMarket==='SPOT'||window._signalIndicatorsLoading||document.hidden||document.getElementById('tab-signals')?.style.display==='none')return;
   window._signalIndicatorsLoading=true;
   try{
     const response=await fetch('/api/signals/indicators',{cache:'no-store'});
@@ -8040,36 +8040,80 @@ function renderScanStatus(){
     status.textContent=state.error?'⚠️ '+state.error:`${state.count||0} signals · ${state.scannedCount||0} pairs · ${state.lastUpdated||''}${state.autoScan?' · auto':''}`;
   }
 }
+function syncSignalMarketSelector(){
+  const isSpot=signalMarket==='SPOT';
+  const toggle=document.getElementById('signalMarketToggle');
+  if(toggle){
+    toggle.classList.toggle('on',isSpot);
+    toggle.style.background=isSpot?'var(--accent,#1769aa)':'var(--card)';
+    toggle.style.color=isSpot?'#fff':'var(--mut)';
+    toggle.title=isSpot?'Switch to Futures signals':'Switch to Spot signals';
+    toggle.setAttribute('aria-label',toggle.title);
+    toggle.setAttribute('aria-pressed',String(isSpot));
+  }
+  const bot=document.getElementById('botPanel'),auto=document.getElementById('autoBtn');
+  const manual=document.getElementById('symIn');
+  const analyze=document.querySelector('#tab-signals .bar button[onclick="analyzeManual()"]');
+  if(bot)bot.style.display=isSpot?'none':'';
+  if(auto)auto.style.display=isSpot?'none':'';
+  if(manual)manual.style.display=isSpot?'none':'';
+  if(analyze)analyze.style.display=isSpot?'none':'';
+}
+function toggleSignalMarket(){
+  signalMarket=signalMarket==='FUTURES'?'SPOT':'FUTURES';
+  pinManual=false;lastSig='';window._lastSignalRenderKey='';
+  if(window._signalLoadController)window._signalLoadController.abort();
+  window._loadingSignals=false;
+  syncSignalMarketSelector();
+  const list=document.getElementById('signalList');
+  if(list)list.innerHTML='<div class="empty">Loading '+(signalMarket==='SPOT'?'Spot':'Futures')+' signals…</div>';
+  loadSignals();
+}
+function setStyle(next){
+  const value=['all','scalp','day','swing'].includes(String(next).toLowerCase())?String(next).toLowerCase():'all';
+  if(value===style)return;
+  style=value;pinManual=false;window._lastSignalRenderKey='';
+  document.querySelectorAll('#tab-signals .filters button').forEach(button=>button.classList.toggle('on',button.dataset.s===style));
+  if(window._signalLoadController)window._signalLoadController.abort();
+  window._loadingSignals=false;
+  loadSignals();
+}
 async function loadSignals(){
   if(window._loadingSignals)return;
   window._loadingSignals=true;
-  const controller=new AbortController();
-  const timeout=setTimeout(()=>controller.abort(),10000);
+  const market=signalMarket;
+  const controller=new AbortController();window._signalLoadController=controller;
+  const timeout=setTimeout(()=>controller.abort(),market==='SPOT'?30000:10000);
   try{
-    const response=await fetch('/api/signals?style='+style,{cache:'no-store',signal:controller.signal});
+    syncSignalMarketSelector();
+    const endpoint=market==='SPOT'?'/api/spot/signals?style='+style:'/api/signals?style='+style;
+    const response=await fetch(endpoint,{cache:'no-store',signal:controller.signal});
     if(!response.ok)throw new Error('Signal list HTTP '+response.status);
     const d=await response.json();
+    if(market!==signalMarket)return;
     setAcc(d.account); renderStats(d.stats, tradeStats); renderStats(d.stats, accStats);
     sOpen.textContent=(d.stats&&d.stats.open)||0;
-    autoScan=!!d.auto_scan; autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';
+    if(market==='FUTURES'){autoScan=!!d.auto_scan;autoBtn.textContent=autoScan?'Auto ON':'Auto OFF';}
     window._scanStatus={scanning:!!d.scanning,startedAt:d.scan_started_at,estimateSeconds:d.scan_estimate_seconds,error:d.error,count:d.count,scannedCount:d.scanned_count,lastUpdated:d.last_updated,autoScan};
     renderScanStatus();
-    window._movers={gainers:d.gainers||[],losers:d.losers||[]};
-    if(document.getElementById('tab-movers')?.style.display!=='none')loadMovers();
+    if(market==='FUTURES'){
+      window._movers={gainers:d.gainers||[],losers:d.losers||[]};
+      if(document.getElementById('tab-movers')?.style.display!=='none')loadMovers();
+    }
     if(pinManual)return;
     const list=document.getElementById('signalList');
     if(!d.signals||!d.signals.length){
       if(d.scanning&&list.querySelector(".card"))return;
-      if(d.scanning){list.innerHTML='';return;}
-      list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';
+      if(d.scanning){list.innerHTML='<div class="empty">'+(market==='SPOT'?'Scanning Binance Spot pairs…':'Scanning Futures pairs…')+'</div>';return;}
+      list.innerHTML='<div class="empty">'+(d.error?('Signal scanner paused: '+d.error):('No matching '+(market==='SPOT'?'Spot':'Futures')+' signals in '+(d.scanned_count||0)+' scanned pairs. Wait for the next scan or tap Scan.'))+'</div>';
       window._lastSignalRenderKey='';
       return;
     }
-    const h=d.signals.map(s=>s.symbol+s.side+s.score).join('|');
+    const h=market+'|'+d.signals.map(s=>s.symbol+s.side+s.score).join('|');
     if(lastSig&&h!==lastSig){
       beep(2);
       const neu=d.signals.filter(s=>!lastSig.includes(s.symbol+s.side));
-      if(neu.length)speak(neu.slice(0,3).map(s=>`${s.side} ${s.symbol.replace('USDT','')}`).join(', '));
+      if(neu.length)speak(neu.slice(0,3).map(s=>(market==='SPOT'?'BUY':s.side)+' '+s.symbol.replace('USDT','')).join(', '));
     }
     lastSig=h;
     window._signalCache=window._signalCache||Object.create(null);
@@ -8078,13 +8122,14 @@ async function loadSignals(){
     if(window._lastSignalRenderKey!==renderKey){
       list.innerHTML=d.signals.map(cardHTML).join('');
       window._lastSignalRenderKey=renderKey;
-      refreshSignalMarketStructures(d.signals);
+      if(market==='FUTURES')refreshSignalMarketStructures(d.signals);
     }
   }catch(e){status.textContent=e.name==='AbortError'?'Signal request timed out':'Load failed';}
-  finally{clearTimeout(timeout);window._loadingSignals=false;}
+  finally{clearTimeout(timeout);if(window._signalLoadController===controller){window._loadingSignals=false;window._signalLoadController=null;}}
 }
-function runScan(){pinManual=false;toast('Scan started');fetch('/scan?top=26').then(()=>setTimeout(loadSignals,3000));}
+function runScan(){pinManual=false;if(signalMarket==='SPOT'){toast('Spot scan started');fetch('/api/spot/scan',{method:'POST'}).then(()=>setTimeout(loadSignals,1200)).catch(()=>toast('Spot scan request failed'));return;}toast('Scan started');fetch('/scan?top=26').then(()=>setTimeout(loadSignals,3000));}
 async function analyzeManual(){
+  if(signalMarket==='SPOT'){toast('Manual Spot analysis is not enabled; use Scan for Spot signals');return;}
   let s=(symIn.value||'').trim().toUpperCase().replace('/','').replace('-','');
   if(!s){toast('Enter symbol');return;} if(!s.endsWith('USDT'))s+='USDT';
   toast('Analyzing '+s); pinManual=true;
@@ -8097,6 +8142,7 @@ async function analyzeManual(){
   speak(`${d.signal.side} ${d.signal.symbol.replace('USDT','')}`);
 }
 async function refreshSignalMarketStructures(signals){
+  if(signalMarket==='SPOT')return;
   const jobs=(signals||[]).slice(0,3).map(async s=>{
     const strategy=String(s.trade_style||s.style||(s.styles||['day'])[0]||'day').toLowerCase();
     const cid='ch_'+s.symbol+'_'+strategy;
