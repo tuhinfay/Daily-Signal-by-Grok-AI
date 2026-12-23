@@ -409,8 +409,56 @@ def _cvd_snapshot(symbol: str, now_ms: int | None = None) -> dict:
     session_latest = candle_state.get("updated_at_ms") or (session_rows[-1][0] if session_rows else None)
     session_age = max(0, int((now - session_latest) / 1000)) if session_latest else None
 
+    # Current UTC candle CVD for each supported timeframe. Closed 1m history
+    # is combined with the currently forming 1m candle; live ticks from the
+    # current minute are not double-counted from the event deque.
+    candle_timeframes = {}
+    candle_windows = {"1m": 60_000, "5m": 300_000, "15m": 900_000,
+                      "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
+    for label, duration in candle_windows.items():
+        candle_start = now - (now % duration)
+        if label == "1m":
+            buy_total, sell_total = candle_buy, candle_sell
+            latest = candle_latest
+            ready = candle_baseline_ready
+        else:
+            closed_minute_rows = [(stamp, delta) for stamp, delta in rows
+                                  if candle_start <= stamp < minute_start]
+            buy_total = sum(delta for _, delta in closed_minute_rows if delta > 0)
+            sell_total = -sum(delta for _, delta in closed_minute_rows if delta < 0)
+            if int(candle_state.get("candle_start_ms", 0)) == minute_start:
+                buy_total += float(candle_state.get("base_buy") or 0.0)
+                buy_total += float(candle_state.get("live_buy") or 0.0)
+                sell_total += float(candle_state.get("base_sell") or 0.0)
+                sell_total += float(candle_state.get("live_sell") or 0.0)
+                latest = candle_state.get("updated_at_ms")
+                current_minute_ready = bool(candle_state.get("baseline_initialized"))
+            else:
+                current_minute_rows = [(stamp, delta) for stamp, delta in rows
+                                       if minute_start <= stamp <= now]
+                buy_total += sum(delta for _, delta in current_minute_rows if delta > 0)
+                sell_total += -sum(delta for _, delta in current_minute_rows if delta < 0)
+                latest = (current_minute_rows[-1][0] if current_minute_rows
+                          else (closed_minute_rows[-1][0] if closed_minute_rows else None))
+                current_minute_ready = True
+            ready = bool(coverage is not None and coverage <= candle_start
+                         and current_minute_ready)
+        candle_timeframes[label] = {
+            "delta_usdt": round(buy_total - sell_total, 2),
+            "buy_usdt": round(buy_total, 2),
+            "sell_usdt": round(sell_total, 2),
+            "candle_start_ms": candle_start,
+            "candle_close_ms": candle_start + duration,
+            "updated_at_ms": latest,
+            "age_seconds": max(0, int((now - latest) / 1000)) if latest else None,
+            "is_live": True,
+            "baseline_ready": ready,
+            "source": "binance_usdm_aggTrade_plus_1m_kline_history",
+        }
+
     return {
         "values_usdt": values,
+        "candle_timeframes": candle_timeframes,
         "candle_1m": {
             "delta_usdt": round(candle_buy - candle_sell, 2),
             "buy_usdt": round(candle_buy, 2),
