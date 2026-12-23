@@ -39,6 +39,25 @@ class OrderFlowTests(unittest.TestCase):
         self.assertEqual(snapshot["age_seconds"], 60)
         self.assertTrue(snapshot["stale"])
 
+    def test_rolling_cvd_includes_one_minute_window(self):
+        now = int(time.time() * 1000)
+        open_ms = now - 180_000
+        close_ms = now - 120_000
+        candle = [open_ms, "1", "1", "1", "1", "0", close_ms,
+                  "1000", 10, "0", "600", "0"]
+        order_flow._merge_cvd_kline_history("XRPUSDT", [candle], now)
+        self.assertTrue(order_flow._record_agg_trade({
+            "s": "XRPUSDT", "T": now - 90_000, "a": 1,
+            "p": "10", "q": "3", "m": False,
+        }))
+        self.assertTrue(order_flow._record_agg_trade({
+            "s": "XRPUSDT", "T": now - 20_000, "a": 2,
+            "p": "10", "q": "5", "m": True,
+        }))
+        snapshot = order_flow._cvd_snapshot("XRPUSDT", now)
+        self.assertEqual(snapshot["values_usdt"]["1m"], -50.0)
+        self.assertEqual(snapshot["values_usdt"]["5m"], 120.0)
+
     def test_duplicate_or_out_of_order_aggregate_trade_ids_are_ignored(self):
         now = int(time.time() * 1000)
         event = {"s": "ETHUSDT", "T": now - 10_000, "a": 7,
